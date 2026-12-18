@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "model-scheduler",
+  "displayName": "Model Scheduler",
+  "version": "1.0.0",
+  "description": "Compliant multi-model orchestrator with dynamic CLI/HTTP runners, Antigravity quota-aware priority failover, custom triggers, and an 8-tab multilingual MCP App console.",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "CoffeeOwl"
+  },
+  "homepage": "https://github.com/EncoTime/Model_Scheduler",
+  "repository": "https://github.com/EncoTime/Model_Scheduler",
+  "suggestedPrompts": [
+    "打开 Model Scheduler 控制台",
+    "查看 Model Scheduler 当前调度优先级与额度",
+    "用 Model Scheduler 开发当前需求"
+  ]
+}

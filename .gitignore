@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build & local runtime outputs
+dist/
+.tmp/
+*.tmp
+*.log
+*.jsonl
+logs/
+
+# Local secrets, credentials & plugin runtime data (never commit)
+.env
+.env.*
+secrets.json
+secrets.*.json
+*.secret
+*.key
+*.pem
+*.p12
+*.pfx
+/config.json
+config.local.json
+quota-cache.json
+runs.json
+plugin_data/
+model-scheduler-backup-*.json
+model-scheduler-diagnostics-*.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,35 @@
+{
+  "name": "model-scheduler",
+  "version": "1.0.0",
+  "description": "Model_Scheduler — Antigravity compliant multi-model orchestrator plugin with dynamic CLI/HTTP runners, quota-aware priority routing, custom triggers, and 8-tab multilingual MCP App UI.",
+  "license": "MIT",
+  "author": "CoffeeOwl <CoffeeOwl@encotime.com>",
+  "homepage": "https://github.com/EncoTime/Model_Scheduler#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EncoTime/Model_Scheduler.git"
+  },
+  "bugs": {
+    "url": "https://github.com/EncoTime/Model_Scheduler/issues"
+  },
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "deploy": "node scripts/build.mjs --deploy",
+    "pack": "node scripts/build.mjs --pack",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/build.mjs && node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
