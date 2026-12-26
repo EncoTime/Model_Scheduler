@@ -1,0 +1,50 @@
+name: Bug Report / 问题反馈
+description: Report a bug or unexpected behavior in Model Scheduler / 报告问题或异常行为
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please **never** paste API keys, tokens, or personal credentials.
+        感谢反馈！提交前请确认**不包含**任何 API Key、令牌或个人凭据。
+  - type: input
+    id: version
+    attributes:
+      label: Plugin Version / 插件版本
+      placeholder: e.g. v2.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Antigravity Surface / 使用端
+      options:
+        - Antigravity App (Desktop)
+        - Antigravity CLI (agy)
+        - Antigravity IDE / Extension
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS & Node.js Version / 系统与 Node.js 版本
+      placeholder: e.g. macOS 15.2 / Node v22.12.0
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Steps to Reproduce & Expected vs Actual Behavior / 复现步骤与预期/实际表现
+      placeholder: |
+        1. ...
+        2. ...
+        Expected / 预期：
+        Actual / 实际：
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Secret-Free Diagnostics (Optional) / 脱敏诊断摘要（可选）
+      description: You can copy a redacted diagnostics report from the console's "Traces & Diagnostics" tab ("追踪与诊断"页签).
+      render: json

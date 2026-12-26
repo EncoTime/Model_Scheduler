@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Model Scheduler</title>
+    <style>/* __INLINE_CSS__ */</style>
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-dot" id="global-health-dot" title="整体状态"></span>
+          <h1 class="brand-title">Model Scheduler</h1>
+          <span class="version-pill" id="plugin-version">v2.0.0</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-top-update" hidden>检查更新</button>
+          <button type="button" class="btn btn-ghost btn-sm btn-refresh" id="btn-refresh-all" data-refresh-key="all">刷新</button>
+        </div>
+      </header>
+
+      <nav class="tabbar" role="tablist" aria-label="Model Scheduler 功能导航">
+        <button type="button" class="tab-btn active" role="tab" id="tab-routing" aria-controls="panel-root" aria-selected="true" tabindex="0" data-tab="routing">
+          路由与额度
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-providers" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="providers">
+          渠道与模型
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-keys" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="keys">
+          密钥管理
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-clis" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="clis">
+          CLI 环境
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-colab" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="colab" hidden>
+          Colab
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-triggers" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="triggers">
+          触发词
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-backup" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="backup">
+          配置备份
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-runs" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="runs">
+          追踪与诊断
+        </button>
+        <button type="button" class="tab-btn" role="tab" id="tab-language" aria-controls="panel-root" aria-selected="false" tabindex="-1" data-tab="language">
+          语言/Language
+        </button>
+      </nav>
+
+      <main class="workspace" id="panel-root" role="tabpanel" aria-labelledby="tab-routing">
+        <div class="loading-box">正在连接 Model Scheduler 服务...</div>
+      </main>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module">/* __INLINE_JS__ */</script>
+  </body>
+</html>

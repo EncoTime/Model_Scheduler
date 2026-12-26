@@ -1,0 +1,85 @@
+{
+  "defaultLanguage": "zh",
+  "languages": [
+    {
+      "id": "zh",
+      "htmlLang": "zh-CN",
+      "nativeName": "中文"
+    },
+    {
+      "id": "en",
+      "htmlLang": "en",
+      "nativeName": "English"
+    },
+    {
+      "id": "ko",
+      "htmlLang": "ko",
+      "nativeName": "한국어"
+    },
+    {
+      "id": "ja",
+      "htmlLang": "ja",
+      "nativeName": "日本語"
+    },
+    {
+      "id": "ru",
+      "htmlLang": "ru",
+      "nativeName": "Русский"
+    },
+    {
+      "id": "la",
+      "htmlLang": "la",
+      "nativeName": "Latina"
+    }
+  ],
+  "localizedNames": {
+    "zh": {
+      "zh": "中文",
+      "en": "英文",
+      "ko": "韩文",
+      "ja": "日文",
+      "ru": "俄语",
+      "la": "拉丁语"
+    },
+    "en": {
+      "zh": "Chinese (Simplified)",
+      "en": "English",
+      "ko": "Korean",
+      "ja": "Japanese",
+      "ru": "Russian",
+      "la": "Latin"
+    },
+    "ko": {
+      "zh": "중국어(간체)",
+      "en": "영어",
+      "ko": "한국어",
+      "ja": "일본어",
+      "ru": "러시아어",
+      "la": "라틴어"
+    },
+    "ja": {
+      "zh": "中国語（簡体字）",
+      "en": "英語",
+      "ko": "韓国語",
+      "ja": "日本語",
+      "ru": "ロシア語",
+      "la": "ラテン語"
+    },
+    "ru": {
+      "zh": "Китайский (упрощённый)",
+      "en": "Английский",
+      "ko": "Корейский",
+      "ja": "Японский",
+      "ru": "Русский",
+      "la": "Латинский"
+    },
+    "la": {
+      "zh": "Sinice (Simpliciter)",
+      "en": "Anglice",
+      "ko": "Coreanice",
+      "ja": "Iaponice",
+      "ru": "Russice",
+      "la": "Latine"
+    }
+  }
+}

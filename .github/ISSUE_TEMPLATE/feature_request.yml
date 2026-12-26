@@ -1,0 +1,23 @@
+name: Feature Request / 功能建议
+description: Suggest a new feature, improvement, or provider preset / 提出新功能、体验优化或服务商预设建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature or Preset Description / 功能或预设描述
+      placeholder: Clearly describe what you would like to add or improve.
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use Case & Expected Benefit / 使用场景与预期收益
+      placeholder: What problem does this solve or how would you use it?
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Context / 补充信息（可选）
+      description: Links to official API/CLI docs (for new provider presets) or examples.

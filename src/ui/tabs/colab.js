@@ -1,0 +1,1741 @@
+export function createColabTab(ctx) {
+  const {
+    COLAB_AUTH_WAIT_ERROR_CODES,
+    armColabAuthWatch,
+    armColabDriveAuthWatch,
+    callTool,
+    clearColabSignedInState,
+    copyTextToClipboard,
+    deferOrRenderForTabs,
+    esc,
+    fetchColabDriveStatus,
+    fetchColabFiles,
+    fetchColabOverview,
+    fetchColabQuota,
+    formatQueryTime,
+    getRefreshCooldownMs,
+    isColabAwaitingAuth,
+    isConfigLockedByActiveRun,
+    openExternalUrl,
+    panelRoot,
+    render,
+    renderRefreshButtonMarkup,
+    renderRunningLockBanner,
+    runMutation,
+    selectCopyShortcutToast,
+    showToast,
+    tr,
+    translateServerMessage,
+    uiState,
+  } = ctx;
+
+  // ================= TAB 4.5 (CONDITIONAL): GOOGLE COLAB =================
+
+  const COLAB_HIGH_MEM_SET = new Set(['CPU', 'T4', 'A100']);
+  const COLAB_HIGH_TIER_ACC_SET = new Set(['A100', 'H100', 'V5E1', 'V6E1']);
+  const COLAB_LARGE_MODEL_HINT_RE = /\b(h3|minimax|comfyui|safetensors|gguf|ckpt|huggingface|diffusers|video)\b|视频生成|大模型/iu;
+  const COLAB_DRIVE_LOGIN_CMD_UI =
+    'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file';
+  const COLAB_ACC_OPTIONS = [
+    { value: 'CPU', label: 'CPU' },
+    { value: 'T4', label: 'T4 GPU' },
+    { value: 'L4', label: 'L4 GPU' },
+    { value: 'G4', label: 'G4 GPU' },
+    { value: 'A100', label: 'A100 GPU' },
+    { value: 'H100', label: 'H100 GPU' },
+    { value: 'V5E1', label: 'TPU v5e-1' },
+    { value: 'V6E1', label: 'TPU v6e-1' },
+  ];
+
+  function createBlankColabPresetDraft() {
+    return {
+      id: '',
+      name: '',
+      enabled: true,
+      keywordsText: '',
+      accelerator: 'T4',
+      highMem: false,
+      autoFallback: false,
+      fallbackChain: [],
+      lifecycle: 'persistent',
+      sessionName: '',
+      confirmBeforeStart: true,
+      confirmSavePathBeforeRun: true,
+      autoSaveEveryRound: true,
+      outputMode: 'drive_resumable',
+      driveFolderId: '',
+      localOutputDir: '',
+      taskPrompt: '',
+    };
+  }
+
+  function buildColabPresetAiTemplate(lang, existingPresets = []) {
+    const list = Array.isArray(existingPresets) ? existingPresets : [];
+    const existingLines = list.map((p) => {
+      const id = String(p?.id || '').trim() || '(auto)';
+      const name = String(p?.name || '').trim() || id;
+      const kws = Array.isArray(p?.keywords) ? p.keywords.filter(Boolean) : [];
+      return `- id="${id}" | name="${name}" | keywords=${JSON.stringify(kws)}`;
+    });
+    const exampleJson = JSON.stringify(
+      {
+        format: 'model-scheduler-colab-presets-v1',
+        presets: [
+          {
+            id: 'my-task-preset',
+            name: 'Example GPU Task',
+            enabled: true,
+            keywords: ['use my-task', 'run my-task'],
+            accelerator: 'A100',
+            highMem: false,
+            autoFallback: false,
+            fallbackChain: [
+              { accelerator: 'L4', highMem: false },
+              { accelerator: 'T4', highMem: false },
+            ],
+            lifecycle: 'persistent',
+            sessionName: 'my-task-session',
+            confirmBeforeStart: true,
+            confirmSavePathBeforeRun: true,
+            autoSaveEveryRound: true,
+            outputMode: 'drive_resumable',
+            driveFolderId: '',
+            localOutputDir: 'outputs/my-task',
+            taskPrompt: 'Describe the model, runtime steps, and output directory inside /content/outputs/.',
+          },
+        ],
+      },
+      null,
+      2,
+    );
+    if (lang === 'zh') {
+      return [
+        '请根据我的需求，生成可直接导入 Model Scheduler「Colab → 快捷配置组 → 导入 JSON」的配置 JSON。',
+        '',
+        '【我的需求】',
+        '（在这里填写你要跑的模型/任务、偏好显卡、触发词、输出目录等）',
+        '',
+        '【当前已有配置组（新增时请避开以下 id 与关键词，除非明确要求更新同一 id）】',
+        ...(existingLines.length > 0 ? existingLines : ['（暂无）']),
+        '',
+        '【严格约束（导入时会自动校验）】',
+        '1. 只输出一个合法的 ```json 代码块，顶层固定为 {"format": "model-scheduler-colab-presets-v1", "presets": [...]}，最多 20 组。',
+        '2. ID 唯一：每组 id 仅允许字母/数字/_/-，最长 64 字符（^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$），不得在 JSON 内重复，也不得与已有配置组冲突（仅更新已有配置组时才复用其 id）。',
+        '3. 触发关键词严禁跨组重复或相互包含（导入校验不区分大小写）：',
+        '   - 同一关键词不能出现在两个不同配置组；',
+        '   - 不同配置组的关键词也不能互为子串（例如 A 组有 "minimax h3"，B 组就不能有 "h3" 或 "minimax"）；',
+        '   - 避免过短的裸关键词，优先使用有动作前缀的短语（如 "用xxx"、"跑xxx"、"use xxx"）；',
+        '   - 同一配置组内部的关键词允许相互包含。',
+        '4. 硬件与字段合法值：',
+        '   - accelerator：CPU | T4 | L4 | G4 | A100 | H100 | V5E1 | V6E1',
+        '   - highMem：布尔值，仅 CPU / T4 / A100 支持 true，其余显卡必须为 false',
+        '   - autoFallback：布尔值，默认建议 false（仅在用户明确要求“抢不到自动退级”时设为 true）',
+        '   - fallbackChain：可选数组（最多 6 项），每项为 {"accelerator": "...", "highMem": false}',
+        '   - lifecycle：persistent（复用持久会话，适合大模型）| ephemeral（跑完自动销毁）',
+        '   - sessionName：可选，^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$',
+        '   - outputMode：drive_resumable（云端直传 Drive，0 本地流量）| local_download | keep_remote',
+        '   - localOutputDir：可选，仅允许安全相对路径（如 outputs/demo），禁止绝对路径或 ..',
+        '   - driveFolderId：可选，留空则自动使用默认输出文件夹',
+        '   - confirmBeforeStart / confirmSavePathBeforeRun / autoSaveEveryRound：布尔值',
+        '   - taskPrompt：可选，最多 1200 字符',
+        '5. 安全红线：严禁包含任何 API Key、Token、密码或本机绝对路径/用户名。',
+        '',
+        '【通用示例 JSON】',
+        '```json',
+        exampleJson,
+        '```',
+      ].join('\n');
+    }
+    const existingBlockEn =
+      existingLines.length > 0 ? existingLines.join('\n') : '(none yet)';
+    return [
+      'Generate a JSON config that I can paste into Model Scheduler -> Colab -> Quick Presets -> Import JSON.',
+      '',
+      '[My Request]',
+      '(Describe your model/task, preferred GPU, trigger keywords, and output folder here.)',
+      '',
+      '[Existing Presets (avoid colliding with these IDs and keywords unless updating the exact same ID)]',
+      existingBlockEn,
+      '',
+      '[Strict Validation Rules]',
+      '1. Output ONLY a single valid ```json code block with {"format": "model-scheduler-colab-presets-v1", "presets": [...]} (max 20 presets).',
+      '2. Unique IDs: each id must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and must not repeat inside the JSON.',
+      '3. Non-overlapping keywords across different presets (case-insensitive):',
+      '   - No exact duplicate keyword across two different presets;',
+      '   - No substring overlap across two different presets (e.g., if Preset A has "video gen", Preset B must NOT have "video");',
+      '   - Avoid very short bare keywords; prefer action phrases (e.g., "use task-a", "run task-b");',
+      '   - Overlap inside the SAME preset is allowed.',
+      '4. Valid field values:',
+      '   - accelerator: CPU | T4 | L4 | G4 | A100 | H100 | V5E1 | V6E1',
+      '   - highMem: boolean (true only allowed for CPU, T4, A100; false otherwise)',
+      '   - autoFallback: boolean (default false unless auto-fallback on capacity exhaustion is requested)',
+      '   - fallbackChain: optional array (max 6) of {"accelerator": "...", "highMem": false}',
+      '   - lifecycle: persistent | ephemeral',
+      '   - sessionName: optional, ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$',
+      '   - outputMode: drive_resumable | local_download | keep_remote',
+      '   - localOutputDir: optional safe relative path (e.g. outputs/demo); no absolute paths or ".."',
+      '   - driveFolderId: optional (leave empty to auto-create default folder)',
+      '   - confirmBeforeStart / confirmSavePathBeforeRun / autoSaveEveryRound: boolean',
+      '   - taskPrompt: optional, max 1200 chars',
+      '5. Security: do NOT include any API keys, tokens, credentials, or local absolute paths.',
+      '',
+      '[Generic Example JSON]',
+      '```json',
+      exampleJson,
+      '```',
+    ].join('\n');
+  }
+
+  function renderColabFallbackChainEditor({ prefix, chain, disabled }) {
+    const list = Array.isArray(chain) ? chain : [];
+    const rowsHtml =
+      list.length === 0
+        ? `<div class="muted">${esc(tr('colabFallbackEmpty'))}</div>`
+        : list
+            .map((tier, idx) => {
+              const acc = String(tier?.accelerator || 'A100').toUpperCase();
+              const canHigh = COLAB_HIGH_MEM_SET.has(acc);
+              return `
+                <div class="row-inline-tight">
+                  <span class="badge badge-muted">#${idx + 1}</span>
+                  <select class="select-auto" data-colab-fb-acc="${esc(prefix)}" data-colab-fb-idx="${idx}"${disabled ? ' disabled' : ''}>
+                    ${COLAB_ACC_OPTIONS.map((opt) => `<option value="${opt.value}" ${acc === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+                  </select>
+                  <label class="brew-switch-wrap">
+                    <span>High-RAM</span>
+                    <input type="checkbox" data-colab-fb-hm="${esc(prefix)}" data-colab-fb-idx="${idx}" ${tier?.highMem && canHigh ? 'checked' : ''}${disabled || !canHigh ? ' disabled' : ''} />
+                  </label>
+                  <button type="button" class="btn btn-sm" data-colab-fb-up="${esc(prefix)}" data-colab-fb-idx="${idx}"${disabled || idx === 0 ? ' disabled' : ''}>↑</button>
+                  <button type="button" class="btn btn-sm" data-colab-fb-down="${esc(prefix)}" data-colab-fb-idx="${idx}"${disabled || idx === list.length - 1 ? ' disabled' : ''}>↓</button>
+                  <button type="button" class="btn btn-danger btn-sm" data-colab-fb-rm="${esc(prefix)}" data-colab-fb-idx="${idx}"${disabled ? ' disabled' : ''}>${esc(tr('remove'))}</button>
+                </div>`;
+            })
+            .join('');
+    return `
+      <div class="quota-box mt-2 stack-sm">
+        <div class="card-header">
+          <span class="muted">${esc(tr('colabFallbackChainLabel'))}</span>
+          <button type="button" class="btn btn-sm" data-colab-fb-add="${esc(prefix)}"${disabled || list.length >= 6 ? ' disabled' : ''}>+ ${esc(tr('colabFallbackAddTierBtn'))}</button>
+        </div>
+        ${rowsHtml}
+      </div>`;
+  }
+
+  function parsePresetKeywordsInput(raw) {
+    return String(raw || '')
+      .split(/[,，\n]/u)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+  }
+
+  function hasShortColabKeyword(raw) {
+    return parsePresetKeywordsInput(raw).some((kw) => kw.length <= 2);
+  }
+
+  function isColabLargeWeightRiskyDraft(draft) {
+    if (!draft || draft.lifecycle !== 'ephemeral') return false;
+    const acc = String(draft.accelerator || 'CPU').toUpperCase();
+    if (COLAB_HIGH_TIER_ACC_SET.has(acc)) return true;
+    const text = `${draft.name || ''} ${draft.keywordsText || ''} ${draft.taskPrompt || ''}`;
+    return COLAB_LARGE_MODEL_HINT_RE.test(text);
+  }
+
+  function renderColabTab() {
+    const { config, clis } = uiState.data;
+    const configLocked = isConfigLockedByActiveRun();
+    const colabInstalled = Boolean(clis?.colab?.installed);
+    const colabMonitorCfg = config.colabMonitor || { enabled: false, authMode: 'oauth2', lowBalanceThreshold: 0 };
+    const authMode = colabMonitorCfg.authMode === 'adc' ? 'adc' : 'oauth2';
+    const lowBalThreshold = Number(colabMonitorCfg.lowBalanceThreshold) || 0;
+    const colabQuota = uiState.data.colabQuota || null;
+    const colabSignedIn = Boolean(colabInstalled && colabQuota?.ok);
+    const colabTime = formatQueryTime(colabQuota?.fetchedAt);
+    const isLowBal = Boolean(
+      colabQuota?.ok &&
+        typeof colabQuota.balance === 'number' &&
+        lowBalThreshold > 0 &&
+        colabQuota.balance <= lowBalThreshold,
+    );
+    const loginCmd =
+      authMode === 'adc'
+        ? 'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory'
+        : 'colab usage';
+
+    // ---- Card 1: Overview & Account ----
+    let overviewBody = '';
+    if (!colabInstalled) {
+      overviewBody = `
+        <div class="notice">
+          <span>${esc(tr('colabCliMissing'))}</span>
+          <button type="button" class="btn btn-sm" data-goto-tab="clis">${esc(tr('gotoInstall'))}</button>
+        </div>`;
+    } else if (uiState.colabOverviewLoading && !colabQuota) {
+      overviewBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
+    } else if (!colabQuota) {
+      overviewBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
+    } else if (!colabQuota.ok) {
+      if (colabQuota.errorCode === 'not_logged_in') {
+        overviewBody = `
+          <div class="notice warn notice-stack">
+            <span>${esc(tr('colabNotLoggedIn'))}</span>
+            <div class="cmd-row">
+              <code class="mono cmd-code">${esc(loginCmd)}</code>
+              <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(loginCmd)}" data-colab-login-cmd="1">${esc(tr('copyCommand'))}</button>
+            </div>
+          </div>`;
+      } else {
+        const errMsg =
+          colabQuota.errorCode === 'auth_failed'
+            ? tr('colabAuthFailed')
+            : colabQuota.errorCode === 'keyring_error'
+              ? tr('colabKeyringError')
+              : translateServerMessage(uiState.lang, colabQuota.error) || tr('balanceQueryFailed');
+        overviewBody = `<div class="notice warn"><span>${esc(errMsg)}</span></div>`;
+      }
+    } else {
+      const bal = typeof colabQuota.balance === 'number' && Number.isFinite(colabQuota.balance) ? colabQuota.balance : 0;
+      const rate = typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly) ? colabQuota.rateHourly : 0;
+      const count =
+        typeof colabQuota.assignmentsCount === 'number' && Number.isInteger(colabQuota.assignmentsCount)
+          ? colabQuota.assignmentsCount
+          : 0;
+      const estHrs =
+        typeof colabQuota.estimatedHoursRemaining === 'number' && Number.isFinite(colabQuota.estimatedHoursRemaining)
+          ? colabQuota.estimatedHoursRemaining
+          : null;
+      const balBadgeCls = bal <= 0 ? 'badge-err' : isLowBal ? 'badge-warn' : 'badge-ok';
+      const activeBadgeCls = count > 0 ? 'badge-info' : 'badge-muted';
+      const rateSub = estHrs !== null ? tr('colabEstHours', { hours: estHrs.toFixed(1) }) : tr('colabNoConsumption');
+      overviewBody = `
+        <div class="quota-grid">
+          <div class="quota-box">
+            <div class="card-header">
+              <strong>${esc(tr('colabMetricBalance'))}</strong>
+              <span class="badge ${balBadgeCls}">${esc(bal.toFixed(2))} CU</span>
+            </div>
+          </div>
+          <div class="quota-box">
+            <div class="card-header">
+              <strong>${esc(tr('colabMetricRate'))}</strong>
+              <span class="badge badge-muted">${esc(rate.toFixed(2))} CU/hr</span>
+            </div>
+            <div class="muted">${esc(rateSub)}</div>
+          </div>
+          <div class="quota-box">
+            <div class="card-header">
+              <strong>${esc(tr('colabMetricActive'))}</strong>
+              <span class="badge ${activeBadgeCls}">${esc(String(count))}</span>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    const whoami = uiState.colabWhoami;
+    const accountStrip =
+      colabInstalled && whoami?.ok && (whoami.email || whoami.provider)
+        ? `<div class="account-bar">
+             <div class="muted">${esc(tr('colabAccountLabel'))}: <strong class="mono">${esc(whoami.email || whoami.provider)}</strong></div>
+             <div class="slot-actions">
+               ${
+                 uiState.confirmLogoutColab
+                   ? `<button type="button" class="btn btn-danger btn-sm" id="btn-colab-logout-confirm" ${uiState.colabActionBusy ? 'disabled' : ''}>${esc(tr('colabLogoutConfirm'))}</button>
+                      <button type="button" class="btn btn-sm" id="btn-colab-logout-cancel">${esc(tr('cancel'))}</button>`
+                   : `<button type="button" class="btn btn-sm" id="btn-colab-logout" ${uiState.colabActionBusy ? 'disabled' : ''}>${esc(tr('colabLogout'))}</button>`
+               }
+               <button type="button" class="tab-footer-link" id="btn-open-colab-billing">${esc(tr('colabOpenBilling'))}</button>
+             </div>
+           </div>`
+        : `<div class="account-bar account-bar-end">
+             <button type="button" class="tab-footer-link" id="btn-open-colab-billing">${esc(tr('colabOpenBilling'))}</button>
+           </div>`;
+
+    // ---- Card 2: Active Runtimes ----
+    const sessions = Array.isArray(uiState.colabSessions) ? uiState.colabSessions : [];
+    const namedSessions = sessions.filter((s) => s && !s.isOrphan && s.name);
+    const busy = Boolean(uiState.colabActionBusy || uiState.colabCreating);
+
+    const showingAuthNotice = Boolean(
+      colabInstalled && colabQuota && !colabQuota.ok && COLAB_AUTH_WAIT_ERROR_CODES.has(colabQuota.errorCode),
+    );
+    const sessionErrMsg =
+      uiState.colabSessionsErrorCode === 'not_logged_in'
+        ? tr('colabNotLoggedIn')
+        : uiState.colabSessionsErrorCode === 'auth_failed'
+          ? tr('colabAuthFailed')
+          : uiState.colabSessionsErrorCode === 'keyring_error'
+            ? tr('colabKeyringError')
+            : translateServerMessage(uiState.lang, uiState.colabSessionsError);
+    const sessionRows =
+      !colabInstalled
+        ? `<div class="muted">${esc(tr('colabCliMissing'))}</div>`
+        : showingAuthNotice
+          ? `<div class="muted">${esc(tr('colabSessionsEmpty'))}</div>`
+          : uiState.colabSessionsError && !uiState.colabSessionsOk
+            ? `<div class="notice warn"><span>${esc(sessionErrMsg)}</span></div>`
+            : sessions.length === 0
+            ? `<div class="muted">${esc(tr('colabSessionsEmpty'))}</div>`
+            : `<div class="slot-list">${sessions
+                .map((s) => {
+                  const stopTarget = s.isOrphan ? s.endpoint : s.name;
+                  const isConfirmStop = uiState.confirmStopColabTarget === stopTarget;
+                  const inspectInfo = uiState.colabStopInspectByTarget?.[stopTarget] || null;
+                  const isInspecting = uiState.colabStopInspectingTarget === stopTarget;
+                  const inspectWarnHtml =
+                    isConfirmStop && !s.isOrphan
+                      ? isInspecting
+                        ? `<div class="muted mt-1">${esc(tr('colabStopInspecting'))}</div>`
+                        : inspectInfo?.ok && (inspectInfo.hasLargeWeights || (inspectInfo.recentOutputs?.length || 0) > 0)
+                          ? `<div class="notice warn notice-stack-tight mt-2">
+                               ${inspectInfo.hasLargeWeights ? `<span>${esc(tr('colabStopLargeWeightWarn', { gb: (inspectInfo.localModelBytes / (1024 * 1024 * 1024)).toFixed(1) }))}</span>` : ''}
+                               ${(inspectInfo.recentOutputs?.length || 0) > 0 ? `<span>${esc(tr('colabStopRecentOutputsWarn', { count: inspectInfo.recentOutputs.length }))}</span>` : ''}
+                             </div>`
+                          : ''
+                      : '';
+                  const titleHtml = s.isOrphan
+                    ? `<span class="badge badge-warn">${esc(tr('colabOrphanBadge'))}</span>`
+                    : `<strong>${esc(s.name)}</strong>`;
+                  return `
+                    <div class="slot-row">
+                      <div class="slot-main">
+                        <div class="slot-info">
+                          <div class="slot-title">
+                            ${titleHtml}
+                            <span class="badge badge-info">${esc(s.hardware)}</span>
+                            <span class="badge badge-muted">${esc(s.shape)}</span>
+                            ${s.status ? `<span class="badge badge-muted">${esc(s.status)}</span>` : ''}
+                            ${s.idleWarned ? `<span class="badge badge-warn">${esc(tr('colabIdleBadge', { min: s.idleMinutes || 0 }))}</span>` : ''}
+                          </div>
+                          <div class="slot-meta mono"><span>${esc(s.endpoint)}</span></div>
+                          ${inspectWarnHtml}
+                        </div>
+                      </div>
+                      <div class="slot-actions">
+                        <button type="button" class="btn btn-sm" data-colab-url="${esc(s.isOrphan ? '' : s.name)}" data-colab-endpoint="${esc(s.endpoint)}" ${busy ? 'disabled' : ''}>${esc(tr('colabOpenBrowser'))}</button>
+                        ${
+                          s.isOrphan
+                            ? ''
+                            : `<button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(`colab ssh -s ${s.name}`)}" data-copy-toast-key="toastColabSshCopied">${esc(tr('colabCopySsh'))}</button>
+                               <button type="button" class="btn btn-sm" data-colab-restart="${esc(s.name)}" ${busy ? 'disabled' : ''}>${esc(tr('colabRestartKernel'))}</button>`
+                        }
+                        ${
+                          isConfirmStop
+                            ? `<button type="button" class="btn btn-danger btn-sm" data-colab-stop-confirm="${esc(stopTarget)}" ${busy ? 'disabled' : ''}>${esc(tr('colabStopConfirm'))}</button>
+                               <button type="button" class="btn btn-sm" data-colab-stop-cancel="1">${esc(tr('cancel'))}</button>`
+                            : `<button type="button" class="btn btn-danger btn-sm" data-colab-stop="${esc(stopTarget)}" ${busy ? 'disabled' : ''}>${esc(tr('colabStop'))}</button>`
+                        }
+                      </div>
+                    </div>`;
+                })
+                .join('')}</div>`;
+
+    // ---- Card 3: Create Runtime ----
+    const draft = uiState.colabCreateDraft || { session: '', accelerator: 'CPU', highMem: false };
+    const supportsHighMem = COLAB_HIGH_MEM_SET.has(String(draft.accelerator || 'CPU').toUpperCase());
+    const createDisabled = !colabSignedIn || busy;
+    const accOptionsHtml = COLAB_ACC_OPTIONS.map(
+      (opt) => `<option value="${opt.value}" ${draft.accelerator === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`,
+    ).join('');
+
+    // ---- Card 4: Remote Code Execution ----
+    const execSessionVal = namedSessions.some((s) => s.name === uiState.colabExecSession)
+      ? uiState.colabExecSession
+      : namedSessions[0]?.name || '';
+    const execRes = uiState.colabExecResult;
+    const execOutHtml = execRes
+      ? `<div class="mt-2">
+           <div class="muted mb-1">${esc(
+             execRes.aborted
+               ? tr('colabExecAborted')
+               : tr('colabExecOutputLabel', {
+                   code: execRes.exitCode ?? '-',
+                   sec: ((execRes.durationMs || 0) / 1000).toFixed(1),
+                 }),
+           )}</div>
+           <pre class="log-pre" data-log-pre-id="colab-exec-out">${esc(
+             [execRes.stdout, execRes.stderr ? `[stderr]\n${execRes.stderr}` : '', !execRes.stdout && !execRes.stderr && execRes.error ? execRes.error : '']
+               .filter(Boolean)
+               .join('\n') || '(empty)',
+           )}</pre>
+         </div>`
+      : '';
+
+    // ---- Card 5: Remote Files Browser ----
+    const filesSessionVal = namedSessions.some((s) => s.name === uiState.colabFilesSession)
+      ? uiState.colabFilesSession
+      : namedSessions[0]?.name || '';
+    const driveCfg = colabMonitorCfg.driveDirectUpload || {
+      enabled: false,
+      quotaProject: '',
+      folderId: '',
+      folderName: 'Model_Scheduler_Colab_Outputs',
+    };
+    const filesEntries = Array.isArray(uiState.colabFilesEntries) ? uiState.colabFilesEntries : [];
+    const filesBody =
+      namedSessions.length === 0
+        ? `<div class="muted">${esc(tr('colabNeedNamedSession'))}</div>`
+        : uiState.colabFilesError
+          ? `<div class="notice warn"><span>${esc(translateServerMessage(uiState.lang, uiState.colabFilesError))}</span></div>`
+          : uiState.colabFilesLoading
+            ? `<div class="muted">${esc(tr('loadingQuota'))}</div>`
+            : filesEntries.length === 0
+              ? `<div class="muted">${esc(tr('colabFilesEmpty'))}</div>`
+              : `<div class="slot-list">${filesEntries
+                  .map((entry) => {
+                    const isConfirmDel = uiState.confirmDeleteColabPath === entry.path;
+                    const isUploadingThis = uiState.colabDriveUploadingPath === entry.path;
+                    return `
+                      <div class="slot-row">
+                        <div class="slot-main">
+                          <div class="slot-info">
+                            <div class="slot-title mono">
+                              ${
+                                entry.isDir
+                                  ? `<button type="button" class="tab-footer-link" data-colab-open-dir="${esc(entry.path)}">📁 ${esc(entry.name)}/</button>`
+                                  : `<span>${esc(entry.name)}</span>`
+                              }
+                            </div>
+                          </div>
+                        </div>
+                        <div class="slot-actions">
+                          ${
+                            !entry.isDir && driveCfg.enabled
+                              ? `<button type="button" class="btn btn-primary btn-sm" data-colab-upload-drive="${esc(entry.path)}" ${busy || uiState.colabDriveUploadingPath ? 'disabled' : ''}>${esc(isUploadingThis ? tr('colabDriveUploadingBtn') : tr('colabDriveUploadBtn'))}</button>`
+                              : ''
+                          }
+                          <button type="button" class="btn btn-sm" data-colab-copy-path="${esc(entry.path)}">${esc(tr('colabCopyPath'))}</button>
+                          ${
+                            isConfirmDel
+                              ? `<button type="button" class="btn btn-danger btn-sm" data-colab-rm-confirm="${esc(entry.path)}" ${busy ? 'disabled' : ''}>${esc(tr('colabDeleteConfirm'))}</button>
+                                 <button type="button" class="btn btn-sm" data-colab-rm-cancel="1">${esc(tr('cancel'))}</button>`
+                              : `<button type="button" class="btn btn-danger btn-sm" data-colab-rm="${esc(entry.path)}" ${busy ? 'disabled' : ''}>${esc(tr('remove'))}</button>`
+                          }
+                        </div>
+                      </div>`;
+                  })
+                  .join('')}</div>`;
+
+    // ---- Card 6: Quick Presets ----
+    const presets = Array.isArray(colabMonitorCfg.presets) ? colabMonitorCfg.presets : [];
+    const pDraft = uiState.colabPresetDraft;
+    const presetSupportsHighMem = pDraft
+      ? COLAB_HIGH_MEM_SET.has(String(pDraft.accelerator || 'CPU').toUpperCase())
+      : false;
+    const presetListHtml =
+      presets.length === 0
+        ? `<div class="muted">${esc(tr('colabPresetsEmpty'))}</div>`
+        : `<div class="slot-list">${presets
+            .map((p) => {
+              const kwText = Array.isArray(p.keywords) ? p.keywords.join(', ') : '';
+              const outBadge =
+                p.outputMode === 'drive_resumable'
+                  ? tr('colabPresetOutputDrive')
+                  : p.outputMode === 'local_download'
+                    ? tr('colabPresetOutputLocal')
+                    : tr('colabPresetOutputKeep');
+              return `
+                <div class="slot-row${uiState.colabPresetEditingId === p.id ? ' is-editing' : ''}">
+                  <div class="slot-main">
+                    <div class="slot-info">
+                      <div class="slot-title">
+                        <strong>${esc(p.name)}</strong>
+                        <span class="badge badge-info">${esc(p.accelerator)}${p.highMem ? ' High-RAM' : ''}</span>
+                        ${p.autoFallback && Array.isArray(p.fallbackChain) && p.fallbackChain.length > 0 ? `<span class="badge badge-warn">${esc(tr('colabAutoFallbackLabel'))}</span>` : ''}
+                        <span class="badge badge-muted">${esc(p.lifecycle === 'ephemeral' ? tr('colabPresetLifecycleEphemeral') : tr('colabPresetLifecyclePersistent'))}</span>
+                        ${p.sessionName ? `<span class="badge badge-muted mono">${esc(p.sessionName)}</span>` : ''}
+                      </div>
+                      <div class="slot-meta"><span>${esc(kwText || '-')} · ${esc(outBadge)}</span></div>
+                    </div>
+                  </div>
+                  <div class="slot-actions">
+                    <label class="brew-switch-wrap">
+                      <input type="checkbox" switch role="switch" data-colab-preset-toggle="${esc(p.id)}" ${p.enabled !== false ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+                    </label>
+                    <button type="button" class="btn btn-sm" data-colab-preset-export="${esc(p.id)}">${esc(tr('colabPresetExportOneBtn'))}</button>
+                    <button type="button" class="btn btn-sm" data-colab-preset-edit="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetEditBtn'))}</button>
+                    <button type="button" class="btn btn-danger btn-sm" data-colab-preset-del="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('remove'))}</button>
+                  </div>
+                </div>`;
+            })
+            .join('')}</div>`;
+    const activeSubTab =
+      uiState.colabSubTab === 'presets' || uiState.colabSubTab === 'files'
+        ? uiState.colabSubTab
+        : 'runtime';
+    const idleWarnMinutes = Number(colabMonitorCfg.idleWarnMinutes ?? 15);
+    const idleAutoStopMinutes = Number(colabMonitorCfg.idleAutoStopMinutes ?? 0);
+    const driveStatus = uiState.colabDriveStatus;
+    const idleWarnSession = sessions.find((s) => s && s.idleWarned) || null;
+    const filesPillBadge = driveStatus?.ok
+      ? tr('colabDriveReadyBadge')
+      : filesEntries.length > 0
+        ? String(filesEntries.length)
+        : '';
+    const presetEditorTitle =
+      uiState.colabPresetEditingId && uiState.colabPresetEditingId !== '__new__'
+        ? tr('colabPresetEditorTitleEdit', { name: pDraft?.name || uiState.colabPresetEditingId })
+        : tr('colabPresetEditorTitleNew');
+    const presetEditorHtml = pDraft
+      ? `<div class="preset-editor">
+           <div class="editor-header">
+             <h3 class="editor-title">${esc(presetEditorTitle)}</h3>
+             <span class="badge badge-info">${esc(pDraft.accelerator || 'CPU')}${pDraft.highMem && presetSupportsHighMem ? ' High-RAM' : ''} · ${esc(pDraft.lifecycle === 'ephemeral' ? tr('colabPresetLifecycleEphemeral') : tr('colabPresetLifecyclePersistent'))}</span>
+           </div>
+           <div class="form-grid-2">
+             <div class="field">
+               <label for="colab-preset-name">${esc(tr('colabPresetNameLabel'))}</label>
+               <input type="text" id="colab-preset-name" value="${esc(pDraft.name)}" placeholder="${esc(tr('colabPresetNamePlaceholder'))}" maxlength="80"${configLocked ? ' disabled' : ''} />
+             </div>
+             <div class="field">
+               <label for="colab-preset-keywords">${esc(tr('colabPresetKeywordsLabel'))}</label>
+               <input type="text" id="colab-preset-keywords" value="${esc(pDraft.keywordsText)}" placeholder="${esc(tr('colabPresetKeywordsPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+             </div>
+           </div>
+           ${hasShortColabKeyword(pDraft.keywordsText) ? `<div class="notice warn"><span>${esc(tr('colabPresetShortKwWarn'))}</span></div>` : ''}
+           <div class="form-grid-3">
+             <div class="field">
+               <label for="colab-preset-acc">${esc(tr('colabAcceleratorLabel'))}</label>
+               <select id="colab-preset-acc"${configLocked ? ' disabled' : ''}>${COLAB_ACC_OPTIONS.map((opt) => `<option value="${opt.value}" ${pDraft.accelerator === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}</select>
+             </div>
+             <div class="field">
+               <label for="colab-preset-lifecycle">${esc(tr('colabPresetLifecycleLabel'))}</label>
+               <select id="colab-preset-lifecycle"${configLocked ? ' disabled' : ''}>
+                 <option value="persistent" ${pDraft.lifecycle !== 'ephemeral' ? 'selected' : ''}>${esc(tr('colabPresetLifecyclePersistent'))}</option>
+                 <option value="ephemeral" ${pDraft.lifecycle === 'ephemeral' ? 'selected' : ''}>${esc(tr('colabPresetLifecycleEphemeral'))}</option>
+               </select>
+             </div>
+             <div class="field">
+               <label for="colab-preset-session">${esc(tr('colabSessionNameLabel'))}</label>
+               <input type="text" id="colab-preset-session" value="${esc(pDraft.sessionName)}" placeholder="${esc(tr('colabSessionNamePlaceholder'))}" maxlength="40"${configLocked ? ' disabled' : ''} />
+             </div>
+           </div>
+           ${
+             isColabLargeWeightRiskyDraft(pDraft)
+               ? `<div class="notice warn">
+                    <span>${esc(tr('colabPresetLargeWeightWarn'))}</span>
+                    <button type="button" class="btn btn-sm" id="btn-colab-preset-switch-persistent">${esc(tr('colabPresetSwitchPersistentBtn'))}</button>
+                  </div>`
+               : ''
+           }
+           <div class="form-grid-3">
+             <div class="field">
+               <label for="colab-preset-output-mode">${esc(tr('colabPresetOutputModeLabel'))}</label>
+               <select id="colab-preset-output-mode"${configLocked ? ' disabled' : ''}>
+                 <option value="drive_resumable" ${pDraft.outputMode === 'drive_resumable' ? 'selected' : ''}>${esc(tr('colabPresetOutputDrive'))}</option>
+                 <option value="local_download" ${pDraft.outputMode === 'local_download' ? 'selected' : ''}>${esc(tr('colabPresetOutputLocal'))}</option>
+                 <option value="keep_remote" ${pDraft.outputMode === 'keep_remote' ? 'selected' : ''}>${esc(tr('colabPresetOutputKeep'))}</option>
+               </select>
+             </div>
+             <div class="field">
+               <label for="colab-preset-local-dir">${esc(tr('colabPresetLocalDirLabel'))}</label>
+               <input type="text" id="colab-preset-local-dir" value="${esc(pDraft.localOutputDir)}" placeholder="${esc(tr('colabPresetLocalDirPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+             </div>
+             <div class="field">
+               <label for="colab-preset-drive-folder-id">${esc(tr('colabPresetDriveFolderIdLabel'))}</label>
+               <input type="text" id="colab-preset-drive-folder-id" value="${esc(pDraft.driveFolderId)}" placeholder="${esc(tr('colabPresetDriveFolderIdPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+             </div>
+           </div>
+           <div class="toggle-section">
+             <label class="brew-switch-wrap">
+               <span>${esc(tr('colabHighMemLabel'))}</span>
+               <input type="checkbox" id="colab-preset-high-mem" ${pDraft.highMem && presetSupportsHighMem ? 'checked' : ''}${configLocked || !presetSupportsHighMem ? ' disabled' : ''} />
+             </label>
+             <label class="brew-switch-wrap">
+               <span>${esc(tr('colabPresetConfirmStartLabel'))}</span>
+               <input type="checkbox" id="colab-preset-confirm-start" ${pDraft.confirmBeforeStart !== false ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+             </label>
+             <label class="brew-switch-wrap">
+               <span>${esc(tr('colabAutoFallbackLabel'))}</span>
+               <input type="checkbox" id="colab-preset-auto-fallback" switch role="switch" ${pDraft.autoFallback ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+             </label>
+             <label class="brew-switch-wrap">
+               <span>${esc(tr('colabPresetConfirmSavePathLabel'))}</span>
+               <input type="checkbox" id="colab-preset-confirm-save-path" ${pDraft.confirmSavePathBeforeRun !== false ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+             </label>
+             <label class="brew-switch-wrap">
+               <span>${esc(tr('colabPresetAutoSaveRoundLabel'))}</span>
+               <input type="checkbox" id="colab-preset-auto-save-round" ${pDraft.autoSaveEveryRound !== false ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+             </label>
+           </div>
+           ${pDraft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'preset', chain: pDraft.fallbackChain, disabled: configLocked }) : ''}
+           <div class="field">
+             <label for="colab-preset-task-prompt">${esc(tr('colabPresetTaskPromptLabel'))}</label>
+             <textarea id="colab-preset-task-prompt" rows="2" placeholder="${esc(tr('colabPresetTaskPromptPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(pDraft.taskPrompt)}</textarea>
+           </div>
+           <div class="editor-footer">
+             <button type="button" class="btn btn-sm" id="btn-colab-preset-cancel">${esc(tr('cancel'))}</button>
+             <button type="button" class="btn btn-primary btn-sm" id="btn-colab-preset-save"${configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
+           </div>
+         </div>`
+      : '';
+
+    return `
+      ${renderRunningLockBanner()}
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <h2 class="card-title">${esc(tr('colabQuotaTitle'))}</h2>
+            ${isLowBal ? `<span class="badge badge-warn">${esc(tr('colabLowBalanceBadge'))}</span>` : ''}
+            ${colabTime ? `<span class="muted">${esc(colabTime)}</span>` : ''}
+          </div>
+          ${renderRefreshButtonMarkup({ id: 'btn-refresh-colab-tab', key: 'colab', unavailable: !colabInstalled })}
+        </div>
+        ${overviewBody}
+        ${accountStrip}
+      </section>
+
+      <div class="subtab-bar">
+        <div class="subtab-pills" role="tablist" aria-label="${esc(tr('colabQuotaTitle'))}">
+          <button type="button" class="subtab-pill${activeSubTab === 'runtime' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'runtime' ? 'true' : 'false'}" tabindex="${activeSubTab === 'runtime' ? '0' : '-1'}" data-colab-subtab="runtime">
+            <span>${esc(tr('colabSubtabRuntime'))}</span>
+            <span class="pill-count">${esc(String(sessions.length))}</span>
+          </button>
+          <button type="button" class="subtab-pill${activeSubTab === 'presets' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'presets' ? 'true' : 'false'}" tabindex="${activeSubTab === 'presets' ? '0' : '-1'}" data-colab-subtab="presets">
+            <span>${esc(tr('colabSubtabPresets'))}</span>
+            <span class="pill-count">${esc(String(presets.length))}</span>
+          </button>
+          <button type="button" class="subtab-pill${activeSubTab === 'files' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'files' ? 'true' : 'false'}" tabindex="${activeSubTab === 'files' ? '0' : '-1'}" data-colab-subtab="files">
+            <span>${esc(tr('colabSubtabFiles'))}</span>
+            ${filesPillBadge ? `<span class="pill-count">${esc(filesPillBadge)}</span>` : ''}
+          </button>
+        </div>
+        <div class="subtab-meta">
+          ${idleWarnSession ? `<span class="badge badge-warn">${esc(tr('colabIdleBadge', { min: idleWarnSession.idleMinutes || 0 }))} · ${esc(idleWarnSession.name || idleWarnSession.endpoint)}</span>` : ''}
+        </div>
+      </div>
+
+      <div class="subtab-panel" data-colab-subpanel="runtime"${activeSubTab !== 'runtime' ? ' hidden' : ''}>
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabSessionsTitle'))}</h2>
+              <span class="badge badge-muted">${esc(String(sessions.length))}</span>
+            </div>
+            ${
+              sessions.length > 1
+                ? uiState.confirmStopAllColab
+                  ? `<div class="slot-actions">
+                       <button type="button" class="btn btn-danger btn-sm" id="btn-colab-stop-all-confirm" ${busy ? 'disabled' : ''}>${esc(tr('colabStopAllConfirm'))}</button>
+                       <button type="button" class="btn btn-sm" id="btn-colab-stop-all-cancel">${esc(tr('cancel'))}</button>
+                     </div>`
+                  : `<button type="button" class="btn btn-danger btn-sm" id="btn-colab-stop-all" ${busy ? 'disabled' : ''}>${esc(tr('colabStopAll'))}</button>`
+                : ''
+            }
+          </div>
+          ${sessionRows}
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">${esc(tr('colabCreateTitle'))}</h2>
+          </div>
+          <div class="muted">${esc(tr('colabCreateHint'))}</div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="colab-new-session">${esc(tr('colabSessionNameLabel'))}</label>
+              <input type="text" id="colab-new-session" value="${esc(draft.session)}" placeholder="${esc(tr('colabSessionNamePlaceholder'))}" maxlength="40"${createDisabled ? ' disabled' : ''} />
+            </div>
+            <div class="field">
+              <label for="colab-new-acc">${esc(tr('colabAcceleratorLabel'))}</label>
+              <select id="colab-new-acc"${createDisabled ? ' disabled' : ''}>${accOptionsHtml}</select>
+            </div>
+          </div>
+          <div class="toggle-section toggle-section-plain">
+            <label class="brew-switch-wrap">
+              <span>${esc(tr('colabHighMemLabel'))}</span>
+              <input type="checkbox" id="colab-new-high-mem" ${draft.highMem && supportsHighMem ? 'checked' : ''}${createDisabled || !supportsHighMem ? ' disabled' : ''} />
+            </label>
+            <label class="brew-switch-wrap">
+              <span>${esc(tr('colabAutoFallbackLabel'))}</span>
+              <input type="checkbox" id="colab-new-auto-fallback" switch role="switch" ${draft.autoFallback ? 'checked' : ''}${createDisabled ? ' disabled' : ''} />
+            </label>
+          </div>
+          ${draft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'create', chain: draft.fallbackChain, disabled: createDisabled }) : ''}
+          <div class="editor-footer editor-footer-plain">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-colab-create"${createDisabled ? ' disabled' : ''}>${esc(uiState.colabCreating ? tr('colabCreatingBtn') : tr('colabCreateBtn'))}</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">${esc(tr('colabExecTitle'))}</h2>
+          </div>
+          ${
+            namedSessions.length === 0
+              ? `<div class="muted">${esc(tr('colabNeedNamedSession'))}</div>`
+              : `<div class="form-grid-2">
+                   <div class="field">
+                     <label for="colab-exec-session">${esc(tr('colabSelectSessionLabel'))}</label>
+                     <select id="colab-exec-session"${uiState.colabExecRunning ? ' disabled' : ''}>${namedSessions
+                       .map((s) => `<option value="${esc(s.name)}" ${execSessionVal === s.name ? 'selected' : ''}>${esc(s.name)} (${esc(s.hardware)})</option>`)
+                       .join('')}</select>
+                   </div>
+                   <div class="field">
+                     <label for="colab-exec-timeout">${esc(tr('colabExecTimeoutLabel'))}</label>
+                     <select id="colab-exec-timeout"${uiState.colabExecRunning ? ' disabled' : ''}>${[30, 60, 120, 300]
+                       .map((sec) => `<option value="${sec}" ${Number(uiState.colabExecTimeoutSec) === sec ? 'selected' : ''}>${sec}s</option>`)
+                       .join('')}</select>
+                   </div>
+                 </div>
+                 <textarea id="colab-exec-code" class="mono" rows="5" placeholder="${esc(tr('colabExecCodePlaceholder'))}"${uiState.colabExecRunning ? ' disabled' : ''}>${esc(uiState.colabExecCode)}</textarea>
+                 <div class="editor-footer editor-footer-plain">
+                   ${
+                     uiState.colabExecRunning
+                       ? `<button type="button" class="btn btn-primary btn-sm" disabled>${esc(tr('colabExecRunning'))}</button>
+                          <button type="button" class="btn btn-danger btn-sm" id="btn-colab-exec-cancel">${esc(tr('colabExecCancel'))}</button>`
+                       : `<button type="button" class="btn btn-primary btn-sm" id="btn-colab-exec-run">${esc(tr('colabExecRun'))}</button>`
+                   }
+                 </div>
+                 ${execOutHtml}`
+          }
+        </section>
+      </div>
+
+      <div class="subtab-panel" data-colab-subpanel="presets"${activeSubTab !== 'presets' ? ' hidden' : ''}>
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabPresetsTitle'))}</h2>
+              <span class="badge badge-muted">${esc(String(presets.length))}</span>
+            </div>
+            <div class="slot-actions">
+              <button type="button" class="btn btn-sm" id="btn-colab-preset-copy-ai-template">${esc(tr('colabPresetCopyAiTemplateBtn'))}</button>
+              <button type="button" class="btn btn-sm" id="btn-colab-preset-export-all">${esc(tr('colabPresetExportAllBtn'))}</button>
+              <button type="button" class="btn btn-sm" id="btn-colab-preset-import-toggle"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetImportBtn'))}</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-colab-preset-add"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetAddBtn'))}</button>
+            </div>
+          </div>
+          <div class="muted">${esc(tr('colabPresetsHint'))}</div>
+          ${presetListHtml}
+          ${presetEditorHtml}
+          ${
+            uiState.colabPresetExportText
+              ? `<div class="quota-box stack-sm">
+                   <div class="card-header">
+                     <strong>${esc(tr('colabPresetExportTitle'))}</strong>
+                     <div class="slot-actions">
+                       <button type="button" class="btn btn-sm" id="btn-colab-preset-export-copy">${esc(tr('copy'))}</button>
+                       <button type="button" class="btn btn-sm" id="btn-colab-preset-export-download">${esc(tr('colabPresetDownloadJsonBtn'))}</button>
+                       <button type="button" class="btn btn-sm" id="btn-colab-preset-export-close">${esc(tr('cancel'))}</button>
+                     </div>
+                   </div>
+                   <textarea id="colab-preset-export-box" class="mono" rows="8" readonly>${esc(uiState.colabPresetExportText)}</textarea>
+                 </div>`
+              : ''
+          }
+          ${
+            uiState.colabPresetImportOpen
+              ? `<div class="quota-box stack-sm">
+                   <div class="card-header">
+                     <strong>${esc(tr('colabPresetImportTitle'))}</strong>
+                     <div class="slot-actions">
+                       <label class="btn btn-sm btn-file-label">
+                         ${esc(tr('colabPresetImportFileBtn'))}
+                         <input type="file" id="colab-preset-import-file" accept=".json,application/json" class="file-input-hidden"${configLocked ? ' disabled' : ''} />
+                       </label>
+                       <select class="select-auto" id="colab-preset-import-mode"${configLocked ? ' disabled' : ''}>
+                         <option value="merge" ${uiState.colabPresetImportMode !== 'replace' ? 'selected' : ''}>${esc(tr('colabPresetImportModeMerge'))}</option>
+                         <option value="replace" ${uiState.colabPresetImportMode === 'replace' ? 'selected' : ''}>${esc(tr('colabPresetImportModeReplace'))}</option>
+                       </select>
+                     </div>
+                   </div>
+                   <textarea id="colab-preset-import-box" class="mono" rows="7" placeholder="${esc(tr('colabPresetImportPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(uiState.colabPresetImportText)}</textarea>
+                   <div class="editor-footer">
+                     <button type="button" class="btn btn-sm" id="btn-colab-preset-import-cancel">${esc(tr('cancel'))}</button>
+                     <button type="button" class="btn btn-primary btn-sm" id="btn-colab-preset-import-confirm"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetImportConfirmBtn'))}</button>
+                   </div>
+                 </div>`
+              : ''
+          }
+        </section>
+      </div>
+
+      <div class="subtab-panel" data-colab-subpanel="files"${activeSubTab !== 'files' ? ' hidden' : ''}>
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabFilesTitle'))}</h2>
+              <span class="badge badge-muted mono">${esc(uiState.colabFilesPath || '/content')}</span>
+            </div>
+            ${
+              namedSessions.length > 0
+                ? `<div class="slot-actions">
+                     <button type="button" class="btn btn-sm" id="btn-colab-files-up">${esc(tr('colabFilesParent'))}</button>
+                     <button type="button" class="btn btn-sm" id="btn-colab-files-refresh">${esc(tr('topRefresh'))}</button>
+                   </div>`
+                : ''
+            }
+          </div>
+          ${
+            namedSessions.length > 0
+              ? `<div class="form-grid-2">
+                   <div class="field">
+                     <label for="colab-files-session">${esc(tr('colabSelectSessionLabel'))}</label>
+                     <select id="colab-files-session">${namedSessions
+                       .map((s) => `<option value="${esc(s.name)}" ${filesSessionVal === s.name ? 'selected' : ''}>${esc(s.name)}</option>`)
+                       .join('')}</select>
+                   </div>
+                   <div class="field">
+                     <label for="colab-files-path">${esc(tr('colabFilesPathPlaceholder'))}</label>
+                     <input type="text" id="colab-files-path" class="mono" value="${esc(uiState.colabFilesPath)}" placeholder="${esc(tr('colabFilesPathPlaceholder'))}" />
+                   </div>
+                 </div>`
+              : ''
+          }
+          ${filesBody}
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabSettingsCardTitle'))}</h2>
+              ${driveStatus?.ok ? `<span class="badge badge-ok">${esc(tr('colabDriveReadyBadge'))}</span>` : ''}
+            </div>
+          </div>
+          <div class="form-grid-4">
+            <div class="field">
+              <label for="colab-auth-mode">${esc(tr('colabAuthModeLabel'))}</label>
+              <select id="colab-auth-mode"${configLocked ? ' disabled' : ''}>
+                <option value="oauth2" ${authMode === 'oauth2' ? 'selected' : ''}>${esc(tr('colabAuthOauth2'))}</option>
+                <option value="adc" ${authMode === 'adc' ? 'selected' : ''}>${esc(tr('colabAuthAdc'))}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="colab-low-balance">${esc(tr('colabLowBalThresholdLabel'))}</label>
+              <input type="number" id="colab-low-balance" min="0" max="100000" step="1" value="${esc(lowBalThreshold)}"${configLocked ? ' disabled' : ''} />
+            </div>
+            <div class="field">
+              <label for="colab-idle-warn">${esc(tr('colabIdleWarnLabel'))}</label>
+              <input type="number" id="colab-idle-warn" min="0" max="1440" step="1" value="${esc(idleWarnMinutes)}"${configLocked ? ' disabled' : ''} />
+            </div>
+            <div class="field">
+              <label for="colab-idle-autostop">${esc(tr('colabIdleAutoStopLabel'))}</label>
+              <input type="number" id="colab-idle-autostop" min="0" max="1440" step="1" value="${esc(idleAutoStopMinutes)}"${configLocked ? ' disabled' : ''} />
+            </div>
+          </div>
+          <div class="quota-box stack-sm">
+            <div class="card-header">
+              <strong>${esc(tr('colabDriveSectionTitle'))}</strong>
+              <div class="slot-actions">
+                ${driveStatus?.ok ? `<span class="badge badge-ok">${esc(tr('colabDriveReadyBadge'))}</span>` : ''}
+                <button type="button" class="btn btn-sm" id="btn-colab-drive-check" ${uiState.colabDriveChecking ? 'disabled' : ''}>${esc(tr('colabDriveCheckAuthBtn'))}</button>
+              </div>
+            </div>
+            <div class="muted">${esc(tr('colabDriveSeparateAccountHint'))}</div>
+            ${
+              driveStatus?.ok && (driveStatus.email || driveStatus.quotaProject)
+                ? `<div class="account-bar">
+                     <div class="muted">${driveStatus.email ? `${esc(tr('colabDriveAccountLabel'))}: <strong class="mono">${esc(driveStatus.email)}</strong>` : ''}</div>
+                     ${driveStatus.quotaProject ? `<span class="badge badge-muted mono">${esc(tr('colabDriveQuotaProjectDetected', { project: driveStatus.quotaProject }))}</span>` : ''}
+                   </div>`
+                : ''
+            }
+            <div class="toggle-section toggle-section-plain">
+              <label class="brew-switch-wrap">
+                <span>${esc(tr('colabDriveEnableLabel'))}</span>
+                <input type="checkbox" id="colab-drive-enabled" switch role="switch" ${driveCfg.enabled ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+              </label>
+            </div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="colab-drive-quota-project">${esc(tr('colabDriveQuotaProjectLabel'))}</label>
+                <input type="text" id="colab-drive-quota-project" value="${esc(driveCfg.quotaProject || '')}" placeholder="${esc(tr('colabDriveQuotaProjectPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+              </div>
+              <div class="field">
+                <label for="colab-drive-folder-name">${esc(tr('colabDriveFolderNameLabel'))}</label>
+                <input type="text" id="colab-drive-folder-name" value="${esc(driveCfg.folderName || 'Model_Scheduler_Colab_Outputs')}"${configLocked ? ' disabled' : ''} />
+              </div>
+              <div class="field">
+                <label for="colab-drive-folder-id">${esc(tr('colabPresetDriveFolderIdLabel'))}</label>
+                <input type="text" id="colab-drive-folder-id" value="${esc(driveCfg.folderId || '')}" placeholder="${esc(tr('colabPresetDriveFolderIdPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+              </div>
+            </div>
+            ${
+              !driveStatus?.ok
+                ? `<div class="notice warn notice-stack">
+                     <span>${esc(tr('colabDriveNotReadyHint'))}</span>
+                     <div class="cmd-row">
+                       <code class="mono cmd-code">${esc(COLAB_DRIVE_LOGIN_CMD_UI)}</code>
+                       <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(COLAB_DRIVE_LOGIN_CMD_UI)}" data-colab-drive-login-cmd="1">${esc(tr('copyCommand'))}</button>
+                     </div>
+                   </div>`
+                : ''
+            }
+          </div>
+          <div class="editor-footer editor-footer-plain">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-colab-settings"${configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
+          </div>
+        </section>
+      </div>`;
+  }
+
+
+  function bindColabTabEvents() {
+  const colabSubTabBtns = Array.from(panelRoot.querySelectorAll('[data-colab-subtab]'));
+  const activateColabSubTab = (nextKey, { focusBtn = false } = {}) => {
+    if (nextKey !== 'runtime' && nextKey !== 'presets' && nextKey !== 'files') return;
+    uiState.colabSubTab = nextKey;
+    colabSubTabBtns.forEach((b) => {
+      const isActive = b.dataset.colabSubtab === nextKey;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      b.setAttribute('tabindex', isActive ? '0' : '-1');
+      if (isActive && focusBtn) b.focus();
+    });
+    panelRoot.querySelectorAll('[data-colab-subpanel]').forEach((panel) => {
+      panel.hidden = panel.dataset.colabSubpanel !== nextKey;
+    });
+    if (
+      nextKey === 'files' &&
+      uiState.data?.config?.colabMonitor?.enabled &&
+      (!uiState.colabDriveStatus?.ok || Date.now() - (uiState.colabDriveLastCheckedAtMs || 0) > 30_000)
+    ) {
+      void fetchColabDriveStatus({ silent: true });
+    }
+  };
+  colabSubTabBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      activateColabSubTab(btn.dataset.colabSubtab || 'runtime');
+    });
+    btn.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'Home' && ev.key !== 'End') return;
+      ev.preventDefault();
+      let nextIdx = idx;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % colabSubTabBtns.length;
+      else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + colabSubTabBtns.length) % colabSubTabBtns.length;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = colabSubTabBtns.length - 1;
+      const target = colabSubTabBtns[nextIdx]?.dataset?.colabSubtab || 'runtime';
+      activateColabSubTab(target, { focusBtn: true });
+    });
+  });
+  document.getElementById('btn-save-colab-settings')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const modeSel = document.getElementById('colab-auth-mode');
+    const threshInput = document.getElementById('colab-low-balance');
+    const idleWarnInput = document.getElementById('colab-idle-warn');
+    const idleAutoStopInput = document.getElementById('colab-idle-autostop');
+    const driveEnabledChk = document.getElementById('colab-drive-enabled');
+    const driveProjInput = document.getElementById('colab-drive-quota-project');
+    const driveFolderNameInput = document.getElementById('colab-drive-folder-name');
+    const driveFolderIdInput = document.getElementById('colab-drive-folder-id');
+    const prevAuthMode = uiState.data?.config?.colabMonitor?.authMode === 'adc' ? 'adc' : 'oauth2';
+    const authMode = modeSel?.value === 'adc' ? 'adc' : 'oauth2';
+    const rawNum = Number(threshInput?.value ?? 0);
+    const lowBalanceThreshold = Number.isFinite(rawNum) ? Math.max(0, Math.min(100000, Math.round(rawNum * 100) / 100)) : 0;
+    const clampMin = (v, def) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(1440, Math.round(n))) : def;
+    };
+    const idleWarnMinutes = clampMin(idleWarnInput?.value ?? 15, 15);
+    const idleAutoStopMinutes = clampMin(idleAutoStopInput?.value ?? 0, 0);
+    const driveDirectUpload = {
+      enabled: Boolean(driveEnabledChk?.checked),
+      quotaProject: String(driveProjInput?.value || '').trim(),
+      folderName: String(driveFolderNameInput?.value || '').trim() || 'Model_Scheduler_Colab_Outputs',
+      folderId: String(driveFolderIdInput?.value || '').trim(),
+    };
+    await runMutation(
+      btn,
+      async (epoch) => {
+        const res = await callTool('app_save_colab_monitor', {
+          authMode,
+          lowBalanceThreshold,
+          idleWarnMinutes,
+          idleAutoStopMinutes,
+          driveDirectUpload,
+        });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res.config) uiState.data.config = res.config;
+        if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+        showToast(tr('toastColabSettingsSaved'));
+        deferOrRenderForTabs(['routing', 'clis', 'colab']);
+        void fetchColabDriveStatus({ silent: true, quotaProject: driveDirectUpload.quotaProject });
+        if (
+          uiState.data?.config?.colabMonitor?.enabled &&
+          uiState.data?.clis?.colab?.installed &&
+          (authMode !== prevAuthMode || !uiState.data?.colabQuota?.ok)
+        ) {
+          if (uiState.tab === 'colab') {
+            void fetchColabOverview({ forceRefresh: true, silent: true });
+          } else {
+            void fetchColabQuota({ forceRefresh: true, silent: true });
+          }
+        }
+      },
+      { configLockedAction: true },
+    );
+  });
+  document.getElementById('btn-colab-drive-check')?.addEventListener('click', async () => {
+    if (uiState.colabDriveChecking) return;
+    const projVal = String(document.getElementById('colab-drive-quota-project')?.value || '').trim();
+    await fetchColabDriveStatus({ silent: false, quotaProject: projVal });
+  });
+  document.getElementById('btn-colab-preset-add')?.addEventListener('click', () => {
+    uiState.colabPresetEditingId = '__new__';
+    uiState.colabPresetDraft = createBlankColabPresetDraft();
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-preset-copy-ai-template')?.addEventListener('click', async () => {
+    const existing = Array.isArray(uiState.data?.config?.colabMonitor?.presets)
+      ? uiState.data.config.colabMonitor.presets
+      : [];
+    const tpl = buildColabPresetAiTemplate(uiState.lang, existing);
+    const ok = await copyTextToClipboard(tpl);
+    showToast(ok ? tr('toastColabAiTemplateCopied') : selectCopyShortcutToast());
+  });
+  document.getElementById('btn-colab-preset-cancel')?.addEventListener('click', () => {
+    uiState.colabPresetEditingId = null;
+    uiState.colabPresetDraft = null;
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-preset-name')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.name = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-keywords')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.keywordsText = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-acc')?.addEventListener('change', (ev) => {
+    if (!uiState.colabPresetDraft) return;
+    uiState.colabPresetDraft.accelerator = ev.currentTarget.value;
+    if (!COLAB_HIGH_MEM_SET.has(String(ev.currentTarget.value || '').toUpperCase())) {
+      uiState.colabPresetDraft.highMem = false;
+    }
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-preset-high-mem')?.addEventListener('change', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.highMem = Boolean(ev.currentTarget.checked);
+  });
+  document.getElementById('colab-preset-lifecycle')?.addEventListener('change', (ev) => {
+    if (!uiState.colabPresetDraft) return;
+    uiState.colabPresetDraft.lifecycle = ev.currentTarget.value === 'ephemeral' ? 'ephemeral' : 'persistent';
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-preset-session')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.sessionName = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-output-mode')?.addEventListener('change', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.outputMode = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-local-dir')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.localOutputDir = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-drive-folder-id')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.driveFolderId = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-confirm-start')?.addEventListener('change', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.confirmBeforeStart = Boolean(ev.currentTarget.checked);
+  });
+  document.getElementById('colab-preset-auto-fallback')?.addEventListener('change', (ev) => {
+    if (!uiState.colabPresetDraft) return;
+    uiState.colabPresetDraft.autoFallback = Boolean(ev.currentTarget.checked);
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-preset-confirm-save-path')?.addEventListener('change', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.confirmSavePathBeforeRun = Boolean(ev.currentTarget.checked);
+  });
+  document.getElementById('colab-preset-auto-save-round')?.addEventListener('change', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.autoSaveEveryRound = Boolean(ev.currentTarget.checked);
+  });
+  const getFbDraft = (prefix) => (prefix === 'create' ? uiState.colabCreateDraft : uiState.colabPresetDraft);
+  panelRoot.querySelectorAll('[data-colab-fb-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = getFbDraft(btn.dataset.colabFbAdd);
+      if (!target) return;
+      if (!Array.isArray(target.fallbackChain)) target.fallbackChain = [];
+      if (target.fallbackChain.length >= 6) return;
+      target.fallbackChain.push({ accelerator: 'A100', highMem: true });
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fb-acc]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const target = getFbDraft(sel.dataset.colabFbAcc);
+      const idx = Number(sel.dataset.colabFbIdx);
+      if (!target || !Array.isArray(target.fallbackChain) || !target.fallbackChain[idx]) return;
+      const nextAcc = sel.value;
+      target.fallbackChain[idx].accelerator = nextAcc;
+      if (!COLAB_HIGH_MEM_SET.has(String(nextAcc).toUpperCase())) {
+        target.fallbackChain[idx].highMem = false;
+      }
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fb-hm]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const target = getFbDraft(chk.dataset.colabFbHm);
+      const idx = Number(chk.dataset.colabFbIdx);
+      if (!target || !Array.isArray(target.fallbackChain) || !target.fallbackChain[idx]) return;
+      target.fallbackChain[idx].highMem = Boolean(chk.checked);
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fb-up]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = getFbDraft(btn.dataset.colabFbUp);
+      const idx = Number(btn.dataset.colabFbIdx);
+      if (!target || !Array.isArray(target.fallbackChain) || idx <= 0) return;
+      const arr = target.fallbackChain;
+      [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fb-down]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = getFbDraft(btn.dataset.colabFbDown);
+      const idx = Number(btn.dataset.colabFbIdx);
+      if (!target || !Array.isArray(target.fallbackChain) || idx < 0 || idx >= target.fallbackChain.length - 1) return;
+      const arr = target.fallbackChain;
+      [arr[idx], arr[idx + 1]] = [arr[idx + 1], arr[idx]];
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fb-rm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = getFbDraft(btn.dataset.colabFbRm);
+      const idx = Number(btn.dataset.colabFbIdx);
+      if (!target || !Array.isArray(target.fallbackChain)) return;
+      target.fallbackChain.splice(idx, 1);
+      render({ preserveView: true });
+    });
+  });
+  document.getElementById('btn-colab-preset-export-all')?.addEventListener('click', async () => {
+    try {
+      const res = await callTool('app_export_colab_presets', {});
+      uiState.colabPresetExportText = res.jsonText || '';
+      uiState.colabPresetImportOpen = false;
+      showToast(tr('toastColabPresetsExported'));
+      render({ preserveView: true });
+    } catch (e) {
+      showToast(translateServerMessage(uiState.lang, e?.message) || tr('actionFailed'));
+    }
+  });
+  panelRoot.querySelectorAll('[data-colab-preset-export]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const presetId = btn.dataset.colabPresetExport || '';
+      try {
+        const res = await callTool('app_export_colab_presets', { presetId });
+        uiState.colabPresetExportText = res.jsonText || '';
+        uiState.colabPresetImportOpen = false;
+        showToast(tr('toastColabPresetsExported'));
+        render({ preserveView: true });
+      } catch (e) {
+        showToast(translateServerMessage(uiState.lang, e?.message) || tr('actionFailed'));
+      }
+    });
+  });
+  document.getElementById('btn-colab-preset-export-copy')?.addEventListener('click', async () => {
+    if (!uiState.colabPresetExportText) return;
+    const ok = await copyTextToClipboard(uiState.colabPresetExportText);
+    showToast(ok ? tr('toastCopied') : selectCopyShortcutToast());
+  });
+  document.getElementById('btn-colab-preset-export-download')?.addEventListener('click', () => {
+    if (!uiState.colabPresetExportText) return;
+    try {
+      const blob = new Blob([uiState.colabPresetExportText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'colab-presets.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      showToast(tr('actionFailed'));
+    }
+  });
+  document.getElementById('btn-colab-preset-export-close')?.addEventListener('click', () => {
+    uiState.colabPresetExportText = '';
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-preset-import-toggle')?.addEventListener('click', () => {
+    uiState.colabPresetImportOpen = !uiState.colabPresetImportOpen;
+    if (uiState.colabPresetImportOpen) uiState.colabPresetExportText = '';
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-preset-import-cancel')?.addEventListener('click', () => {
+    uiState.colabPresetImportOpen = false;
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-preset-import-mode')?.addEventListener('change', (ev) => {
+    uiState.colabPresetImportMode = ev.currentTarget.value === 'replace' ? 'replace' : 'merge';
+  });
+  document.getElementById('colab-preset-import-box')?.addEventListener('input', (ev) => {
+    uiState.colabPresetImportText = ev.currentTarget.value;
+  });
+  document.getElementById('colab-preset-import-file')?.addEventListener('change', async (ev) => {
+    const file = ev.currentTarget?.files?.[0];
+    if (!file) return;
+    try {
+      uiState.colabPresetImportText = await file.text();
+      render({ preserveView: true });
+    } catch {
+      showToast(tr('actionFailed'));
+    } finally {
+      ev.currentTarget.value = '';
+    }
+  });
+  document.getElementById('btn-colab-preset-import-confirm')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const jsonText = String(document.getElementById('colab-preset-import-box')?.value ?? uiState.colabPresetImportText ?? '').trim();
+    if (!jsonText) return;
+    const mode = document.getElementById('colab-preset-import-mode')?.value === 'replace' ? 'replace' : 'merge';
+    await runMutation(
+      btn,
+      async (epoch) => {
+        const res = await callTool('app_import_colab_presets', { jsonText, mode });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res.config) uiState.data.config = res.config;
+        uiState.colabPresetImportOpen = false;
+        uiState.colabPresetImportText = '';
+        showToast(tr('toastColabPresetsImported', { added: res.addedCount ?? 0, updated: res.updatedCount ?? 0 }));
+        deferOrRenderForTabs(['colab']);
+      },
+      { configLockedAction: true },
+    );
+  });
+  document.getElementById('colab-preset-task-prompt')?.addEventListener('input', (ev) => {
+    if (uiState.colabPresetDraft) uiState.colabPresetDraft.taskPrompt = ev.currentTarget.value;
+  });
+  document.getElementById('btn-colab-preset-switch-persistent')?.addEventListener('click', () => {
+    if (!uiState.colabPresetDraft) return;
+    uiState.colabPresetDraft.lifecycle = 'persistent';
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-preset-save')?.addEventListener('click', async (ev) => {
+    if (!uiState.colabPresetDraft) return;
+    const btn = ev.currentTarget;
+    const d = uiState.colabPresetDraft;
+    const name = String(d.name || '').trim();
+    if (!name) return;
+    const existing = Array.isArray(uiState.data?.config?.colabMonitor?.presets)
+      ? [...uiState.data.config.colabMonitor.presets]
+      : [];
+    const entry = {
+      ...(d.id ? { id: d.id } : {}),
+      name,
+      enabled: d.enabled !== false,
+      keywords: parsePresetKeywordsInput(d.keywordsText),
+      accelerator: d.accelerator || 'CPU',
+      highMem: Boolean(d.highMem),
+      autoFallback: Boolean(d.autoFallback),
+      fallbackChain: Array.isArray(d.fallbackChain) ? d.fallbackChain : [],
+      lifecycle: d.lifecycle === 'ephemeral' ? 'ephemeral' : 'persistent',
+      sessionName: String(d.sessionName || '').trim(),
+      confirmBeforeStart: d.confirmBeforeStart !== false,
+      confirmSavePathBeforeRun: d.confirmSavePathBeforeRun !== false,
+      autoSaveEveryRound: d.autoSaveEveryRound !== false,
+      outputMode: d.outputMode || 'drive_resumable',
+      driveFolderId: String(d.driveFolderId || '').trim(),
+      localOutputDir: String(d.localOutputDir || '').trim(),
+      taskPrompt: String(d.taskPrompt || '').trim(),
+    };
+    const nextPresets =
+      uiState.colabPresetEditingId && uiState.colabPresetEditingId !== '__new__'
+        ? existing.map((p) => (p.id === uiState.colabPresetEditingId ? entry : p))
+        : [...existing, entry];
+    await runMutation(
+      btn,
+      async (epoch) => {
+        const res = await callTool('app_save_colab_monitor', { presets: nextPresets });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res.config) uiState.data.config = res.config;
+        uiState.colabPresetEditingId = null;
+        uiState.colabPresetDraft = null;
+        showToast(tr('toastColabPresetSaved'));
+        deferOrRenderForTabs(['colab']);
+      },
+      { configLockedAction: true },
+    );
+  });
+  panelRoot.querySelectorAll('[data-colab-preset-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.colabPresetEdit || '';
+      const found = (uiState.data?.config?.colabMonitor?.presets || []).find((p) => p.id === id);
+      if (!found) return;
+      uiState.colabPresetEditingId = found.id;
+      uiState.colabPresetDraft = {
+        ...found,
+        keywordsText: Array.isArray(found.keywords) ? found.keywords.join(', ') : '',
+      };
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-preset-toggle]').forEach((chk) => {
+    chk.addEventListener('change', async () => {
+      const id = chk.dataset.colabPresetToggle || '';
+      const enabled = Boolean(chk.checked);
+      const existing = Array.isArray(uiState.data?.config?.colabMonitor?.presets)
+        ? uiState.data.config.colabMonitor.presets
+        : [];
+      const nextPresets = existing.map((p) => (p.id === id ? { ...p, enabled } : p));
+      await runMutation(
+        chk,
+        async (epoch) => {
+          const res = await callTool('app_save_colab_monitor', { presets: nextPresets });
+          if (epoch !== uiState.stateEpoch) return;
+          if (res.config) uiState.data.config = res.config;
+          showToast(tr('toastColabPresetSaved'));
+          deferOrRenderForTabs(['colab']);
+        },
+        { configLockedAction: true },
+      );
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-preset-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.colabPresetDel || '';
+      const existing = Array.isArray(uiState.data?.config?.colabMonitor?.presets)
+        ? uiState.data.config.colabMonitor.presets
+        : [];
+      const nextPresets = existing.filter((p) => p.id !== id);
+      await runMutation(
+        btn,
+        async (epoch) => {
+          const res = await callTool('app_save_colab_monitor', { presets: nextPresets });
+          if (epoch !== uiState.stateEpoch) return;
+          if (res.config) uiState.data.config = res.config;
+          if (uiState.colabPresetEditingId === id) {
+            uiState.colabPresetEditingId = null;
+            uiState.colabPresetDraft = null;
+          }
+          showToast(tr('toastColabPresetDeleted'));
+          deferOrRenderForTabs(['colab']);
+        },
+        { configLockedAction: true },
+      );
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-upload-drive]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const remotePath = btn.dataset.colabUploadDrive || '';
+      if (!remotePath || uiState.colabDriveUploadingPath || !uiState.colabFilesSession) return;
+      uiState.colabDriveUploadingPath = remotePath;
+      render({ preserveView: true });
+      try {
+        const res = await callTool('app_colab_upload_to_drive', {
+          session: uiState.colabFilesSession,
+          remotePath,
+        });
+        if (res.config) uiState.data.config = res.config;
+        showToast(tr('toastColabDriveUploaded', { name: res.name || remotePath }));
+      } catch (e) {
+        showToast(translateServerMessage(uiState.lang, e?.message) || tr('actionFailed'));
+      } finally {
+        uiState.colabDriveUploadingPath = null;
+        if (uiState.tab === 'colab') render({ preserveView: true });
+      }
+    });
+  });
+  document.getElementById('btn-refresh-colab-tab')?.addEventListener('click', () => {
+    if (uiState.colabOverviewLoading || uiState.colabQuotaLoading) return;
+    if (getRefreshCooldownMs('colab') > 0) {
+      showToast(tr('toastRefreshCooldown'));
+      return;
+    }
+    void fetchColabOverview({ forceRefresh: true, silent: false });
+    void fetchColabDriveStatus({ silent: true });
+  });
+  document.getElementById('btn-colab-logout')?.addEventListener('click', () => {
+    uiState.confirmLogoutColab = true;
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-logout-cancel')?.addEventListener('click', () => {
+    uiState.confirmLogoutColab = false;
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-logout-confirm')?.addEventListener('click', async () => {
+    uiState.confirmLogoutColab = false;
+    uiState.colabActionBusy = 'logout';
+    render({ preserveView: true });
+    try {
+      const res = await callTool('app_colab_logout', {});
+      uiState.data.colabQuota = res?.colabQuota ?? null;
+      clearColabSignedInState({
+        error: res?.colabQuota?.error || '',
+        errorCode: res?.colabQuota?.errorCode || '',
+      });
+      showToast(tr('toastColabLoggedOut'));
+      if (isColabAwaitingAuth()) {
+        armColabAuthWatch();
+      }
+    } catch (e) {
+      showToast(e?.message || tr('actionFailed'));
+    } finally {
+      uiState.colabActionBusy = null;
+      deferOrRenderForTabs(['colab', 'routing']);
+    }
+  });
+  document.getElementById('colab-new-session')?.addEventListener('input', (ev) => {
+    uiState.colabCreateDraft.session = ev.currentTarget.value;
+  });
+  document.getElementById('colab-new-acc')?.addEventListener('change', (ev) => {
+    uiState.colabCreateDraft.accelerator = ev.currentTarget.value;
+    if (!COLAB_HIGH_MEM_SET.has(String(ev.currentTarget.value || '').toUpperCase())) {
+      uiState.colabCreateDraft.highMem = false;
+    }
+    render({ preserveView: true });
+  });
+  document.getElementById('colab-new-high-mem')?.addEventListener('change', (ev) => {
+    uiState.colabCreateDraft.highMem = Boolean(ev.currentTarget.checked);
+  });
+  document.getElementById('colab-new-auto-fallback')?.addEventListener('change', (ev) => {
+    uiState.colabCreateDraft.autoFallback = Boolean(ev.currentTarget.checked);
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-create')?.addEventListener('click', async () => {
+    if (!uiState.data?.colabQuota?.ok || uiState.colabCreating || uiState.colabActionBusy) return;
+    const { session, accelerator, highMem, autoFallback, fallbackChain } = uiState.colabCreateDraft;
+    uiState.colabCreating = true;
+    render({ preserveView: true });
+    try {
+      const res = await callTool('app_colab_create_runtime', {
+        session,
+        accelerator,
+        highMem,
+        autoFallback: Boolean(autoFallback),
+        fallbackChain: autoFallback && Array.isArray(fallbackChain) ? fallbackChain : [],
+      });
+      if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+      if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+      uiState.colabSessionsOk = Boolean(res.sessionsOk ?? true);
+      uiState.colabCreateDraft.session = '';
+      if (res.fellBack && res.selectedAccelerator) {
+        const toLabel = `${res.selectedAccelerator}${res.selectedHighMem ? ' High-RAM' : ''}`;
+        showToast(tr('toastColabRuntimeFallback', { from: accelerator, to: toLabel }));
+      } else {
+        showToast(tr('toastColabRuntimeCreated'));
+      }
+    } catch (e) {
+      showToast(translateServerMessage(uiState.lang, e?.message) || tr('actionFailed'));
+    } finally {
+      uiState.colabCreating = false;
+      if (uiState.tab === 'colab') render({ preserveView: true });
+    }
+  });
+  document.getElementById('btn-colab-stop-all')?.addEventListener('click', () => {
+    uiState.confirmStopAllColab = true;
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-stop-all-cancel')?.addEventListener('click', () => {
+    uiState.confirmStopAllColab = false;
+    render({ preserveView: true });
+  });
+  document.getElementById('btn-colab-stop-all-confirm')?.addEventListener('click', async () => {
+    uiState.confirmStopAllColab = false;
+    uiState.colabActionBusy = 'stop-all';
+    render({ preserveView: true });
+    try {
+      const res = await callTool('app_colab_stop_runtime', { all: true });
+      if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+      if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+      showToast(tr('toastColabRuntimeStopped'));
+    } catch (e) {
+      showToast(e?.message || tr('actionFailed'));
+    } finally {
+      uiState.colabActionBusy = null;
+      if (uiState.tab === 'colab') render({ preserveView: true });
+    }
+  });
+  panelRoot.querySelectorAll('[data-colab-stop]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.colabStop || null;
+      uiState.confirmStopColabTarget = target;
+      const sess = (uiState.colabSessions || []).find((s) => (s.isOrphan ? s.endpoint : s.name) === target);
+      if (sess && !sess.isOrphan && sess.name) {
+        uiState.colabStopInspectingTarget = target;
+        render({ preserveView: true });
+        const epoch = uiState.stateEpoch;
+        void callTool('app_colab_inspect_before_stop', { session: sess.name })
+          .then((res) => {
+            if (epoch !== uiState.stateEpoch) return;
+            uiState.colabStopInspectByTarget[target] = res;
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (uiState.colabStopInspectingTarget === target) {
+              uiState.colabStopInspectingTarget = null;
+            }
+            if (uiState.tab === 'colab') render({ preserveView: true });
+          });
+        return;
+      }
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-stop-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.confirmStopColabTarget = null;
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-stop-confirm]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = btn.dataset.colabStopConfirm || '';
+      uiState.confirmStopColabTarget = null;
+      if (!target) return;
+      uiState.colabActionBusy = `stop:${target}`;
+      render({ preserveView: true });
+      try {
+        const res = await callTool('app_colab_stop_runtime', { target });
+        if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+        if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+        showToast(tr('toastColabRuntimeStopped'));
+      } catch (e) {
+        showToast(e?.message || tr('actionFailed'));
+      } finally {
+        uiState.colabActionBusy = null;
+        if (uiState.tab === 'colab') render({ preserveView: true });
+      }
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-restart]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const session = btn.dataset.colabRestart || '';
+      if (!session || uiState.colabActionBusy) return;
+      uiState.colabActionBusy = `restart:${session}`;
+      render({ preserveView: true });
+      try {
+        await callTool('app_colab_restart_kernel', { session });
+        showToast(tr('toastColabKernelRestarted'));
+      } catch (e) {
+        showToast(e?.message || tr('actionFailed'));
+      } finally {
+        uiState.colabActionBusy = null;
+        if (uiState.tab === 'colab') render({ preserveView: true });
+      }
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-url]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const session = btn.dataset.colabUrl || '';
+      const endpoint = btn.dataset.colabEndpoint || '';
+      try {
+        const res = await callTool('app_colab_runtime_url', { session, endpoint });
+        if (res.url) void openExternalUrl(res.url);
+      } catch (e) {
+        showToast(e?.message || tr('actionFailed'));
+      }
+    });
+  });
+  document.getElementById('colab-exec-session')?.addEventListener('change', (ev) => {
+    uiState.colabExecSession = ev.currentTarget.value;
+  });
+  document.getElementById('colab-exec-timeout')?.addEventListener('change', (ev) => {
+    uiState.colabExecTimeoutSec = Number(ev.currentTarget.value) || 120;
+  });
+  document.getElementById('colab-exec-code')?.addEventListener('input', (ev) => {
+    uiState.colabExecCode = ev.currentTarget.value;
+  });
+  document.getElementById('btn-colab-exec-run')?.addEventListener('click', async () => {
+    const session = document.getElementById('colab-exec-session')?.value || uiState.colabExecSession;
+    const code = document.getElementById('colab-exec-code')?.value ?? uiState.colabExecCode;
+    const timeoutSec = Number(document.getElementById('colab-exec-timeout')?.value) || uiState.colabExecTimeoutSec || 120;
+    uiState.colabExecSession = session;
+    uiState.colabExecCode = code;
+    uiState.colabExecTimeoutSec = timeoutSec;
+    if (!session || !code.trim()) return;
+    uiState.colabExecRunning = true;
+    uiState.colabExecResult = null;
+    render({ preserveView: true });
+    try {
+      const res = await callTool('app_colab_exec', { session, code, timeoutSec });
+      uiState.colabExecResult = res;
+    } catch (e) {
+      uiState.colabExecResult = { ok: false, stdout: '', stderr: '', error: e?.message || tr('actionFailed'), exitCode: null, durationMs: 0 };
+    } finally {
+      uiState.colabExecRunning = false;
+      if (uiState.tab === 'colab') render({ preserveView: true });
+    }
+  });
+  document.getElementById('btn-colab-exec-cancel')?.addEventListener('click', async () => {
+    try {
+      await callTool('app_colab_exec_cancel', {});
+    } catch {
+      // ignore cancel failures
+    }
+  });
+  document.getElementById('colab-files-session')?.addEventListener('change', (ev) => {
+    uiState.colabFilesSession = ev.currentTarget.value;
+    void fetchColabFiles(uiState.colabFilesSession, uiState.colabFilesPath, { silent: false });
+  });
+  document.getElementById('btn-colab-files-refresh')?.addEventListener('click', () => {
+    const pathVal = document.getElementById('colab-files-path')?.value || uiState.colabFilesPath || '/content';
+    const sessVal = document.getElementById('colab-files-session')?.value || uiState.colabFilesSession;
+    void fetchColabFiles(sessVal, pathVal, { silent: false });
+  });
+  document.getElementById('btn-colab-files-up')?.addEventListener('click', () => {
+    const cur = String(document.getElementById('colab-files-path')?.value || uiState.colabFilesPath || '/content')
+      .trim()
+      .replace(/\/+$/u, '');
+    const parent = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) || '/' : '/';
+    const sessVal = document.getElementById('colab-files-session')?.value || uiState.colabFilesSession;
+    void fetchColabFiles(sessVal, parent, { silent: false });
+  });
+  panelRoot.querySelectorAll('[data-colab-open-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextPath = btn.dataset.colabOpenDir || '/content';
+      void fetchColabFiles(uiState.colabFilesSession, nextPath, { silent: false });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-copy-path]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const p = btn.dataset.colabCopyPath || '';
+      if (!p) return;
+      const ok = await copyTextToClipboard(p);
+      showToast(ok ? tr('toastColabPathCopied') : selectCopyShortcutToast());
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-rm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.confirmDeleteColabPath = btn.dataset.colabRm || null;
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-rm-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.confirmDeleteColabPath = null;
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-rm-confirm]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const path = btn.dataset.colabRmConfirm || '';
+      uiState.confirmDeleteColabPath = null;
+      if (!path) return;
+      uiState.colabActionBusy = `rm:${path}`;
+      render({ preserveView: true });
+      try {
+        await callTool('app_colab_rm', { session: uiState.colabFilesSession, path });
+        showToast(tr('toastColabFileDeleted'));
+        void fetchColabFiles(uiState.colabFilesSession, uiState.colabFilesPath, { silent: true });
+      } catch (e) {
+        showToast(e?.message || tr('actionFailed'));
+      } finally {
+        uiState.colabActionBusy = null;
+        if (uiState.tab === 'colab') render({ preserveView: true });
+      }
+    });
+  });
+  document.getElementById('btn-open-colab-billing')?.addEventListener('click', () => {
+    void openExternalUrl('https://colab.research.google.com/signup');
+  });
+  panelRoot.querySelectorAll('[data-copy-cli-cmd]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const cmd = btn.dataset.copyCliCmd || '';
+      if (!cmd) return;
+      if (btn.dataset.colabLoginCmd === '1') {
+        armColabAuthWatch();
+      }
+      if (btn.dataset.colabDriveLoginCmd === '1') {
+        armColabDriveAuthWatch();
+      }
+      const toastKey = btn.dataset.copyToastKey === 'toastColabSshCopied' ? 'toastColabSshCopied' : 'toastCommandCopied';
+      const ok = await copyTextToClipboard(cmd);
+      showToast(ok ? tr(toastKey) : selectCopyShortcutToast());
+    });
+  });
+  }
+
+  return { renderColabTab, bindColabTabEvents };
+}

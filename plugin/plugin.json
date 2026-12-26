@@ -1,0 +1,32 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "model-scheduler",
+  "displayName": "Model Scheduler",
+  "version": "2.0.0",
+  "description": "Multi-model orchestrator with dynamic CLI/HTTP runners, Antigravity quota-aware failover, custom triggers, and an 8-tab multilingual MCP App console.",
+  "logo": "assets/logo.png",
+  "license": "Apache-2.0",
+  "keywords": [
+    "multi-model",
+    "orchestrator",
+    "routing",
+    "failover",
+    "mcp-app",
+    "codex",
+    "claude-code",
+    "deepseek",
+    "opencode"
+  ],
+  "author": {
+    "name": "CoffeeOwl",
+    "email": "CoffeeOwl@encotime.com",
+    "url": "https://github.com/EncoTime"
+  },
+  "homepage": "https://github.com/EncoTime/Model_Scheduler",
+  "repository": "https://github.com/EncoTime/Model_Scheduler",
+  "suggestedPrompts": [
+    "Open the Model Scheduler console",
+    "Check Model Scheduler routing priority and quotas",
+    "Use Model Scheduler to implement the current task"
+  ]
+}

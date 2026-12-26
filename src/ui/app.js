@@ -1,0 +1,3977 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostFonts,
+  applyHostStyleVariables,
+} from '@modelcontextprotocol/ext-apps';
+
+import {
+  SUPPORTED_LANGUAGES,
+  VALID_LANGUAGE_SET,
+  formatCliJobStateI18n,
+  formatFailureKindI18n,
+  formatQuotaWindowI18n,
+  formatResetCountdownI18n,
+  getHtmlLang,
+  getLocalizedLanguageName,
+  t,
+  translateServerMessage,
+} from './i18n.js';
+import { groupRunsIntoTasks } from './run-groups.js';
+import {
+  REFRESH_COOLDOWN_MS,
+  REFRESH_COOLDOWN_TICK_MS,
+  computeRefreshButtonView,
+  getCooldownRemainingMs,
+  renderCooldownRingSvgFromState,
+  renderRefreshIconSvg,
+} from './refresh-cooldown.js';
+import { createRoutingTab } from './tabs/routing.js';
+import { createProvidersTab } from './tabs/providers.js';
+import { createKeysTab } from './tabs/keys.js';
+import { createClisTab } from './tabs/clis.js';
+import { createColabTab } from './tabs/colab.js';
+import { createBackupTab } from './tabs/backup.js';
+import { createRunsTab } from './tabs/runs.js';
+import { createLanguageTab } from './tabs/language.js';
+import { createTriggersTab } from './tabs/triggers.js';
+
+const FALLBACK_VERSION = '2.0.0';
+const app = new App({ name: 'Model_Scheduler', version: '2.0.0' }, {});
+
+function readCachedLang() {
+  try {
+    const saved = window.localStorage?.getItem('model_scheduler_lang');
+    if (saved && VALID_LANGUAGE_SET.has(saved)) return saved;
+  } catch {
+    // ignore storage access errors in sandboxed iframes
+  }
+  return 'zh';
+}
+
+function writeCachedLang(lang) {
+  try {
+    window.localStorage?.setItem('model_scheduler_lang', lang);
+  } catch {
+    // ignore
+  }
+}
+
+const uiState = {
+  lang: readCachedLang(),
+  tab: 'routing',
+  selectedProvider: 'agy',
+  selectedKeyPool: null,
+  providerPickerMode: null, // null | 'list' | 'form'
+  providerPickerSearch: '',
+  providerDraft: null, // { templateId, name, defaultBaseUrl, baseUrl, wireApi }
+  modelSearch: '',
+  diagnosticsText: '',
+  selectedRunTaskKey: null,
+  logsOpen: false,
+  logsLoading: false,
+  logsReqSeq: 0,
+  logEntries: [],
+  logFilterLevel: 'all',
+  logFilterCategory: 'all',
+  exportText: '',
+  importText: '',
+  importFeedback: null, // { ok: boolean, message: string }
+  quotaLoading: false,
+  opencodeQuotaLoading: false,
+  colabQuotaLoading: false,
+  colabOverviewLoading: false,
+  colabAuthPollTimer: null,
+  colabAuthPollInFlight: false,
+  colabPollMode: null,
+  colabAuthWatchUntilMs: 0,
+  colabAuthWatchExpired: false,
+  colabLastAutoCheckAtMs: 0,
+  colabSessions: [],
+  colabSessionsOk: false,
+  colabSessionsError: '',
+  colabSessionsErrorCode: '',
+  colabWhoami: null,
+  colabCreating: false,
+  colabActionBusy: null,
+  confirmStopColabTarget: null,
+  confirmStopAllColab: false,
+  confirmLogoutColab: false,
+  colabCreateDraft: { session: '', accelerator: 'CPU', highMem: false, autoFallback: false, fallbackChain: [] },
+  colabExecSession: '',
+  colabExecCode: '',
+  colabExecTimeoutSec: 120,
+  colabExecRunning: false,
+  colabExecResult: null,
+  colabFilesSession: '',
+  colabFilesPath: '/content',
+  colabFilesEntries: [],
+  colabFilesLoading: false,
+  colabFilesError: '',
+  confirmDeleteColabPath: null,
+  colabSubTab: 'runtime',
+  colabPresetEditingId: null,
+  colabPresetDraft: null,
+  colabPresetExportText: '',
+  colabPresetImportOpen: false,
+  colabPresetImportText: '',
+  colabPresetImportMode: 'merge',
+  colabStopInspectByTarget: {},
+  colabStopInspectingTarget: null,
+  colabDriveStatus: null,
+  colabDriveChecking: false,
+  colabDriveReqSeq: 0,
+  colabDriveLastCheckedAtMs: 0,
+  colabDriveAuthWatchTimer: null,
+  colabDriveAuthWatchUntilMs: 0,
+  colabDriveUploadingPath: null,
+  providerQuotaLoading: false,
+  packyCatalog: null, // cached result of app_get_packy_catalog
+  packyCatalogLoading: false,
+  packyCatalogReqSeq: 0,
+  packyCatalogLoadSeq: 0,
+  cooldownClearReqSeq: 0,
+  cooldownClearReqSeqByProvider: Object.create(null),
+  cooldownClearCompletionSeq: 0,
+  cooldownClearCompletedByProvider: Object.create(null),
+  fetchModelsReqSeq: 0,
+  editingSlot: null, // { stage, slotId } | null
+  confirmUninstallCliId: null, // string | null
+  dragging: false,
+  inFlightMutations: 0,
+  keyReordering: false,
+  keyTesting: false,
+  routingSaving: false,
+  langSwitching: false,
+  triggerMutating: false,
+  newTriggerDraft: '',
+  updateChecking: false,
+  cancellingRun: false,
+  selectedModelsDraft: {},
+  pendingRenderAfterDrag: false,
+  connected: false,
+  allRefreshing: false,
+  refreshCooldowns: { all: 0, agy: 0, opencode: 0, colab: 0, providers: 0, logs: 0 },
+  refreshCooldownTimer: null,
+  stateEpoch: 0,
+  runsReqSeq: 0,
+  keysReqSeq: 0,
+  cliDetectReqSeq: 0,
+  providerQuotaReqSeq: 0,
+  agyQuotaReqSeq: 0,
+  opencodeQuotaReqSeq: 0,
+  colabQuotaReqSeq: 0,
+  colabOverviewReqSeq: 0,
+  colabFilesReqSeq: 0,
+  lastChromeLang: '',
+  pendingRenderAfterEdit: false,
+  pendingToolResult: null,
+  data: null,
+  cliPollTimer: null,
+  cliPollInFlight: false,
+  cliPollErrors: 0,
+  updatePollTimer: null,
+  updatePollInFlight: false,
+  updatePollErrors: 0,
+  activeRunTimer: null,
+  activeRunInFlight: false,
+  activeRunErrors: 0,
+};
+
+const tr = (key, vars) => t(uiState.lang, key, vars);
+
+const REFRESH_BTN_CONFIG = {
+  'btn-refresh-all': {
+    key: 'all',
+    idleKey: 'topRefresh',
+    loadingKey: 'refreshing',
+  },
+  'btn-refresh-quota': {
+    key: 'agy',
+    idleKey: 'refreshQuota',
+    loadingKey: 'refreshingQuota',
+  },
+  'btn-refresh-opencode-quota': {
+    key: 'opencode',
+    idleKey: 'refreshQuota',
+    loadingKey: 'refreshingQuota',
+  },
+  'btn-refresh-colab-quota': {
+    key: 'colab',
+    idleKey: 'refreshQuota',
+    loadingKey: 'refreshingQuota',
+  },
+  'btn-refresh-colab-tab': {
+    key: 'colab',
+    idleKey: 'topRefresh',
+    loadingKey: 'refreshing',
+  },
+  'btn-refresh-provider-quotas': {
+    key: 'providers',
+    idleKey: 'queryBalance',
+    loadingKey: 'queryingBalance',
+  },
+  'btn-check-pool-balance': {
+    key: 'providers',
+    idleKey: 'queryBalance',
+    loadingKey: 'queryingBalance',
+  },
+  'btn-refresh-logs': {
+    key: 'logs',
+    idleKey: 'topRefresh',
+    loadingKey: 'refreshing',
+  },
+};
+
+function getRefreshCooldownMs(key, now = Date.now()) {
+  const untilMs = uiState.refreshCooldowns?.[key] || 0;
+  return getCooldownRemainingMs(untilMs, now);
+}
+
+function hasActiveRefreshCooldown(now = Date.now()) {
+  return Object.keys(uiState.refreshCooldowns || {}).some((key) => getRefreshCooldownMs(key, now) > 0);
+}
+
+function stopRefreshCooldownTicker() {
+  if (uiState.refreshCooldownTimer) clearInterval(uiState.refreshCooldownTimer);
+  uiState.refreshCooldownTimer = null;
+}
+
+function ensureRefreshCooldownTicker() {
+  if (uiState.refreshCooldownTimer) return;
+  if (document.hidden || !hasActiveRefreshCooldown()) {
+    patchRefreshButtons();
+    return;
+  }
+  uiState.refreshCooldownTimer = setInterval(() => {
+    if (document.hidden || !hasActiveRefreshCooldown()) {
+      stopRefreshCooldownTicker();
+      patchRefreshButtons();
+      return;
+    }
+    patchRefreshButtons();
+  }, REFRESH_COOLDOWN_TICK_MS);
+}
+
+function startRefreshCooldown(keys, durationMs = REFRESH_COOLDOWN_MS) {
+  const list = Array.isArray(keys) ? keys : [keys];
+  const now = Date.now();
+  const untilMs = now + Math.max(0, Number(durationMs) || 0);
+  for (const key of list) {
+    if (!key) continue;
+    const prevUntil = Number(uiState.refreshCooldowns[key] || 0);
+    uiState.refreshCooldowns[key] = Math.max(prevUntil, untilMs);
+  }
+  patchRefreshButtons(now);
+  ensureRefreshCooldownTicker();
+}
+
+function isRefreshLoadingForKey(key) {
+  if (key === 'all') return uiState.allRefreshing === true;
+  if (key === 'agy') return uiState.quotaLoading === true;
+  if (key === 'opencode') return uiState.opencodeQuotaLoading === true;
+  if (key === 'colab') return uiState.colabQuotaLoading === true || uiState.colabOverviewLoading === true;
+  if (key === 'providers') return uiState.providerQuotaLoading === true;
+  if (key === 'logs') return uiState.logsLoading === true;
+  return false;
+}
+
+function getRefreshButtonView({ id, key, unavailable = false, now = Date.now(), includeIconHtml = true }) {
+  const cfg = REFRESH_BTN_CONFIG[id] || {};
+  const resolvedKey = key || cfg.key || '';
+  const idleLabel = cfg.idleKey ? tr(cfg.idleKey) : tr('topRefresh');
+  const loadingLabel = cfg.loadingKey ? tr(cfg.loadingKey) : tr('refreshing');
+  return computeRefreshButtonView({
+    loading: isRefreshLoadingForKey(resolvedKey),
+    unavailable: Boolean(unavailable),
+    remainingMs: getRefreshCooldownMs(resolvedKey, now),
+    idleLabel,
+    loadingLabel,
+    includeIconHtml,
+  });
+}
+
+function renderRefreshViewIcon(view) {
+  if (view.kind === 'loading') return renderRefreshIconSvg({ spinning: true });
+  if (view.kind === 'cooling') {
+    return renderCooldownRingSvgFromState({
+      circumference: view.circumference,
+      dashOffset: view.dashOffset,
+      seconds: view.seconds,
+    });
+  }
+  return renderRefreshIconSvg({ spinning: false });
+}
+
+function renderRefreshButtonMarkup({ id, key, className = '', unavailable = false }) {
+  const cfg = REFRESH_BTN_CONFIG[id] || {};
+  const resolvedKey = key || cfg.key || '';
+  const view = getRefreshButtonView({ id, key: resolvedKey, unavailable });
+  const classes = ['btn', 'btn-sm', 'btn-refresh', className, view.cooling ? 'is-cooling' : '']
+    .filter(Boolean)
+    .join(' ');
+  const attrs = [
+    'type="button"',
+    `class="${classes}"`,
+    `id="${id}"`,
+    `data-refresh-key="${resolvedKey}"`,
+    `data-refresh-state="${view.kind}"`,
+    unavailable ? 'data-refresh-unavailable="1"' : '',
+    view.disabled ? 'disabled' : '',
+    view.ariaDisabled ? 'aria-disabled="true"' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `<button ${attrs}>${view.iconHtml}<span class="refresh-label">${esc(view.label)}</span></button>`;
+}
+
+function patchRefreshButtons(now = Date.now()) {
+  document.querySelectorAll('[data-refresh-key]').forEach((btn) => {
+    const id = btn.id || '';
+    const cfg = REFRESH_BTN_CONFIG[id] || {};
+    const key = btn.dataset.refreshKey || cfg.key || '';
+    if (!key) return;
+    const unavailable = btn.dataset.refreshUnavailable === '1';
+    const view = getRefreshButtonView({ id, key, unavailable, now, includeIconHtml: false });
+    btn.disabled = view.disabled;
+    btn.classList.toggle('is-cooling', view.cooling);
+    if (view.ariaDisabled) btn.setAttribute('aria-disabled', 'true');
+    else btn.removeAttribute('aria-disabled');
+    const sig = `${view.kind}|${view.disabled ? '1' : '0'}|${view.cooling ? '1' : '0'}|${view.ariaDisabled ? '1' : '0'}|${view.label}|${view.kind === 'cooling' ? `${view.dashOffset}:${view.seconds}` : ''}`;
+    if (view.kind === 'cooling' && btn.dataset.refreshState === 'cooling') {
+      const fg = btn.querySelector('.cooldown-ring-fg');
+      const num = btn.querySelector('.cooldown-ring-num');
+      const labelEl = btn.querySelector('.refresh-label');
+      if (fg && num) {
+        fg.setAttribute('stroke-dashoffset', String(view.dashOffset));
+        num.textContent = String(view.seconds);
+        if (labelEl && labelEl.textContent !== view.label) labelEl.textContent = view.label;
+        btn.dataset.refreshSig = sig;
+        return;
+      }
+    }
+    if (btn.dataset.refreshSig !== sig || btn.dataset.refreshState !== view.kind) {
+      btn.dataset.refreshState = view.kind;
+      btn.dataset.refreshSig = sig;
+      btn.innerHTML = `${renderRefreshViewIcon(view)}<span class="refresh-label">${esc(view.label)}</span>`;
+    }
+  });
+}
+
+const panelRoot = document.getElementById('panel-root');
+const toastEl = document.getElementById('toast');
+const versionEl = document.getElementById('plugin-version');
+const healthDotEl = document.getElementById('global-health-dot');
+const topUpdateBtn = document.getElementById('btn-top-update');
+const topRefreshBtn = document.getElementById('btn-refresh-all');
+
+let toastTimer = null;
+function showToast(msg) {
+  toastEl.textContent = translateServerMessage(uiState.lang, msg);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+}
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/gu, '&amp;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+    .replace(/"/gu, '&quot;')
+    .replace(/'/gu, '&#39;');
+}
+
+function clampPct(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function selectCopyShortcutToast() {
+  const raw = tr('toastSelectCopy');
+  const isMac = /mac|iphone|ipad/iu.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
+  return isMac ? raw.replace(/Ctrl\+C/gu, '⌘C') : raw;
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position: fixed; left: -9999px; opacity: 0;';
+  const prevActive = document.activeElement;
+  document.body.appendChild(ta);
+  try {
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    return typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false;
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+    if (prevActive && typeof prevActive.focus === 'function') {
+      try {
+        prevActive.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus restore failures
+      }
+    }
+  }
+}
+
+function resolveCopyBaseUrlTarget(input) {
+  return (input?.value || '').trim() || (input?.dataset?.defaultUrl || '').trim();
+}
+
+async function copyConversationId(convId) {
+  const id = String(convId ?? '').trim();
+  if (!id) return;
+  const ok = await copyTextToClipboard(id);
+  if (ok) showToast(tr('toastConvIdCopied'));
+  else showToast(tr('actionFailed'));
+}
+
+function formatDuration(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '0s';
+  if (n < 999.5) return `${Math.round(n)}ms`;
+  return `${(n / 1000).toFixed(1)}s`;
+}
+
+function formatBytes(bytes) {
+  const raw = Number(bytes);
+  const n = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatLocalTimestamp(ts, fallbackTs = '') {
+  const candidates = [ts, fallbackTs];
+  for (const val of candidates) {
+    if (!val) continue;
+    const d = new Date(val);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString(getHtmlLang(uiState.lang));
+    }
+  }
+  return '';
+}
+
+function formatQuotaGroupName(name) {
+  return String(name ?? '').trim().replace(/\bmodels\b/giu, 'Models');
+}
+
+function syncLangFromConfig(config) {
+  const cfgLang = config?.uiLanguage;
+  if (cfgLang && VALID_LANGUAGE_SET.has(cfgLang)) {
+    uiState.lang = cfgLang;
+    writeCachedLang(cfgLang);
+  }
+}
+
+function syncStaticChrome({ force = false } = {}) {
+  if (!force && uiState.lastChromeLang === uiState.lang) {
+    if (!uiState.data) {
+      const loadBox = panelRoot?.querySelector('.loading-box');
+      if (loadBox && !loadBox.querySelector('button')) loadBox.textContent = tr('loadingState');
+    }
+    return;
+  }
+  uiState.lastChromeLang = uiState.lang;
+  document.documentElement.lang = getHtmlLang(uiState.lang);
+  if (healthDotEl) healthDotEl.title = tr('healthTitle');
+  patchRefreshButtons();
+  const tabbarEl = document.querySelector('.tabbar');
+  if (tabbarEl) tabbarEl.setAttribute('aria-label', tr('tabNavLabel'));
+
+  const tabLabels = {
+    routing: tr('tabRouting'),
+    providers: tr('tabProviders'),
+    keys: tr('tabKeys'),
+    clis: tr('tabClis'),
+    colab: tr('tabColab'),
+    triggers: tr('tabTriggers'),
+    backup: tr('tabBackup'),
+    runs: tr('tabRuns'),
+    language: tr('tabLanguage'),
+  };
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    const label = tabLabels[btn.dataset.tab];
+    if (label) btn.textContent = label;
+  });
+  syncColabTabVisibility();
+  if (!uiState.data) {
+    const loadBox = panelRoot?.querySelector('.loading-box');
+    if (loadBox && !loadBox.querySelector('button')) loadBox.textContent = tr('loadingState');
+  }
+}
+
+function canSafeBackgroundRender(relevantTabs) {
+  if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) return false;
+  return relevantTabs.includes(uiState.tab);
+}
+
+function formatMoney(amount, currency = 'USD') {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '';
+  if (currency === '%') return `${Math.round(amount)}%`;
+  const abs = Math.abs(amount).toFixed(2);
+  const sign = amount < 0 && Number(abs) !== 0 ? '-' : '';
+  if (currency === 'CNY') return `${sign}¥${abs}`;
+  if (currency === 'EUR') return `${sign}€${abs}`;
+  if (!currency || currency === 'USD') return `${sign}$${abs}`;
+  return `${sign}${abs} ${currency}`;
+}
+
+function deferOrRenderForTabs(relevantTabs) {
+  if (canSafeBackgroundRender(relevantTabs)) {
+    render({ preserveView: true });
+    return;
+  }
+  if (relevantTabs.includes(uiState.tab)) {
+    if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+    else if (uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
+      uiState.pendingRenderAfterEdit = true;
+    }
+  }
+  patchRefreshButtons();
+}
+
+function renderAfterMutation(startTab, { preserveView = true } = {}) {
+  const userNavigatedAndBusy =
+    uiState.tab !== startTab &&
+    (isEditingFormInput() || uiState.editingSlot || uiState.dragging);
+  if (userNavigatedAndBusy) {
+    if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+    else uiState.pendingRenderAfterEdit = true;
+    return false;
+  }
+  render({ preserveView: uiState.tab !== startTab ? true : preserveView });
+  return true;
+}
+
+async function fetchProviderQuotas({
+  providerId = '',
+  forceRefresh = false,
+  silent = true,
+  suppressRender = false,
+  startCooldownOnFinish = !silent,
+  onDone = null,
+} = {}) {
+  if (uiState.providerQuotaLoading && !forceRefresh) return false;
+  const hasPayg = Object.values(uiState.data?.config?.providers || {}).some((p) => p && p.kind === 'payg' && p.enabled);
+  if (!hasPayg && !providerId) return false;
+  const relevantTabs = ['routing', 'keys'];
+  const mySeq = (uiState.providerQuotaReqSeq = (uiState.providerQuotaReqSeq || 0) + 1);
+  uiState.providerQuotaLoading = true;
+  if (suppressRender) patchRefreshButtons();
+  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
+  else patchRefreshButtons();
+  const epoch = uiState.stateEpoch;
+  let updated = false;
+  let stale = false;
+  let clearedLoading = false;
+  try {
+    const args = providerId ? { providerId, forceRefresh } : { forceRefresh };
+    const res = await callTool('app_refresh_provider_quotas', args);
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.providerQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (uiState.data && res.providerQuotas) {
+      uiState.data.providerQuotas = res.providerQuotas;
+      const targetIds = providerId
+        ? [providerId]
+        : Object.values(uiState.data?.config?.providers || {})
+            .filter(
+              (p) =>
+                p &&
+                p.kind === 'payg' &&
+                p.enabled &&
+                uiState.data?.keys &&
+                Object.hasOwn(uiState.data.keys, p.id) &&
+                Array.isArray(uiState.data.keys[p.id]) &&
+                uiState.data.keys[p.id].some((k) => k && typeof k === 'object'),
+            )
+            .map((p) => p.id);
+      const checkedIds = targetIds.length > 0 ? targetIds : Object.keys(res.providerQuotas);
+      if (forceRefresh && Array.isArray(res.refreshedProviderIds)) {
+        const refreshedSet = new Set(res.refreshedProviderIds);
+        updated = checkedIds.some((id) => refreshedSet.has(id));
+      } else {
+        updated = checkedIds.some((id) => Object.hasOwn(res.providerQuotas, id) && Boolean(res.providerQuotas[id]?.ok));
+      }
+    }
+    if (!silent) {
+      if (forceRefresh && !updated && res.refreshError) {
+        const mappedMsg =
+          typeof translateServerMessage === 'function'
+            ? translateServerMessage(uiState.lang, res.refreshError)
+            : res.refreshError;
+        showToast(mappedMsg);
+      } else {
+        showToast(updated ? tr('toastBalanceRefreshed') : tr('toastQuotaChecked'));
+      }
+    }
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.providerQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (!silent) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    if (mySeq === uiState.providerQuotaReqSeq) {
+      uiState.providerQuotaLoading = false;
+      clearedLoading = true;
+    }
+    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('providers');
+    if (!suppressRender && (!stale || (clearedLoading && relevantTabs.includes(uiState.tab)))) {
+      deferOrRenderForTabs(relevantTabs);
+    } else {
+      patchRefreshButtons();
+    }
+    if (!stale && typeof onDone === 'function') onDone('providers', updated);
+  }
+  return updated;
+}
+
+async function fetchAgyQuota({
+  forceRefresh = false,
+  silent = true,
+  suppressRender = false,
+  startCooldownOnFinish = !silent,
+  onDone = null,
+} = {}) {
+  if (!uiState.data?.clis?.agy?.installed || (uiState.quotaLoading && !forceRefresh)) return false;
+  const relevantTabs = ['routing'];
+  const mySeq = (uiState.agyQuotaReqSeq = (uiState.agyQuotaReqSeq || 0) + 1);
+  uiState.quotaLoading = true;
+  if (suppressRender) patchRefreshButtons();
+  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
+  else patchRefreshButtons();
+  const epoch = uiState.stateEpoch;
+  const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
+  let updated = false;
+  let stale = false;
+  let clearedLoading = false;
+  try {
+    const res = await callTool('app_refresh_agy_quota', { forceRefresh });
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.agyQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (uiState.data) {
+      uiState.data.agyQuota = res.agyQuota;
+      if (res.cooldowns) {
+        uiState.data.cooldowns = filterStaleIncomingCooldowns(res.cooldowns, epoch, startCooldownCompletionSeq);
+      }
+      const failedCachedRefresh = forceRefresh && res.fetchedFresh === false && Boolean(res.refreshError);
+      updated = Boolean(res.agyQuota?.ok) && !failedCachedRefresh;
+    }
+    if (!silent) {
+      if (forceRefresh && !updated && res.refreshError) {
+        showToast(res.refreshError);
+      } else {
+        showToast(updated ? tr('toastQuotaRefreshed') : tr('toastQuotaChecked'));
+      }
+    }
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.agyQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (!silent) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    if (mySeq === uiState.agyQuotaReqSeq) {
+      uiState.quotaLoading = false;
+      clearedLoading = true;
+    }
+    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('agy');
+    if (!suppressRender && (!stale || (clearedLoading && relevantTabs.includes(uiState.tab)))) {
+      deferOrRenderForTabs(relevantTabs);
+    } else {
+      patchRefreshButtons();
+    }
+    if (!stale && typeof onDone === 'function') onDone('agy', updated);
+  }
+  return updated;
+}
+
+async function fetchOpencodeQuota({
+  forceRefresh = false,
+  silent = true,
+  suppressRender = false,
+  startCooldownOnFinish = !silent,
+  onDone = null,
+} = {}) {
+  if (uiState.opencodeQuotaLoading && !forceRefresh) return false;
+  const hasOpencode = Object.values(uiState.data?.config?.providers || {}).some(
+    (p) => p && p.cli === 'opencode' && p.enabled,
+  );
+  if (!hasOpencode) return false;
+  const relevantTabs = ['routing'];
+  const mySeq = (uiState.opencodeQuotaReqSeq = (uiState.opencodeQuotaReqSeq || 0) + 1);
+  uiState.opencodeQuotaLoading = true;
+  if (suppressRender) patchRefreshButtons();
+  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
+  else patchRefreshButtons();
+  const epoch = uiState.stateEpoch;
+  const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
+  let updated = false;
+  let stale = false;
+  let clearedLoading = false;
+  try {
+    const res = await callTool('app_refresh_opencode_quota', { forceRefresh });
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.opencodeQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (uiState.data) {
+      uiState.data.opencodeQuota = res.opencodeQuota;
+      if (res.cooldowns) {
+        uiState.data.cooldowns = filterStaleIncomingCooldowns(res.cooldowns, epoch, startCooldownCompletionSeq);
+      }
+      const failedCachedRefresh = forceRefresh && res.fetchedFresh === false && Boolean(res.refreshError);
+      updated = Boolean(res.opencodeQuota?.ok) && !failedCachedRefresh;
+    }
+    if (!silent) {
+      if (forceRefresh && !updated && res.refreshError) {
+        showToast(res.refreshError);
+      } else {
+        showToast(updated ? tr('toastOpencodeQuotaRefreshed') : tr('toastQuotaChecked'));
+      }
+    }
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.opencodeQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (!silent) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    if (mySeq === uiState.opencodeQuotaReqSeq) {
+      uiState.opencodeQuotaLoading = false;
+      clearedLoading = true;
+    }
+    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('opencode');
+    if (!suppressRender && (!stale || (clearedLoading && relevantTabs.includes(uiState.tab)))) {
+      deferOrRenderForTabs(relevantTabs);
+    } else {
+      patchRefreshButtons();
+    }
+    if (!stale && typeof onDone === 'function') onDone('opencode', updated);
+  }
+  return updated;
+}
+
+async function fetchColabQuota({
+  forceRefresh = false,
+  silent = true,
+  suppressRender = false,
+  startCooldownOnFinish = !silent,
+  onDone = null,
+} = {}) {
+  if (uiState.colabQuotaLoading && !forceRefresh) return false;
+  const colabEnabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
+  const colabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
+  if (!colabEnabled || !colabInstalled) return false;
+  const relevantTabs = ['routing'];
+  const mySeq = (uiState.colabQuotaReqSeq = (uiState.colabQuotaReqSeq || 0) + 1);
+  uiState.colabQuotaLoading = true;
+  if (suppressRender) patchRefreshButtons();
+  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
+  else patchRefreshButtons();
+  const epoch = uiState.stateEpoch;
+  let updated = false;
+  let stale = false;
+  let clearedLoading = false;
+  try {
+    const res = await callTool('app_refresh_colab_quota', { forceRefresh });
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (uiState.data) {
+      if (res.colabCli && uiState.data.clis) {
+        uiState.data.clis.colab = res.colabCli;
+      }
+      uiState.data.colabQuota = res.colabQuota;
+      const failedCachedRefresh = forceRefresh && res.fetchedFresh === false && Boolean(res.refreshError);
+      updated = Boolean(res.colabQuota?.ok) && !failedCachedRefresh;
+      if (Array.isArray(res.autoStoppedSessions) && res.autoStoppedSessions.length > 0) {
+        showToast(tr('toastColabIdleAutoStopped', { names: res.autoStoppedSessions.join(', ') }));
+      }
+      if (res.colabQuota?.ok) {
+        uiState.colabAuthWatchUntilMs = 0;
+        uiState.colabAuthWatchExpired = false;
+        stopColabAuthPolling();
+      } else if (!silent && !updated && COLAB_AUTH_WAIT_ERROR_CODES.has(res.colabQuota?.errorCode)) {
+        armColabAuthWatch();
+      }
+    }
+    if (!silent) {
+      if (forceRefresh && !updated && res.refreshError) {
+        const errCode = res.colabQuota?.errorCode;
+        const msg =
+          errCode === 'not_logged_in'
+            ? tr('colabNotLoggedIn')
+            : errCode === 'auth_failed'
+              ? tr('colabAuthFailed')
+              : errCode === 'keyring_error'
+                ? tr('colabKeyringError')
+                : translateServerMessage(uiState.lang, res.refreshError) || tr('balanceQueryFailed');
+        showToast(msg);
+      } else {
+        showToast(updated ? tr('toastColabQuotaRefreshed') : tr('toastQuotaChecked'));
+      }
+    }
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabQuotaReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (!silent) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    if (mySeq === uiState.colabQuotaReqSeq) {
+      uiState.colabQuotaLoading = false;
+      clearedLoading = true;
+    }
+    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('colab');
+    if (!suppressRender && (!stale || (clearedLoading && relevantTabs.includes(uiState.tab)))) {
+      deferOrRenderForTabs(relevantTabs);
+    } else {
+      patchRefreshButtons();
+    }
+    if (!stale && typeof onDone === 'function') onDone('colab', updated);
+  }
+  return updated;
+}
+
+const COLAB_AUTH_WAIT_ERROR_CODES = new Set(['not_logged_in', 'auth_failed', 'keyring_error']);
+const COLAB_AUTH_POLL_INTERVAL_MS = 3000;
+const COLAB_LIVE_SYNC_INTERVAL_MS = 10_000;
+const COLAB_AUTH_WATCH_WINDOW_MS = 3 * 60 * 1000;
+const COLAB_FOCUS_REFRESH_MIN_GAP_MS = 1500;
+
+function isColabAwaitingAuth(data = uiState.data) {
+  if (!data?.config?.colabMonitor?.enabled || !data?.clis?.colab?.installed) return false;
+  const q = data.colabQuota;
+  if (q && !q.ok && COLAB_AUTH_WAIT_ERROR_CODES.has(q.errorCode)) return true;
+  if (uiState.tab === 'colab' && !uiState.colabSessionsOk && COLAB_AUTH_WAIT_ERROR_CODES.has(uiState.colabSessionsErrorCode)) {
+    return true;
+  }
+  return false;
+}
+
+function stopColabAuthPolling() {
+  if (uiState.colabAuthPollTimer) {
+    clearInterval(uiState.colabAuthPollTimer);
+    uiState.colabAuthPollTimer = null;
+  }
+  uiState.colabPollMode = null;
+}
+
+function armColabAuthWatch(durationMs = COLAB_AUTH_WATCH_WINDOW_MS) {
+  uiState.colabAuthWatchExpired = false;
+  uiState.colabAuthWatchUntilMs = Math.max(uiState.colabAuthWatchUntilMs || 0, Date.now() + durationMs);
+  ensureColabAuthPolling();
+}
+
+function clearColabSignedInState({ error = '', errorCode = '' } = {}) {
+  uiState.colabWhoami = null;
+  uiState.colabSessions = [];
+  uiState.colabSessionsOk = false;
+  uiState.colabSessionsError = error;
+  uiState.colabSessionsErrorCode = errorCode;
+  uiState.colabExecSession = '';
+  uiState.colabExecResult = null;
+  uiState.colabFilesSession = '';
+  uiState.colabFilesEntries = [];
+  uiState.colabFilesError = '';
+  uiState.confirmStopColabTarget = null;
+  uiState.confirmStopAllColab = false;
+  uiState.confirmDeleteColabPath = null;
+  uiState.colabStopInspectByTarget = {};
+  uiState.colabStopInspectingTarget = null;
+}
+
+async function probeColabStatus({ bypassBurstGuard = false } = {}) {
+  if (
+    document.hidden ||
+    !uiState.data ||
+    uiState.colabAuthPollInFlight ||
+    uiState.colabQuotaLoading ||
+    uiState.colabOverviewLoading
+  ) {
+    return false;
+  }
+  if (!uiState.data?.config?.colabMonitor?.enabled || !uiState.data?.clis?.colab?.installed) return false;
+  uiState.colabAuthPollInFlight = true;
+  const epoch = uiState.stateEpoch;
+  const prevQuota = uiState.data?.colabQuota || null;
+  const prevOk = Boolean(prevQuota?.ok);
+  const prevErrorCode = prevOk ? '' : String(prevQuota?.errorCode || '');
+  try {
+    const res = await callTool('app_refresh_colab_quota', {
+      forceRefresh: true,
+      background: true,
+      bypassBurstGuard: Boolean(bypassBurstGuard),
+    });
+    if (!uiState.data || epoch !== uiState.stateEpoch || uiState.colabQuotaLoading || uiState.colabOverviewLoading) {
+      return false;
+    }
+    if (res?.colabCli && uiState.data.clis) {
+      uiState.data.clis.colab = res.colabCli;
+    }
+    const nextQuota = res?.colabQuota || null;
+    if (!nextQuota) return false;
+
+    if (!prevOk && nextQuota.ok) {
+      uiState.data.colabQuota = nextQuota;
+      uiState.colabAuthWatchUntilMs = 0;
+      uiState.colabAuthWatchExpired = false;
+      ensureColabAuthPolling();
+      showToast(tr('toastColabQuotaRefreshed'));
+      if (uiState.tab === 'colab') {
+        void fetchColabOverview({ forceRefresh: false, silent: true });
+      } else {
+        deferOrRenderForTabs(['routing', 'colab']);
+      }
+      return true;
+    }
+
+    if (prevOk && !nextQuota.ok) {
+      uiState.data.colabQuota = nextQuota;
+      clearColabSignedInState({
+        error: nextQuota.error || '',
+        errorCode: nextQuota.errorCode || '',
+      });
+      deferOrRenderForTabs(['routing', 'colab']);
+      if (COLAB_AUTH_WAIT_ERROR_CODES.has(nextQuota.errorCode)) {
+        armColabAuthWatch();
+      } else {
+        stopColabAuthPolling();
+      }
+      return true;
+    }
+
+    if (prevOk && nextQuota.ok) {
+      const changed =
+        nextQuota.balance !== prevQuota?.balance ||
+        nextQuota.rateHourly !== prevQuota?.rateHourly ||
+        nextQuota.assignmentsCount !== prevQuota?.assignmentsCount ||
+        nextQuota.estimatedHoursRemaining !== prevQuota?.estimatedHoursRemaining;
+      uiState.data.colabQuota = nextQuota;
+      if (changed) {
+        if (uiState.tab === 'colab' && nextQuota.assignmentsCount !== prevQuota?.assignmentsCount) {
+          void fetchColabOverview({ forceRefresh: false, silent: true });
+        } else {
+          deferOrRenderForTabs(['routing', 'colab']);
+        }
+      }
+      return false;
+    }
+
+    const nextErrCode = String(nextQuota.errorCode || '');
+    if (nextErrCode !== prevErrorCode) {
+      uiState.data.colabQuota = nextQuota;
+      deferOrRenderForTabs(['routing', 'colab']);
+    }
+    if (!COLAB_AUTH_WAIT_ERROR_CODES.has(nextErrCode)) {
+      stopColabAuthPolling();
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    uiState.colabAuthPollInFlight = false;
+  }
+}
+
+async function probeColabAuthReady() {
+  return probeColabStatus({ bypassBurstGuard: false });
+}
+
+function ensureColabAuthPolling() {
+  const canPoll = Boolean(
+    !document.hidden &&
+      uiState.data &&
+      ['routing', 'colab'].includes(uiState.tab) &&
+      uiState.data?.config?.colabMonitor?.enabled &&
+      uiState.data?.clis?.colab?.installed,
+  );
+  if (!canPoll) {
+    stopColabAuthPolling();
+    return;
+  }
+  const desiredMode = isColabAwaitingAuth()
+    ? 'auth'
+    : uiState.data?.colabQuota?.ok
+      ? 'live'
+      : null;
+  if (!desiredMode) {
+    stopColabAuthPolling();
+    return;
+  }
+  if (desiredMode === 'auth') {
+    if (uiState.colabAuthWatchUntilMs <= 0 && !uiState.colabAuthWatchExpired) {
+      uiState.colabAuthWatchUntilMs = Date.now() + COLAB_AUTH_WATCH_WINDOW_MS;
+    }
+    if (Date.now() >= uiState.colabAuthWatchUntilMs) {
+      uiState.colabAuthWatchExpired = true;
+      stopColabAuthPolling();
+      return;
+    }
+  } else {
+    uiState.colabAuthWatchUntilMs = 0;
+    uiState.colabAuthWatchExpired = false;
+  }
+  if (uiState.colabAuthPollTimer && uiState.colabPollMode !== desiredMode) {
+    stopColabAuthPolling();
+  }
+  if (!uiState.colabAuthPollTimer) {
+    const intervalMs =
+      desiredMode === 'auth' ? COLAB_AUTH_POLL_INTERVAL_MS : COLAB_LIVE_SYNC_INTERVAL_MS;
+    uiState.colabPollMode = desiredMode;
+    uiState.colabAuthPollTimer = setInterval(() => {
+      if (
+        document.hidden ||
+        !uiState.data ||
+        !['routing', 'colab'].includes(uiState.tab) ||
+        !uiState.data?.config?.colabMonitor?.enabled ||
+        !uiState.data?.clis?.colab?.installed
+      ) {
+        stopColabAuthPolling();
+        return;
+      }
+      if (uiState.colabPollMode === 'auth') {
+        if (!isColabAwaitingAuth()) {
+          ensureColabAuthPolling();
+          return;
+        }
+        if (Date.now() >= uiState.colabAuthWatchUntilMs) {
+          uiState.colabAuthWatchExpired = true;
+          stopColabAuthPolling();
+          return;
+        }
+      } else if (uiState.colabPollMode === 'live' && !uiState.data?.colabQuota?.ok) {
+        ensureColabAuthPolling();
+        return;
+      }
+      void probeColabStatus({ bypassBurstGuard: false });
+    }, intervalMs);
+  }
+}
+
+function stopColabDriveAuthPolling() {
+  if (uiState.colabDriveAuthWatchTimer) {
+    clearInterval(uiState.colabDriveAuthWatchTimer);
+    uiState.colabDriveAuthWatchTimer = null;
+  }
+  uiState.colabDriveAuthWatchUntilMs = 0;
+}
+
+async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
+  if (uiState.colabDriveChecking && silent) return false;
+  const epoch = uiState.stateEpoch;
+  const mySeq = (uiState.colabDriveReqSeq = (uiState.colabDriveReqSeq || 0) + 1);
+  const inputVal =
+    quotaProject !== undefined
+      ? String(quotaProject || '').trim()
+      : String(
+          document.getElementById('colab-drive-quota-project')?.value ??
+            uiState.data?.config?.colabMonitor?.driveDirectUpload?.quotaProject ??
+            '',
+        ).trim();
+  uiState.colabDriveChecking = true;
+  let statusChanged = false;
+  if (!silent && uiState.tab === 'colab') render({ preserveView: true });
+  try {
+    const res = await callTool('app_colab_drive_status', inputVal ? { quotaProject: inputVal } : {});
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabDriveReqSeq) return false;
+    const prev = uiState.colabDriveStatus;
+    statusChanged =
+      !prev ||
+      prev.ok !== res?.ok ||
+      prev.email !== res?.email ||
+      prev.quotaProject !== res?.quotaProject ||
+      prev.errorCode !== res?.errorCode;
+    uiState.colabDriveStatus = res;
+    uiState.colabDriveLastCheckedAtMs = Date.now();
+    if (res?.ok) stopColabDriveAuthPolling();
+    if (!silent) {
+      showToast(res?.ok ? tr('toastColabDriveReady') : tr('toastColabDriveNotReady'));
+    }
+    return { ok: Boolean(res?.ok), changed: statusChanged };
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabDriveReqSeq) return false;
+    const prev = uiState.colabDriveStatus;
+    const next = { ok: false, error: e?.message || '', errorCode: 'query_failed' };
+    statusChanged = !prev || prev.ok !== false || prev.error !== next.error;
+    uiState.colabDriveStatus = next;
+    uiState.colabDriveLastCheckedAtMs = Date.now();
+    if (!silent) showToast(tr('toastColabDriveNotReady'));
+    return { ok: false, changed: statusChanged };
+  } finally {
+    if (mySeq === uiState.colabDriveReqSeq) {
+      uiState.colabDriveChecking = false;
+      if (uiState.tab === 'colab') {
+        if (!silent) {
+          render({ preserveView: true });
+        } else if (statusChanged && canSafeBackgroundRender(['colab'])) {
+          render({ preserveView: true });
+        }
+      }
+    }
+  }
+}
+
+function armColabDriveAuthWatch() {
+  if (!uiState.data?.config?.colabMonitor?.enabled) return;
+  uiState.colabDriveAuthWatchUntilMs = Date.now() + COLAB_AUTH_WATCH_WINDOW_MS;
+  if (uiState.colabDriveAuthWatchTimer) return;
+  uiState.colabDriveAuthWatchTimer = setInterval(() => {
+    if (document.hidden || !uiState.data?.config?.colabMonitor?.enabled) {
+      stopColabDriveAuthPolling();
+      return;
+    }
+    if (uiState.colabDriveStatus?.ok || Date.now() > uiState.colabDriveAuthWatchUntilMs) {
+      stopColabDriveAuthPolling();
+      return;
+    }
+    void fetchColabDriveStatus({ silent: true });
+  }, COLAB_AUTH_POLL_INTERVAL_MS);
+}
+
+function handleColabReturnFocus() {
+  if (document.hidden || !uiState.data || !uiState.data?.config?.colabMonitor?.enabled) return;
+  const now = Date.now();
+  if (now - (uiState.colabLastAutoCheckAtMs || 0) < COLAB_FOCUS_REFRESH_MIN_GAP_MS) return;
+  if (uiState.tab === 'colab') {
+    void fetchColabDriveStatus({ silent: true });
+  }
+  if (!uiState.data?.clis?.colab?.installed) {
+    uiState.colabLastAutoCheckAtMs = now;
+    const epoch = uiState.stateEpoch;
+    void callTool('app_cli_detect', { cliId: 'colab', checkLatest: false })
+      .then((det) => {
+        if (epoch !== uiState.stateEpoch || !uiState.data || !det?.clis?.colab?.installed) return;
+        uiState.data.clis = det.clis;
+        deferOrRenderForTabs(['clis', 'routing', 'colab']);
+        if (uiState.tab === 'colab') {
+          void fetchColabOverview({ forceRefresh: true, silent: true });
+        } else {
+          void fetchColabQuota({ forceRefresh: true, silent: true });
+        }
+      })
+      .catch(() => {});
+    return;
+  }
+  if (isColabAwaitingAuth() || !uiState.data?.colabQuota) {
+    uiState.colabLastAutoCheckAtMs = now;
+    armColabAuthWatch();
+    void probeColabStatus({ bypassBurstGuard: true });
+  } else if (uiState.data?.colabQuota?.ok) {
+    uiState.colabLastAutoCheckAtMs = now;
+    void probeColabStatus({ bypassBurstGuard: true });
+  }
+}
+
+// Antigravity MCP Apps hosts allow up to 24 concurrent tools/call per view.
+// Keep in-flight requests conservatively <= 3 and prioritize interactive actions over background sync/polling.
+const MAX_CONCURRENT_TOOL_CALLS = 3;
+const BACKGROUND_TOOL_NAMES = new Set([
+  'app_get_runs',
+  'app_cli_job_status',
+  'app_update_status',
+  'app_refresh_agy_quota',
+  'app_refresh_opencode_quota',
+  'app_refresh_colab_quota',
+  'app_colab_overview',
+  'app_refresh_provider_quotas',
+]);
+let activeToolCalls = 0;
+const priorityToolQueue = [];
+const backgroundToolQueue = [];
+
+function drainToolCallQueue() {
+  while (activeToolCalls < MAX_CONCURRENT_TOOL_CALLS) {
+    const next = priorityToolQueue.shift() || backgroundToolQueue.shift();
+    if (!next) break;
+    activeToolCalls++;
+    next.run().finally(() => {
+      activeToolCalls--;
+      drainToolCallQueue();
+    });
+  }
+}
+
+async function callTool(name, args = {}) {
+  const isBackground = BACKGROUND_TOOL_NAMES.has(name) && !args?.forceRefresh;
+  return new Promise((resolve, reject) => {
+    const entry = {
+      run: async () => {
+        try {
+          const res = await app.callServerTool({ name, arguments: args });
+          if (res?.isError) {
+            const errText = res?.structuredContent?.error || res?.content?.[0]?.text || tr('actionFailed');
+            const err = new Error(errText);
+            if (res?.structuredContent?.code) err.code = res.structuredContent.code;
+            if (Array.isArray(res?.structuredContent?.activeRuns)) {
+              err.activeRuns = res.structuredContent.activeRuns;
+            }
+            reject(err);
+            return;
+          }
+          resolve(res?.structuredContent ?? {});
+        } catch (err) {
+          reject(err);
+        }
+      },
+    };
+    if (isBackground) backgroundToolQueue.push(entry);
+    else priorityToolQueue.push(entry);
+    drainToolCallQueue();
+  });
+}
+
+function bumpStateEpoch() {
+  uiState.runsReqSeq++;
+  uiState.keysReqSeq++;
+  uiState.logsReqSeq++;
+  uiState.logsLoading = false;
+  uiState.cliDetectReqSeq++;
+  uiState.pendingToolResult = null;
+  if (uiState.tab === 'runs' && typeof patchRefreshButtons === 'function') {
+    patchRefreshButtons();
+  }
+  return ++uiState.stateEpoch;
+}
+
+async function runMutation(btn, fn, { configLockedAction = false } = {}) {
+  if (btn && btn.disabled) return false;
+  const epoch = bumpStateEpoch();
+  uiState.pendingToolResult = null;
+  uiState.pendingRenderAfterEdit = false;
+  uiState.inFlightMutations++;
+  if (btn) btn.disabled = true;
+  try {
+    await fn(epoch);
+    if (epoch === uiState.stateEpoch) uiState.pendingToolResult = null;
+    return true;
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch) return false;
+    showToast(e?.message || tr('actionFailed'));
+    if (isConfigLockedError(e)) {
+      await syncActiveRunsAfterLockError(e);
+    }
+    return false;
+  } finally {
+    uiState.inFlightMutations = Math.max(0, uiState.inFlightMutations - 1);
+    const stayDisabled = configLockedAction && isConfigLockedByActiveRun();
+    if (btn && btn.isConnected && !stayDisabled) {
+      btn.disabled = false;
+    }
+    if (
+      uiState.inFlightMutations === 0 &&
+      (uiState.pendingRenderAfterEdit || uiState.pendingToolResult) &&
+      !uiState.dragging &&
+      !uiState.editingSlot &&
+      !isEditingFormInput()
+    ) {
+      flushDeferredEditUpdates();
+    }
+  }
+}
+
+function translateUpdaterLog(rawLog) {
+  const text = String(rawLog ?? '');
+  if (!text) return text;
+  const translateLines = (seg) =>
+    seg
+      .split(/(\r\n|[\r\n\u2028\u2029])/u)
+      .map((part) => {
+        if (/^(?:\r\n|[\r\n\u2028\u2029])$/u.test(part)) return part;
+        const trimmed = part.trim();
+        if (!trimmed) return part;
+        return translateServerMessage(uiState.lang, trimmed);
+      })
+      .join('');
+  const envMarker = '更新失败且回滚失败（已保留备份目录：';
+  if (text.includes(envMarker)) {
+    const startRe =
+      /(^|\r\n|[\r\n\u2028\u2029])([^\S\r\n\u2028\u2029]*)((?:更新失败：|热更新异常：|Logger reconfiguration failed:\s*|Post-import log rotation failed:\s*|Trigger synchronization failed:\s*)?更新失败且回滚失败（已保留备份目录：)/gu;
+    const sepRe = /\|\s*回滚错误：/gu;
+    const sepOffsets = [];
+    let sm;
+    while ((sm = sepRe.exec(text)) !== null) {
+      sepOffsets.push(sm.index);
+    }
+    const countRange = (hay, needle, from, to) => {
+      let count = 0;
+      let pos = from;
+      while ((pos = hay.indexOf(needle, pos)) !== -1 && pos < to) {
+        count++;
+        pos += needle.length;
+      }
+      return count;
+    };
+    const accepted = [];
+    let openCnt = 0;
+    let sepCnt = 0;
+    let sepCursor = 0;
+    let lastOpenScanPos = 0;
+    let m;
+    while ((m = startRe.exec(text)) !== null) {
+      const lineStart = m.index + m[1].length;
+      const envStart = lineStart + m[2].length;
+      if (accepted.length > 0) {
+        if (lineStart > lastOpenScanPos) {
+          openCnt += countRange(text, envMarker, lastOpenScanPos, lineStart);
+          lastOpenScanPos = lineStart;
+        }
+        while (sepCursor < sepOffsets.length && sepOffsets[sepCursor] < lineStart) {
+          sepCnt++;
+          sepCursor++;
+        }
+        const remainingSeps = sepOffsets.length - sepCursor;
+        const prevSliceEnd = text.slice(Math.max(accepted[accepted.length - 1].envStart, lineStart - 64), lineStart);
+        const isNested =
+          (openCnt > sepCnt && remainingSeps >= openCnt - sepCnt + 1) ||
+          (/\|\s*回滚错误：\s*$/u.test(prevSliceEnd) && remainingSeps >= 1);
+        if (isNested) {
+          continue;
+        }
+      }
+      accepted.push({ lineStart, envStart });
+      openCnt = 0;
+      sepCnt = 0;
+      lastOpenScanPos = envStart;
+      while (sepCursor < sepOffsets.length && sepOffsets[sepCursor] < envStart) {
+        sepCursor++;
+      }
+    }
+    if (accepted.length > 0) {
+      let out = accepted[0].lineStart > 0 ? translateLines(text.slice(0, accepted[0].lineStart)) : '';
+      for (let i = 0; i < accepted.length; i++) {
+        const end = i + 1 < accepted.length ? accepted[i + 1].lineStart : text.length;
+        const chunk = text.slice(accepted[i].lineStart, end);
+        // Strip trailing full blank lines (including horizontal-ws-only blank lines) in O(N)
+        let nlStart = chunk.length;
+        while (nlStart > 0) {
+          let p = nlStart;
+          while (p > 0) {
+            const ch = chunk[p - 1];
+            if (ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029') {
+              p--;
+            } else {
+              break;
+            }
+          }
+          if (p === nlStart) break;
+          nlStart = p;
+          let wsStart = nlStart;
+          while (wsStart > 0) {
+            const ch = chunk[wsStart - 1];
+            if (ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029') break;
+            if (/\s/u.test(ch)) wsStart--;
+            else break;
+          }
+          if (wsStart === 0 || chunk[wsStart - 1] === '\n' || chunk[wsStart - 1] === '\r' || chunk[wsStart - 1] === '\u2028' || chunk[wsStart - 1] === '\u2029') {
+            nlStart = wsStart;
+          } else {
+            break;
+          }
+        }
+        const body = chunk.slice(0, nlStart);
+        const trailNl = chunk.slice(nlStart);
+        out += translateServerMessage(uiState.lang, body) + trailNl;
+      }
+      return out;
+    }
+  }
+  return translateLines(text);
+}
+
+function syncHeaderHealth({ withChrome = false } = {}) {
+  if (withChrome) syncStaticChrome();
+  if (!uiState.data) return;
+  versionEl.textContent = `v${uiState.data.pluginVersion || FALLBACK_VERSION}`;
+  const clis = Object.values(uiState.data.clis || {});
+  const coreClis = clis.filter((c) => !c?.optional);
+  const anyInstalled = coreClis.some((c) => c?.installed);
+  const hasCooldown = Object.keys(uiState.data.cooldowns || {}).length > 0;
+  healthDotEl.className = `brand-dot ${anyInstalled && !hasCooldown ? 'ok' : 'warn'}`;
+
+  if (topUpdateBtn) {
+    const mpManaged = Boolean(
+      uiState.data.updaterStatus?.installChannel?.managed &&
+        uiState.data.updaterStatus?.installChannel?.mode !== 'readonly',
+    );
+    topUpdateBtn.hidden = mpManaged;
+    if (!mpManaged) {
+      const chk = uiState.data.updaterStatus?.lastCheck;
+      const job = uiState.data.updaterStatus?.job;
+      if (job?.state === 'running') {
+        topUpdateBtn.textContent = tr('topUpdating');
+        topUpdateBtn.title = '';
+        topUpdateBtn.className = 'btn btn-primary btn-sm';
+      } else if (chk?.hasUpdate && chk.latestVersion) {
+        topUpdateBtn.textContent = tr('topUpdateTo');
+        topUpdateBtn.title = `v${chk.latestVersion}`;
+        topUpdateBtn.className = 'btn btn-primary btn-sm';
+      } else {
+        topUpdateBtn.textContent = tr('topCheckUpdate');
+        topUpdateBtn.title = '';
+        topUpdateBtn.className = 'btn btn-ghost btn-sm';
+      }
+    }
+  }
+}
+
+function isEditingFormInput() {
+  const el = document.activeElement;
+  if (!el || !panelRoot.contains(el)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT') {
+    const type = String(el.type || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(type);
+  }
+  if (tag === 'SELECT') {
+    return el.id !== 'log-filter-cat' && el.id !== 'log-filter-level';
+  }
+  return tag === 'TEXTAREA';
+}
+
+async function refreshStateAfterUpdate() {
+  const epoch = bumpStateEpoch();
+  try {
+    const fresh = await callTool('app_get_state', { refreshClis: false, includeStatic: true });
+    if (epoch !== uiState.stateEpoch) return { ok: false, stale: true };
+    uiState.selectedModelsDraft = {};
+    uiState.data = fresh;
+    syncLangFromConfig(uiState.data?.config);
+    if (uiState.dragging) {
+      uiState.pendingRenderAfterDrag = true;
+      syncHeaderHealth({ withChrome: true });
+    } else if (uiState.inFlightMutations > 0 || uiState.editingSlot || isEditingFormInput()) {
+      uiState.pendingRenderAfterEdit = true;
+      syncHeaderHealth({ withChrome: true });
+    } else {
+      render({ preserveView: true });
+    }
+    return { ok: true };
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch) return { ok: false, stale: true };
+    return { ok: false, error: e?.message || tr('actionFailed') };
+  }
+}
+
+async function openExternalUrl(url) {
+  if (!url || !/^https:\/\//iu.test(url)) return;
+  const canOpen =
+    app.getHostCapabilities?.()?.openLinks !== false && typeof app.openLink === 'function';
+  if (canOpen) {
+    try {
+      const openRes = await app.openLink({ url });
+      if (openRes !== false && !openRes?.isError) return;
+    } catch {
+      // Fall through to clipboard fallback when host rejects openLink
+    }
+  }
+  const copied = await copyTextToClipboard(url);
+  showToast(copied ? tr('toastRepoCopied', { url }) : url);
+}
+
+function patchLogPreText(preEl, nextText) {
+  if (!preEl) return false;
+  const wasNearBottom = preEl.scrollHeight - preEl.scrollTop - preEl.clientHeight <= 16;
+  if (preEl.textContent !== nextText) {
+    preEl.textContent = nextText;
+  }
+  if (wasNearBottom) {
+    preEl.scrollTop = preEl.scrollHeight;
+  }
+  return true;
+}
+
+function hasSameObjectKeys(a, b) {
+  const keysA = Object.keys(a || {}).sort();
+  const keysB = Object.keys(b || {}).sort();
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    if (keysA[i] !== keysB[i]) return false;
+  }
+  return true;
+}
+
+function hasCliStructureMatch(prevClis, nextClis) {
+  if (!hasSameObjectKeys(prevClis, nextClis)) return false;
+  for (const [id, next] of Object.entries(nextClis || {})) {
+    const prev = prevClis?.[id];
+    if (!prev || !next) return false;
+    if (
+      prev.installed !== next.installed ||
+      prev.version !== next.version ||
+      prev.latestVersion !== next.latestVersion ||
+      prev.updateAvailable !== next.updateAvailable ||
+      prev.displayPath !== next.displayPath ||
+      prev.detectError !== next.detectError ||
+      prev.canAutoInstall !== next.canAutoInstall ||
+      prev.canAutoUninstall !== next.canAutoUninstall ||
+      prev.homebrewAvailable !== next.homebrewAvailable ||
+      Boolean(prev.installJob?.log) !== Boolean(next.installJob?.log) ||
+      prev.installJob?.state !== next.installJob?.state ||
+      prev.installJob?.action !== next.installJob?.action ||
+      prev.installJob?.errorCode !== next.installJob?.errorCode
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function ensureUpdatePolling() {
+  const running = uiState.data?.updaterStatus?.job?.state === 'running';
+  if (running && !document.hidden && !uiState.updatePollTimer) {
+    uiState.updatePollErrors = 0;
+    uiState.updatePollTimer = setInterval(async () => {
+      if (uiState.updatePollInFlight || document.hidden) return;
+      uiState.updatePollInFlight = true;
+      const epoch = uiState.stateEpoch;
+      try {
+        const res = await callTool('app_update_status', {});
+        if (!uiState.data || epoch !== uiState.stateEpoch) return;
+        uiState.updatePollErrors = 0;
+        if (res.updaterStatus && uiState.data) {
+          const prevStatus = uiState.data.updaterStatus;
+          const nextStatus = res.updaterStatus;
+          const prevJob = prevStatus?.job;
+          const nextJob = nextStatus?.job;
+          uiState.data.updaterStatus = nextStatus;
+          const canPatchLog =
+            uiState.tab === 'runs' &&
+            prevJob?.state === 'running' &&
+            nextJob?.state === 'running' &&
+            prevStatus?.lastCheck?.status === nextStatus?.lastCheck?.status &&
+            prevStatus?.installChannel?.managed === nextStatus?.installChannel?.managed &&
+            prevStatus?.installChannel?.mode === nextStatus?.installChannel?.mode;
+          const updaterPre = canPatchLog
+            ? panelRoot.querySelector('.log-pre[data-log-pre-id="updater-log"]')
+            : null;
+          if (updaterPre) {
+            patchLogPreText(updaterPre, translateUpdaterLog(nextJob?.log || ''));
+            syncHeaderHealth();
+          } else if (
+            uiState.tab === 'runs' &&
+            !uiState.dragging &&
+            uiState.inFlightMutations === 0 &&
+            !isEditingFormInput()
+          ) {
+            render({ preserveView: true });
+          } else {
+            if (uiState.tab === 'runs') {
+              if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+              else uiState.pendingRenderAfterEdit = true;
+            }
+            syncHeaderHealth();
+          }
+          const st = res.updaterStatus.job?.state;
+          if (st !== 'running') {
+            clearInterval(uiState.updatePollTimer);
+            uiState.updatePollTimer = null;
+            if (st === 'succeeded') {
+              const refreshRes = await refreshStateAfterUpdate();
+              if (refreshRes?.stale) return;
+              if (refreshRes && refreshRes.ok === false) {
+                showToast(refreshRes.error || tr('actionFailed'));
+              } else {
+                showToast(tr('toastUpdateReopenPanel'));
+              }
+            }
+          }
+        }
+      } catch (err) {
+        if (!uiState.data || epoch !== uiState.stateEpoch) return;
+        uiState.updatePollErrors++;
+        if (uiState.updatePollErrors >= 3) {
+          clearInterval(uiState.updatePollTimer);
+          uiState.updatePollTimer = null;
+          showToast(err?.message || tr('actionFailed'));
+        }
+      } finally {
+        uiState.updatePollInFlight = false;
+      }
+    }, 1500);
+  } else if ((!running || document.hidden) && uiState.updatePollTimer) {
+    clearInterval(uiState.updatePollTimer);
+    uiState.updatePollTimer = null;
+  }
+}
+
+function ensureCliJobPolling() {
+  const clis = Object.values(uiState.data?.clis || {});
+  const running = clis.some((c) => c?.installJob?.state === 'running');
+  if (running && !document.hidden && !uiState.cliPollTimer) {
+    uiState.cliPollErrors = 0;
+    uiState.cliPollTimer = setInterval(async () => {
+      if (uiState.cliPollInFlight || document.hidden) return;
+      uiState.cliPollInFlight = true;
+      const epoch = uiState.stateEpoch;
+      try {
+        const res = await callTool('app_cli_job_status', {});
+        if (!uiState.data || epoch !== uiState.stateEpoch) return;
+        uiState.cliPollErrors = 0;
+        if (res.clis && uiState.data) {
+          const prevClis = uiState.data.clis;
+          const nextClis = res.clis;
+          uiState.data.clis = nextClis;
+          let patchedLogs = false;
+          if (uiState.tab === 'clis' && hasCliStructureMatch(prevClis, nextClis)) {
+            const logTargets = [];
+            let allLogsPresent = true;
+            for (const c of Object.values(nextClis)) {
+              const logText = c?.installJob?.log || '';
+              if (!logText) continue;
+              const pre = panelRoot.querySelector(`.log-pre[data-log-pre-id="cli-log-${escapeAttrSelectorValue(c.id)}"]`);
+              if (!pre) {
+                allLogsPresent = false;
+                break;
+              }
+              logTargets.push([pre, logText]);
+            }
+            if (allLogsPresent) {
+              for (const [pre, logText] of logTargets) {
+                patchLogPreText(pre, logText);
+              }
+              syncHeaderHealth();
+              patchedLogs = true;
+            }
+          }
+          const installedChanged = Object.keys({ ...(prevClis || {}), ...(nextClis || {}) }).some(
+            (id) => Boolean(prevClis?.[id]?.installed) !== Boolean(nextClis?.[id]?.installed),
+          );
+          if (!patchedLogs) {
+            const needsRender =
+              uiState.tab === 'clis' ||
+              (installedChanged && (uiState.tab === 'keys' || uiState.tab === 'routing' || uiState.tab === 'colab'));
+            if (needsRender && !uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+              render({ preserveView: true });
+            } else {
+              if (needsRender) {
+                if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+                else uiState.pendingRenderAfterEdit = true;
+              }
+              syncHeaderHealth();
+            }
+          }
+          if (
+            !prevClis?.colab?.installed &&
+            Boolean(nextClis?.colab?.installed) &&
+            uiState.data?.config?.colabMonitor?.enabled
+          ) {
+            if (uiState.tab === 'colab') {
+              void fetchColabOverview({ forceRefresh: true, silent: true });
+            } else {
+              void fetchColabQuota({ forceRefresh: true, silent: true });
+            }
+          }
+          const stillRunning = Object.values(res.clis).some((c) => c?.installJob?.state === 'running');
+          if (!stillRunning) {
+            clearInterval(uiState.cliPollTimer);
+            uiState.cliPollTimer = null;
+          }
+        }
+      } catch (err) {
+        if (!uiState.data || epoch !== uiState.stateEpoch) return;
+        uiState.cliPollErrors++;
+        if (uiState.cliPollErrors >= 3) {
+          clearInterval(uiState.cliPollTimer);
+          uiState.cliPollTimer = null;
+          showToast(err?.message || tr('actionFailed'));
+        }
+      } finally {
+        uiState.cliPollInFlight = false;
+      }
+    }, 1800);
+  } else if ((!running || document.hidden) && uiState.cliPollTimer) {
+    clearInterval(uiState.cliPollTimer);
+    uiState.cliPollTimer = null;
+  }
+}
+
+const LOCKED_CONFIG_TABS = new Set(['routing', 'providers', 'keys', 'clis', 'backup']);
+
+function getActiveRunsList(data = uiState.data) {
+  if (!data) return [];
+  if (Array.isArray(data.activeRuns)) return data.activeRuns.filter(Boolean);
+  return data.activeRun ? [data.activeRun] : [];
+}
+
+function isConfigLockedByActiveRun(data = uiState.data) {
+  return getActiveRunsList(data).length > 0;
+}
+
+function renderRunningLockBanner() {
+  const count = getActiveRunsList().length;
+  if (count <= 0) return '';
+  return `<div class="running-lock-banner" role="status"><span>${esc(tr('runningLockBanner', { count }))}</span><button type="button" class="btn btn-sm" data-goto-tab="runs">${esc(tr('goToActiveRuns'))}</button></div>`;
+}
+
+function isConfigLockedError(err) {
+  if (!err) return false;
+  if (err.code === 'CONFIG_LOCKED_WHILE_RUNNING') return true;
+  const raw = String(err.message ?? err);
+  return (
+    raw.includes('当前有任务运行中，暂不可修改相关配置') ||
+    raw.includes(tr('errConfigLockedWhileRunning'))
+  );
+}
+
+function flushDeferredDragUpdates() {
+  if (uiState.pendingToolResult) {
+    if (uiState.inFlightMutations > 0 || isEditingFormInput() || uiState.editingSlot) {
+      uiState.pendingRenderAfterEdit = true;
+      return;
+    }
+    const deferred = uiState.pendingToolResult;
+    uiState.pendingToolResult = null;
+    uiState.pendingRenderAfterDrag = false;
+    applyIncomingToolResult(deferred);
+    return;
+  }
+  if (uiState.pendingRenderAfterDrag) {
+    uiState.pendingRenderAfterDrag = false;
+    if (uiState.data && uiState.inFlightMutations === 0 && !isEditingFormInput() && !uiState.editingSlot) {
+      render({ preserveView: true });
+    } else if (uiState.data) {
+      uiState.pendingRenderAfterEdit = true;
+    }
+  }
+}
+
+function filterStaleIncomingCooldowns(
+  incomingCooldowns,
+  reqEpoch,
+  startCompletionSeq,
+  explicitClearedProviderId = '',
+) {
+  const nextCooldowns = {};
+  if (incomingCooldowns && typeof incomingCooldowns === 'object') {
+    for (const key of Object.keys(incomingCooldowns)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      nextCooldowns[key] = incomingCooldowns[key];
+    }
+  }
+  const clearedMap = uiState.cooldownClearCompletedByProvider || {};
+  for (const key of Object.keys(nextCooldowns)) {
+    if (
+      explicitClearedProviderId &&
+      (key === explicitClearedProviderId || key.startsWith(`${explicitClearedProviderId}:`))
+    ) {
+      delete nextCooldowns[key];
+      continue;
+    }
+    for (const [clearedPid, entry] of Object.entries(clearedMap)) {
+      if (
+        entry &&
+        entry.epoch === reqEpoch &&
+        entry.completionSeq > startCompletionSeq &&
+        (key === clearedPid || key.startsWith(`${clearedPid}:`))
+      ) {
+        delete nextCooldowns[key];
+        break;
+      }
+    }
+  }
+  return nextCooldowns;
+}
+
+async function syncActiveRunsAfterLockError(err = null) {
+  if (!uiState.data) return;
+  if (Array.isArray(err?.activeRuns) && err.activeRuns.length > 0) {
+    uiState.pendingToolResult = null;
+    uiState.data.activeRuns = err.activeRuns.filter(Boolean);
+    uiState.data.activeRun = uiState.data.activeRuns[0] ?? null;
+    uiState.editingSlot = null;
+    syncHeaderHealth();
+    if (uiState.dragging) {
+      uiState.pendingRenderAfterDrag = true;
+    } else if (isEditingFormInput()) {
+      uiState.pendingRenderAfterEdit = true;
+    } else {
+      render({ preserveView: true });
+    }
+    ensureActiveRunPolling();
+  }
+  const epoch = uiState.stateEpoch;
+  const reqSeq = ++uiState.runsReqSeq;
+  const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
+  try {
+    const fresh = await callTool('app_get_runs', {});
+    if (!uiState.data || epoch !== uiState.stateEpoch || reqSeq !== uiState.runsReqSeq) return;
+    uiState.pendingToolResult = null;
+    uiState.data.activeRun = fresh.activeRun ?? null;
+    uiState.data.activeRuns = Array.isArray(fresh.activeRuns)
+      ? fresh.activeRuns.filter(Boolean)
+      : fresh.activeRun
+        ? [fresh.activeRun]
+        : [];
+    if (uiState.data.activeRuns.length > 0) {
+      uiState.editingSlot = null;
+    }
+    if (fresh.runs) uiState.data.runs = fresh.runs;
+    if (fresh.cooldowns) {
+      uiState.data.cooldowns = filterStaleIncomingCooldowns(fresh.cooldowns, epoch, startCooldownCompletionSeq);
+    }
+    syncHeaderHealth();
+    if (uiState.dragging) {
+      uiState.pendingRenderAfterDrag = true;
+    } else if (isEditingFormInput()) {
+      uiState.pendingRenderAfterEdit = true;
+    } else {
+      render({ preserveView: true });
+    }
+    ensureActiveRunPolling();
+  } catch {
+    ensureActiveRunPolling();
+  }
+}
+
+function getActiveRunBranches(ar) {
+  return Array.isArray(ar?.branches)
+    ? ar.branches.filter((b) => b && typeof b === 'object')
+    : [];
+}
+
+function sameActiveRunBranches(a, b) {
+  const prevBranches = getActiveRunBranches(a);
+  const nextBranches = getActiveRunBranches(b);
+  return (
+    prevBranches.length === nextBranches.length &&
+    prevBranches.every((pb, j) => {
+      const nb = nextBranches[j];
+      return (
+        String(pb.providerId ?? '') === String(nb.providerId ?? '') &&
+        String(pb.model ?? '') === String(nb.model ?? '')
+      );
+    })
+  );
+}
+
+function getRunModeBadgeLabel(mode) {
+  if (mode === 'parallel') return tr('runModeBadgeParallel');
+  if (mode === 'race') return tr('runModeBadgeRace');
+  if (mode === 'ensemble') return tr('runModeBadgeEnsemble');
+  return '';
+}
+
+function ensureActiveRunPolling() {
+  const activeList = getActiveRunsList();
+  const shouldPollTab = uiState.tab === 'runs' || LOCKED_CONFIG_TABS.has(uiState.tab);
+  const active = activeList.length > 0 && shouldPollTab && !document.hidden && !uiState.cancellingRun;
+  if (active && !uiState.activeRunTimer) {
+    uiState.activeRunErrors = 0;
+    uiState.activeRunTimer = setInterval(async () => {
+      const stillPollTab = uiState.tab === 'runs' || LOCKED_CONFIG_TABS.has(uiState.tab);
+      if (uiState.activeRunInFlight || uiState.cancellingRun || !stillPollTab || document.hidden) return;
+      uiState.activeRunInFlight = true;
+      const epoch = uiState.stateEpoch;
+      const reqSeq = ++uiState.runsReqSeq;
+      const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
+      try {
+        const fresh = await callTool('app_get_runs', {});
+        if (!uiState.data || epoch !== uiState.stateEpoch || reqSeq !== uiState.runsReqSeq) return;
+        uiState.activeRunErrors = 0;
+        {
+          const prevList = getActiveRunsList(uiState.data);
+          const nextList = Array.isArray(fresh.activeRuns)
+            ? fresh.activeRuns.filter(Boolean)
+            : fresh.activeRun
+              ? [fresh.activeRun]
+              : [];
+          const prevRuns = uiState.data.runs || [];
+          const nextRuns = fresh.runs ?? prevRuns;
+          const prevCooldowns = uiState.data.cooldowns || {};
+          const nextCooldowns = fresh.cooldowns
+            ? filterStaleIncomingCooldowns(fresh.cooldowns, epoch, startCooldownCompletionSeq)
+            : prevCooldowns;
+          uiState.data.activeRun = fresh.activeRun ?? nextList[0] ?? null;
+          uiState.data.activeRuns = nextList;
+          if (fresh.runs) uiState.data.runs = fresh.runs;
+          if (fresh.cooldowns) uiState.data.cooldowns = nextCooldowns;
+          syncHeaderHealth();
+          if (uiState.tab === 'runs') {
+            const sameActiveRuns =
+              prevList.length === nextList.length &&
+              prevList.length > 0 &&
+              prevList.every((p, i) => {
+                const n = nextList[i];
+                return (
+                  n &&
+                  p.id === n.id &&
+                  p.stage === n.stage &&
+                  p.providerId === n.providerId &&
+                  p.model === n.model &&
+                  p.mode === n.mode &&
+                  sameActiveRunBranches(p, n)
+                );
+              });
+            const sameRunsList =
+              prevRuns.length === nextRuns.length && prevRuns[0]?.id === nextRuns[0]?.id;
+            let patchedAll = false;
+            if (
+              sameActiveRuns &&
+              sameRunsList &&
+              hasSameObjectKeys(prevCooldowns, nextCooldowns)
+            ) {
+              patchedAll = nextList.every((item) => {
+                const el = panelRoot.querySelector(`[data-active-run-elapsed="${escapeAttrSelectorValue(item.id)}"]`);
+                if (!el) return false;
+                el.textContent = tr('activeRunElapsed', { dur: formatDuration(item.elapsedMs) });
+                return true;
+              });
+            }
+            if (!patchedAll) {
+              if (uiState.dragging) {
+                uiState.pendingRenderAfterDrag = true;
+              } else if (uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+                render({ preserveView: true });
+              } else {
+                uiState.pendingRenderAfterEdit = true;
+              }
+            }
+          } else if (LOCKED_CONFIG_TABS.has(uiState.tab) && prevList.length !== nextList.length) {
+            if (nextList.length > 0) uiState.editingSlot = null;
+            if (uiState.dragging) {
+              uiState.pendingRenderAfterDrag = true;
+            } else if (uiState.inFlightMutations > 0 || isEditingFormInput()) {
+              uiState.pendingRenderAfterEdit = true;
+            } else {
+              render({ preserveView: true });
+            }
+          }
+        }
+        const stillActive = Array.isArray(fresh.activeRuns) ? fresh.activeRuns.length > 0 : Boolean(fresh.activeRun);
+        if (!stillActive) {
+          clearInterval(uiState.activeRunTimer);
+          uiState.activeRunTimer = null;
+        }
+      } catch (err) {
+        if (!uiState.data || epoch !== uiState.stateEpoch || reqSeq !== uiState.runsReqSeq) return;
+        uiState.activeRunErrors++;
+        if (uiState.activeRunErrors >= 5) {
+          clearInterval(uiState.activeRunTimer);
+          uiState.activeRunTimer = null;
+          showToast(err?.message || tr('actionFailed'));
+        }
+      } finally {
+        uiState.activeRunInFlight = false;
+      }
+    }, 2500);
+  } else if (!active && uiState.activeRunTimer) {
+    clearInterval(uiState.activeRunTimer);
+    uiState.activeRunTimer = null;
+  }
+}
+
+function syncColabTabVisibility() {
+  const colabTabBtn = document.getElementById('tab-colab');
+  const enabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
+  if (colabTabBtn) colabTabBtn.hidden = !enabled;
+  if (!enabled && uiState.tab === 'colab') {
+    uiState.tab = 'clis';
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      const active = btn.dataset.tab === 'clis';
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+    if (panelRoot && typeof panelRoot.setAttribute === 'function') {
+      panelRoot.setAttribute('aria-labelledby', 'tab-clis');
+    }
+  }
+}
+
+async function fetchColabOverview({
+  forceRefresh = false,
+  silent = true,
+  suppressRender = false,
+  startCooldownOnFinish = !silent,
+} = {}) {
+  const colabEnabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
+  const colabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
+  if (!colabEnabled || !colabInstalled) return false;
+  if (uiState.colabOverviewLoading && !forceRefresh) return false;
+  const relevantTabs = ['colab', 'routing'];
+  const mySeq = (uiState.colabOverviewReqSeq = (uiState.colabOverviewReqSeq || 0) + 1);
+  uiState.colabOverviewLoading = true;
+  if (suppressRender) patchRefreshButtons();
+  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
+  else patchRefreshButtons();
+  const epoch = uiState.stateEpoch;
+  let updated = false;
+  let stale = false;
+  try {
+    const res = await callTool('app_colab_overview', { forceRefresh });
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabOverviewReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (uiState.data) {
+      if (res.colabCli && uiState.data.clis) {
+        uiState.data.clis.colab = res.colabCli;
+      }
+      if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+      uiState.colabSessions = Array.isArray(res.sessions) ? res.sessions : [];
+      uiState.colabSessionsOk = Boolean(res.sessionsOk);
+      uiState.colabSessionsError = res.sessionsError || '';
+      uiState.colabSessionsErrorCode = res.sessionsErrorCode || '';
+      uiState.colabWhoami = res.whoami || null;
+      const named = uiState.colabSessions.filter((s) => s && !s.isOrphan && s.name);
+      if (named.length > 0) {
+        if (!named.some((s) => s.name === uiState.colabExecSession)) {
+          uiState.colabExecSession = named[0].name;
+        }
+        if (!named.some((s) => s.name === uiState.colabFilesSession)) {
+          uiState.colabFilesSession = named[0].name;
+        }
+      } else {
+        uiState.colabExecSession = '';
+        uiState.colabFilesSession = '';
+        uiState.colabFilesEntries = [];
+      }
+      const failedCachedRefresh = forceRefresh && res.fetchedFresh === false && Boolean(res.refreshError);
+      updated = Boolean(res.colabQuota?.ok) && !failedCachedRefresh;
+      if (Array.isArray(res.autoStoppedSessions) && res.autoStoppedSessions.length > 0) {
+        showToast(tr('toastColabIdleAutoStopped', { names: res.autoStoppedSessions.join(', ') }));
+      }
+      if (res.colabQuota?.ok) {
+        uiState.colabAuthWatchUntilMs = 0;
+        uiState.colabAuthWatchExpired = false;
+        stopColabAuthPolling();
+      } else if (!silent && !updated && COLAB_AUTH_WAIT_ERROR_CODES.has(res.colabQuota?.errorCode)) {
+        armColabAuthWatch();
+      }
+    }
+    if (!silent) {
+      showToast(updated ? tr('toastColabQuotaRefreshed') : tr('toastQuotaChecked'));
+    }
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabOverviewReqSeq) {
+      stale = true;
+      return false;
+    }
+    if (!silent) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    if (mySeq === uiState.colabOverviewReqSeq) {
+      uiState.colabOverviewLoading = false;
+    }
+    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('colab');
+    if (!suppressRender && (!stale || relevantTabs.includes(uiState.tab))) {
+      deferOrRenderForTabs(relevantTabs);
+    } else {
+      patchRefreshButtons();
+    }
+  }
+  return updated;
+}
+
+async function fetchColabFiles(session, path = '/content', { silent = false } = {}) {
+  const targetSession = String(session || uiState.colabFilesSession || '').trim();
+  if (!targetSession) return false;
+  const targetPath = String(path || '/content').trim() || '/content';
+  const mySeq = ++uiState.colabFilesReqSeq;
+  uiState.colabFilesLoading = true;
+  uiState.colabFilesError = '';
+  uiState.colabFilesSession = targetSession;
+  uiState.colabFilesPath = targetPath;
+  if (uiState.tab === 'colab') render({ preserveView: true });
+  const epoch = uiState.stateEpoch;
+  try {
+    const res = await callTool('app_colab_ls', { session: targetSession, path: targetPath });
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabFilesReqSeq) return false;
+    uiState.colabFilesPath = res.path || targetPath;
+    uiState.colabFilesEntries = Array.isArray(res.entries) ? res.entries : [];
+    return true;
+  } catch (e) {
+    if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabFilesReqSeq) return false;
+    uiState.colabFilesError = e?.message || tr('actionFailed');
+    if (!silent) showToast(uiState.colabFilesError);
+    return false;
+  } finally {
+    if (mySeq === uiState.colabFilesReqSeq) {
+      uiState.colabFilesLoading = false;
+      if (uiState.tab === 'colab') render({ preserveView: true });
+    }
+  }
+}
+
+function setTab(tabName, { focusTab = false } = {}) {
+  if (tabName === 'colab' && !uiState.data?.config?.colabMonitor?.enabled) {
+    tabName = 'clis';
+  }
+  uiState.tab = tabName;
+  uiState.editingSlot = null;
+  uiState.confirmUninstallCliId = null;
+  uiState.pendingRenderAfterEdit = false;
+  let activeBtn = null;
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+    if (active) activeBtn = btn;
+  });
+  if (panelRoot && typeof panelRoot.setAttribute === 'function') {
+    panelRoot.setAttribute('aria-labelledby', `tab-${tabName}`);
+  }
+  if (focusTab && activeBtn) {
+    activeBtn.focus();
+    activeBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  if (uiState.pendingToolResult && !uiState.dragging && uiState.inFlightMutations === 0) {
+    const deferred = uiState.pendingToolResult;
+    uiState.pendingToolResult = null;
+    applyIncomingToolResult(deferred);
+  } else {
+    render();
+  }
+  if (tabName === 'colab' && uiState.data?.config?.colabMonitor?.enabled) {
+    void fetchColabDriveStatus({ silent: true });
+    if (uiState.data?.clis?.colab?.installed) {
+      const needsFresh = isColabAwaitingAuth() || !uiState.data?.colabQuota?.ok;
+      void fetchColabOverview({ forceRefresh: needsFresh, silent: true });
+      if (isColabAwaitingAuth()) {
+        armColabAuthWatch();
+      }
+    }
+  }
+  if (tabName === 'routing' && uiState.data?.config?.colabMonitor?.enabled && uiState.data?.clis?.colab?.installed) {
+    if (isColabAwaitingAuth()) {
+      armColabAuthWatch();
+      void probeColabStatus({ bypassBurstGuard: true });
+    } else if (uiState.data?.colabQuota?.ok) {
+      void probeColabStatus({ bypassBurstGuard: true });
+    }
+  }
+  if (tabName === 'runs' && uiState.data) {
+    let retried = false;
+    const fetchRunsForTab = () => {
+      const epoch = uiState.stateEpoch;
+      const reqSeq = ++uiState.runsReqSeq;
+      const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
+      callTool('app_get_runs', {})
+        .then((fresh) => {
+          if (!uiState.data || epoch !== uiState.stateEpoch || reqSeq !== uiState.runsReqSeq) {
+            if (
+              !retried &&
+              epoch !== uiState.stateEpoch &&
+              uiState.tab === 'runs' &&
+              uiState.data &&
+              !uiState.activeRunTimer &&
+              !uiState.cancellingRun
+            ) {
+              retried = true;
+              fetchRunsForTab();
+            }
+            return;
+          }
+          const prevActiveLen = getActiveRunsList(uiState.data).length;
+          uiState.data.activeRun = fresh.activeRun ?? null;
+          uiState.data.activeRuns = Array.isArray(fresh.activeRuns)
+            ? fresh.activeRuns.filter(Boolean)
+            : fresh.activeRun
+              ? [fresh.activeRun]
+              : [];
+          const nextActiveLen = uiState.data.activeRuns.length;
+          if (fresh.runs) uiState.data.runs = fresh.runs;
+          if (fresh.cooldowns) {
+            uiState.data.cooldowns = filterStaleIncomingCooldowns(fresh.cooldowns, epoch, startCooldownCompletionSeq);
+          }
+          if (uiState.tab === 'runs' && uiState.dragging) {
+            uiState.pendingRenderAfterDrag = true;
+            syncHeaderHealth();
+            ensureActiveRunPolling();
+          } else if (uiState.tab === 'runs' && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+            render({ preserveView: true });
+          } else if (uiState.tab === 'runs') {
+            uiState.pendingRenderAfterEdit = true;
+            syncHeaderHealth();
+            ensureActiveRunPolling();
+          } else if (LOCKED_CONFIG_TABS.has(uiState.tab) && prevActiveLen !== nextActiveLen) {
+            if (nextActiveLen > 0) uiState.editingSlot = null;
+            if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+            else if (uiState.inFlightMutations > 0 || isEditingFormInput()) uiState.pendingRenderAfterEdit = true;
+            else render({ preserveView: true });
+            ensureActiveRunPolling();
+          } else {
+            syncHeaderHealth();
+            ensureActiveRunPolling();
+          }
+        })
+        .catch(() => {});
+    };
+    fetchRunsForTab();
+  } else if (LOCKED_CONFIG_TABS.has(tabName) && uiState.data) {
+    ensureActiveRunPolling();
+  }
+}
+
+const CLI_DISPLAY_NAMES = {
+  agy: 'Antigravity',
+  codex: 'Codex',
+  claude: 'Claude',
+  dsh: 'DeepSeek Harness',
+  opencode: 'OpenCode',
+  colab: 'Google Colab',
+};
+
+function cliDisplayName(cliId) {
+  return (cliId && Object.hasOwn(CLI_DISPLAY_NAMES, cliId) ? CLI_DISPLAY_NAMES[cliId] : '') || cliId || '';
+}
+
+function providerDisplayName(providerId) {
+  const providers = uiState.data?.config?.providers;
+  const prov = providers && Object.hasOwn(providers, providerId) ? providers[providerId] : null;
+  return prov?.name || cliDisplayName(providerId);
+}
+
+function runnerDisplayName(runnerId) {
+  if (!runnerId || runnerId === 'auto') return tr('runnerAuto');
+  if (runnerId === 'http') return tr('runnerHttp');
+  return cliDisplayName(runnerId);
+}
+
+const EFFORT_LABEL_KEYS = {
+  '': 'effortDefault',
+  none: 'effortNone',
+  low: 'effortLow',
+  medium: 'effortMedium',
+  high: 'effortHigh',
+  xhigh: 'effortXhigh',
+  max: 'effortMax',
+};
+
+const EFFORT_BADGE_LABELS = {
+  none: 'None',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+};
+
+function effortDisplayName(effort) {
+  const norm = String(effort ?? '').trim().toLowerCase();
+  const key = Object.hasOwn(EFFORT_LABEL_KEYS, norm) ? EFFORT_LABEL_KEYS[norm] : undefined;
+  return key ? tr(key) : norm;
+}
+
+function effortBadgeLabel(effort) {
+  const norm = String(effort ?? '').trim().toLowerCase();
+  return Object.hasOwn(EFFORT_BADGE_LABELS, norm) ? EFFORT_BADGE_LABELS[norm] : norm;
+}
+
+function renderEffortOptions(selected = '') {
+  const norm = String(selected ?? '').trim().toLowerCase();
+  return ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']
+    .map((val) => `<option value="${esc(val)}" ${norm === val ? 'selected' : ''}>${esc(effortDisplayName(val))}</option>`)
+    .join('');
+}
+
+function getValidPackyGroups(catalog) {
+  return Array.isArray(catalog?.groups)
+    ? catalog.groups
+        .filter((g) => g && typeof g === 'object' && typeof g.id === 'string' && g.id.trim())
+        .map((g) => ({ ...g, id: g.id.trim() }))
+    : [];
+}
+
+function getPreferredCliCandidatesUi(provider, model = '') {
+  if (!provider) return ['codex'];
+  if (provider.kind === 'subscription') {
+    return [provider.cli === 'opencode' ? 'opencode' : 'agy'];
+  }
+  if (provider.wireApi === 'anthropic') return ['claude'];
+  if (provider.wireApi === 'gemini') return [];
+  const modelLower = String(model || provider.defaultModel || '').toLowerCase();
+  const provHint = `${provider.templateId || ''} ${provider.name || ''}`.toLowerCase();
+  if (modelLower.includes('deepseek') || provHint.includes('deepseek')) return ['dsh', 'codex'];
+  return ['codex'];
+}
+
+function isKeyUsableUi(k, now = Date.now()) {
+  if (!k || !k.enabled || k.status === 'invalid' || k.status === 'exhausted') return false;
+  if (!k.cooldownUntil) return true;
+  const untilMs = typeof k.cooldownUntil === 'number' ? k.cooldownUntil : Date.parse(k.cooldownUntil);
+  if (!Number.isFinite(untilMs)) return false;
+  return untilMs <= now;
+}
+
+function getSlotStatusBadge(slot, stage = 'plan') {
+  const data = uiState.data;
+  const provider =
+    data.config?.providers && Object.hasOwn(data.config.providers, slot.providerId)
+      ? data.config.providers[slot.providerId]
+      : null;
+  if (!slot.enabled || !provider?.enabled) {
+    const label = tr('disabledBadge');
+    return { state: 'err', title: label, html: `<span class="badge badge-muted">${esc(label)}</span>` };
+  }
+
+  const cdModelKey = slot.quotaGroup || provider.quotaGroupOverride || slot.model || provider.defaultModel || '';
+  const cdKey = `${slot.providerId}:${cdModelKey}`;
+  const cd =
+    data.cooldowns && typeof data.cooldowns === 'object'
+      ? (Object.hasOwn(data.cooldowns, cdKey) ? data.cooldowns[cdKey] : null) ||
+        (Object.hasOwn(data.cooldowns, slot.providerId) ? data.cooldowns[slot.providerId] : null)
+      : null;
+  if (cd) {
+    const txt = cd.status === 'exhausted'
+      ? tr('cooldownQuota', { sec: cd.remainingSec })
+      : tr('cooldownNormal', { sec: cd.remainingSec });
+    return {
+      state: 'err',
+      title: txt,
+      html: `<span class="badge badge-warn">${esc(txt)}</span><button type="button" class="btn btn-ghost cooldown-clear-btn" data-clear-cooldown="${esc(slot.providerId)}" title="${esc(tr('btnClearCooldown'))}">${esc(tr('btnClearCooldown'))}</button>`,
+    };
+  }
+
+  // Subscription provider: Antigravity always uses agy CLI;
+  // OpenCode Go uses opencode CLI, or direct HTTP in plan stage if personal API key is configured.
+  if (provider.kind === 'subscription') {
+    const cliId = provider.cli === 'opencode' ? 'opencode' : 'agy';
+    const requested = slot.runner || 'auto';
+    if (requested !== 'auto' && requested !== cliId && !(cliId === 'opencode' && stage === 'plan' && requested === 'http')) {
+      const label = `${cliDisplayName(cliId)} · ${tr('badgeSubCli')}`;
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    const ocKeys =
+      cliId === 'opencode' && data.keys && Object.hasOwn(data.keys, slot.providerId) && Array.isArray(data.keys[slot.providerId])
+        ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
+        : [];
+    const ocHasKey = ocKeys.some((k) => isKeyUsableUi(k));
+    if (cliId === 'opencode' && stage === 'plan' && requested === 'http' && !ocHasKey) {
+      const label = ocKeys.length === 0 ? tr('noKeyConfigured') : tr('noUsableKey');
+      return { state: 'err', title: label, html: `<span class="badge ${ocKeys.length === 0 ? 'badge-warn' : 'badge-err'}">${esc(label)}</span>` };
+    }
+    if (!data.clis?.[cliId]?.installed) {
+      if (cliId === 'opencode' && stage === 'plan' && ocHasKey) {
+        if (!(slot.model || provider.defaultModel)) {
+          const label = tr('noModelSelected');
+          return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+        }
+        return { state: 'ok', title: tr('ready'), html: '' };
+      }
+      const label = tr('missingCli', { cli: cliDisplayName(cliId) });
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    if (cliId === 'opencode' && ocKeys.length > 0 && !ocHasKey) {
+      const label = tr('noUsableKey');
+      return { state: 'err', title: label, html: `<span class="badge badge-err">${esc(label)}</span>` };
+    }
+    if (cliId === 'opencode' && !(slot.model || provider.defaultModel)) {
+      const label = tr('noModelSelected');
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    return { state: 'ok', title: tr('ready'), html: '' };
+  }
+
+  // Pay-as-you-go / relay provider: check key ring & model selection
+  const keys =
+    data.keys && Object.hasOwn(data.keys, slot.providerId) && Array.isArray(data.keys[slot.providerId])
+      ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
+      : [];
+  const usable = keys.filter((k) => isKeyUsableUi(k));
+  if (keys.length === 0) {
+    const label = tr('noKeyConfigured');
+    return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+  }
+  if (usable.length === 0) {
+    const label = tr('noUsableKey');
+    return { state: 'err', title: label, html: `<span class="badge badge-err">${esc(label)}</span>` };
+  }
+  if (!(slot.model || provider.defaultModel)) {
+    const label = tr('noModelSelected');
+    return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+  }
+
+  const readyKeyTip = tr('readyWithKeys', { usable: usable.length, total: keys.length });
+
+  // PackyCode restricted groups (cc / codex / codex-sale) forbid HTTP fallback on backend;
+  // align UI badge strictly with required official CLI readiness in both Stage 2 and Stage 3.
+  const requested = slot.runner || 'auto';
+  if (isPackyRestrictedGroupUi(provider)) {
+    const requiredCli = getPackyRequiredCliUi(provider);
+    if (requiredCli) {
+      if (requested !== 'auto' && requested !== requiredCli) {
+        const label = tr('packyStrictCliBadge');
+        const tip = tr('packyStrictCliNotice', {
+          group: getPackyGroupUi(provider),
+          cli: cliDisplayName(requiredCli),
+        });
+        return { state: 'err', title: tip, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+      }
+      if (!data.clis?.[requiredCli]?.installed) {
+        const label = tr('missingCli', { cli: cliDisplayName(requiredCli) });
+        return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+      }
+      return { state: 'ok', title: readyKeyTip, html: '' };
+    }
+  }
+
+  if (provider.wireApi === 'gemini') {
+    if (stage === 'implement' || (requested !== 'auto' && requested !== 'http')) {
+      const label = tr('geminiPlanOnly');
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+
+  if (requested === 'http') {
+    if (stage === 'implement') {
+      const label = tr('httpPlanOnly');
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+
+  if (requested !== 'auto') {
+    if (provider.kind !== 'subscription' && (requested === 'opencode' || requested === 'agy')) {
+      // Mirror router.mjs resolveRuntimeRunner: subscription CLIs only serve their
+      // respective subscription providers and never forward custom PAYG endpoints.
+      const label = `${cliDisplayName(requested)} · ${tr('badgeSubCli')}`;
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    if (!data.clis?.[requested]?.installed) {
+      const label = tr('missingCli', { cli: cliDisplayName(requested) });
+      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+    }
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+
+  // Auto mode: check compatible CLIs; planning seamlessly falls back to Direct HTTP API
+  const candidates = getPreferredCliCandidatesUi(provider, slot.model);
+  const installedCli = candidates.find((cid) => data.clis?.[cid]?.installed);
+  if (installedCli) {
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+  if (stage === 'plan') {
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+  // Mirror router.mjs resolveRuntimeRunner: for a non-OpenAI model on a chat endpoint,
+  // Stage 3 Auto can also run through the dsh CLI when Codex alone is unavailable.
+  const effModelLower = String(slot.model || provider.defaultModel || '').toLowerCase();
+  if (
+    provider.wireApi === 'chat' &&
+    candidates.length === 1 &&
+    candidates[0] === 'codex' &&
+    effModelLower &&
+    !/^(?:gpt-|o[134](?:-|$)|codex)/iu.test(effModelLower) &&
+    ['dsh', 'codex'].some((cid) => data.clis?.[cid]?.installed)
+  ) {
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+  const label = tr('missingCli', { cli: cliDisplayName(candidates[0]) });
+  return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+}
+
+function formatQueryTime(val) {
+  if (!val) return '';
+  const d = typeof val === 'number' ? new Date(val) : new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return timeStr;
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${mm}-${dd} ${timeStr}`;
+}
+
+function getModelOptionsForProvider(providerId) {
+  const providers = uiState.data?.config?.providers;
+  const p = providers && Object.hasOwn(providers, providerId) ? providers[providerId] : null;
+  if (!p) return { pinned: [], others: [], all: [] };
+  const selected = Array.isArray(p.selectedModels) ? p.selectedModels.filter((m) => typeof m === 'string' && m) : [];
+  const fetched = Array.isArray(p.fetchedModels) ? p.fetchedModels.filter((m) => typeof m === 'string' && m) : [];
+  const pinned = [...new Set([...selected, p.defaultModel].filter(Boolean))];
+  const pinnedSet = new Set(pinned);
+  const others = [...new Set(fetched.filter((m) => !pinnedSet.has(m)))];
+  return {
+    pinned,
+    others,
+    all: [...pinned, ...others],
+    selectedSet: new Set(selected),
+  };
+}
+
+function renderModelCombo({ inputId = '', inputClass = '', providerId = '', value = '', placeholder = '', disabled = false }) {
+  const disabledAttr = disabled ? ' disabled' : '';
+  renderModelCombo._seq = (renderModelCombo._seq || 0) + 1;
+  const menuId = inputId ? `${inputId}-listbox` : `model-combo-listbox-${renderModelCombo._seq}`;
+  return `
+    <div class="model-combo" data-model-combo data-provider-id="${esc(providerId)}">
+      <input type="text"${inputId ? ` id="${esc(inputId)}"` : ''}${inputClass ? ` class="${esc(inputClass)}"` : ''} value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="${esc(menuId)}"${disabledAttr} />
+      <button type="button" class="model-combo-toggle" tabindex="-1" aria-label="${esc(tr('modelsListTitle'))}"${disabledAttr}>▾</button>
+      <div class="model-combo-menu" id="${esc(menuId)}" role="listbox" hidden></div>
+    </div>`;
+}
+
+// ================= TAB 1: ROUTING & QUOTA =================
+
+const GRIP_ICON_SVG = `<svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true">
+  <circle cx="4.5" cy="3.5" r="1.35"/><circle cx="9.5" cy="3.5" r="1.35"/>
+  <circle cx="4.5" cy="8" r="1.35"/><circle cx="9.5" cy="8" r="1.35"/>
+  <circle cx="4.5" cy="12.5" r="1.35"/><circle cx="9.5" cy="12.5" r="1.35"/>
+</svg>`;
+
+function formatSlotDisplayTitle(slot, provName) {
+  const raw = String(slot?.label || '').trim();
+  if (!raw) return provName || slot?.providerId || '';
+  const model = String(slot?.model || '').trim();
+  if (model) {
+    const suffix = ` (${model})`;
+    if (raw.toLowerCase().endsWith(suffix.toLowerCase()) && raw.length > suffix.length) {
+      return raw.slice(0, -suffix.length).trim();
+    }
+  }
+  return raw;
+}
+
+function isPackyProviderUi(p) {
+  if (!p) return false;
+  const explicitBase = String(p.baseUrl || '').trim();
+  const matchPackyHost = (raw) => {
+    if (!raw) return false;
+    try {
+      let host = new URL(/^https?:\/\//iu.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
+      let hEnd = host.length;
+      while (hEnd > 0 && host[hEnd - 1] === '.') hEnd--;
+      host = host.slice(0, hEnd);
+      return /^(?:cf|slb-v1)\.api\.fan$/iu.test(host) || /(?:^|\.)(?:packyapi\.ai|packycode\.com)$/iu.test(host);
+    } catch {
+      return false;
+    }
+  };
+  if (explicitBase) {
+    return matchPackyHost(explicitBase);
+  }
+  const tpl = String(p.templateId || '').toLowerCase();
+  if (tpl === 'packycode' || tpl.startsWith('packycode-')) return true;
+  return matchPackyHost(String(p.defaultBaseUrl || '').trim());
+}
+
+function getPackyGroupUi(p) {
+  const g = String(p?.tokenGroup || '').trim().toLowerCase();
+  if (g) return g;
+  const tpl = String(p?.templateId || '').toLowerCase();
+  if (tpl === 'packycode-codex') return 'codex';
+  if (tpl === 'packycode-claude') return 'cc';
+  if (tpl === 'packycode-gemini') return 'gemini';
+  return '';
+}
+
+function isPackyRestrictedGroupUi(p) {
+  if (!isPackyProviderUi(p)) return false;
+  const g = getPackyGroupUi(p);
+  return g === 'cc' || g === 'codex' || g === 'codex-sale';
+}
+
+function getPackyRequiredCliUi(p) {
+  const g = getPackyGroupUi(p);
+  if (g === 'cc') return 'claude';
+  if (g === 'codex' || g === 'codex-sale') return 'codex';
+  return '';
+}
+
+function providerUsesClaudeFlagsUi(provider, wireApiOverride = '') {
+  if (!provider || provider.builtin || provider.kind === 'subscription') return false;
+  const wire = String(wireApiOverride || provider.wireApi || 'chat').trim().toLowerCase();
+  return wire === 'anthropic';
+}
+
+function providerUsesSandboxUi(provider, wireApiOverride = '') {
+  if (!provider || provider.builtin || provider.kind === 'subscription' || provider.cli === 'opencode') return false;
+  const wire = String(wireApiOverride || provider.wireApi || 'chat').trim().toLowerCase();
+  return wire === 'chat' || wire === 'responses';
+}
+
+function isRunnerOptionDisabledUi(provider, optValue) {
+  if (!provider) return false;
+  if (optValue === 'auto') return false;
+  const isSub = provider.kind === 'subscription';
+  if (optValue === 'opencode') return !(isSub && provider.cli === 'opencode');
+  if (optValue === 'http' && isSub && provider.cli === 'opencode') return false;
+  if (isSub) return true;
+  const wire = String(provider.wireApi || 'chat').trim().toLowerCase();
+  if (isPackyRestrictedGroupUi(provider)) {
+    const reqCli = getPackyRequiredCliUi(provider);
+    return reqCli ? optValue !== reqCli : false;
+  }
+  if (wire === 'gemini') return optValue !== 'http';
+  if (wire === 'anthropic') return optValue === 'codex' || optValue === 'dsh';
+  if (wire === 'chat' || wire === 'responses') return optValue === 'claude';
+  return false;
+}
+
+function isPackyConsoleUrlUi(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  try {
+    let host = new URL(/^https?:\/\//iu.test(s) ? s : `https://${s}`).hostname.toLowerCase();
+    let hEnd = host.length;
+    while (hEnd > 0 && host[hEnd - 1] === '.') hEnd--;
+    host = host.slice(0, hEnd);
+    return host === 'www.packyapi.ai' || host === 'packyapi.ai' || host === 'docs.packyapi.ai';
+  } catch {
+    return false;
+  }
+}
+
+const FORBIDDEN_UI_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString']);
+
+function normalizeUiConcurrency(raw, fallback = 2) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(4, Math.max(2, Math.round(n)));
+}
+
+function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
+  const cfg = uiState.data?.config;
+  if (!cfg) return 0;
+  const routing =
+    routingOverride && typeof routingOverride === 'object'
+      ? routingOverride
+      : cfg.routing && typeof cfg.routing === 'object'
+        ? cfg.routing
+        : null;
+  if (!routing) return 0;
+  const slots = routing[stage];
+  const providers = cfg.providers;
+  if (!Array.isArray(slots) || !providers || typeof providers !== 'object') return 0;
+  const dedupePairs = mode === 'race' || mode === 'ensemble';
+  const seenPairs = new Set();
+  const perProvider = new Map();
+  let total = 0;
+  for (const slot of slots) {
+    if (!slot || typeof slot !== 'object' || slot.enabled === false) continue;
+    const providerId = slot.providerId;
+    if (
+      typeof providerId !== 'string' ||
+      FORBIDDEN_UI_OBJECT_KEYS.has(providerId) ||
+      !Object.hasOwn(providers, providerId)
+    ) {
+      continue;
+    }
+    const provider = providers[providerId];
+    if (!provider || typeof provider !== 'object' || provider.enabled === false) continue;
+    if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
+    if (provider.kind === 'subscription') {
+      const subCli = provider.cli === 'opencode' ? 'opencode' : 'agy';
+      if (
+        slot.runner &&
+        slot.runner !== 'auto' &&
+        slot.runner !== subCli &&
+        !(subCli === 'opencode' && stage === 'plan' && slot.runner === 'http')
+      ) {
+        continue;
+      }
+    }
+    const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
+    if ((slot.runner === 'http' || slot.runner === 'codex') && effectiveModel === '') continue;
+    if (provider.wireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
+    if (typeof isPackyRestrictedGroupUi === 'function' && isPackyRestrictedGroupUi(provider)) {
+      const reqCli = typeof getPackyRequiredCliUi === 'function' ? getPackyRequiredCliUi(provider) : '';
+      if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
+    }
+    if (stage === 'implement' && (slot.runner === 'http' || provider.wireApi === 'gemini')) continue;
+    const cap = provider.kind === 'subscription' ? 1 : 2;
+    const used = perProvider.get(providerId) || 0;
+    if (used >= cap) continue;
+    if (dedupePairs) {
+      const pairKey = `${providerId}::${effectiveModel.toLowerCase()}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+    }
+    perProvider.set(providerId, used + 1);
+    total++;
+  }
+  return total;
+}
+
+function clampRoutingConcurrencies(routing) {
+  if (!routing || typeof routing !== 'object') return routing;
+  routing.maxParallel = normalizeUiConcurrency(routing.maxParallel, 2);
+  const planMode = routing.planMode || 'serial';
+  const implementMode = routing.implementMode || 'serial';
+  const planMax = Math.max(2, Math.min(4, countEligibleStageModelsUi('plan', planMode, routing)));
+  const implementMax = Math.max(2, Math.min(4, countEligibleStageModelsUi('implement', implementMode, routing)));
+  routing.planConcurrency = Math.min(
+    planMax,
+    Math.max(2, normalizeUiConcurrency(routing.planConcurrency, routing.maxParallel)),
+  );
+  routing.implementConcurrency = Math.min(
+    implementMax,
+    Math.max(2, normalizeUiConcurrency(routing.implementConcurrency, routing.maxParallel)),
+  );
+  return routing;
+}
+
+
+function setActivePointerDragCleanup(fn) {
+  activePointerDragCleanup = fn;
+}
+
+function clearActivePointerDragCleanup(fn) {
+  if (activePointerDragCleanup === fn) activePointerDragCleanup = null;
+}
+
+const tabCtx = {
+  COLAB_AUTH_WAIT_ERROR_CODES,
+  FALLBACK_VERSION,
+  GRIP_ICON_SVG,
+  LOCKED_CONFIG_TABS,
+  SUPPORTED_LANGUAGES,
+  VALID_LANGUAGE_SET,
+  app,
+  applyIncomingToolResult,
+  armColabAuthWatch,
+  armColabDriveAuthWatch,
+  fetchColabDriveStatus,
+  bumpStateEpoch,
+  callTool,
+  clampPct,
+  clampRoutingConcurrencies,
+  clearActivePointerDragCleanup,
+  clearColabSignedInState,
+  cliDisplayName,
+  copyConversationId,
+  copyTextToClipboard,
+  countEligibleStageModelsUi,
+  deferOrRenderForTabs,
+  effortBadgeLabel,
+  effortDisplayName,
+  ensureActiveRunPolling,
+  ensureCliJobPolling,
+  ensureUpdatePolling,
+  esc,
+  escapeAttrSelectorValue,
+  fetchAgyQuota,
+  fetchColabFiles,
+  fetchColabOverview,
+  fetchColabQuota,
+  fetchOpencodeQuota,
+  fetchProviderQuotas,
+  filterStaleIncomingCooldowns,
+  flushDeferredDragUpdates,
+  flushDeferredEditUpdates,
+  formatBytes,
+  formatCliJobStateI18n,
+  formatDuration,
+  formatFailureKindI18n,
+  formatLocalTimestamp,
+  formatMoney,
+  formatQueryTime,
+  formatQuotaGroupName,
+  formatQuotaWindowI18n,
+  formatResetCountdownI18n,
+  formatSlotDisplayTitle,
+  getActiveRunBranches,
+  getActiveRunsList,
+  getLocalizedLanguageName,
+  getPackyGroupUi,
+  getPackyRequiredCliUi,
+  getRefreshCooldownMs,
+  getRunModeBadgeLabel,
+  getSlotStatusBadge,
+  getValidPackyGroups,
+  groupRunsIntoTasks,
+  isColabAwaitingAuth,
+  isConfigLockedByActiveRun,
+  isConfigLockedError,
+  isEditingFormInput,
+  isPackyConsoleUrlUi,
+  isPackyProviderUi,
+  isPackyRestrictedGroupUi,
+  isRunnerOptionDisabledUi,
+  normalizeUiConcurrency,
+  openExternalUrl,
+  panelRoot,
+  patchRefreshButtons,
+  populateAddSlotDatalist,
+  providerDisplayName,
+  providerUsesClaudeFlagsUi,
+  providerUsesSandboxUi,
+  refreshStateAfterUpdate,
+  render,
+  renderAfterMutation,
+  renderEffortOptions,
+  renderModelCombo,
+  renderRefreshButtonMarkup,
+  renderRunningLockBanner,
+  resolveCopyBaseUrlTarget,
+  runMutation,
+  runnerDisplayName,
+  selectCopyShortcutToast,
+  setActivePointerDragCleanup,
+  setTab,
+  showToast,
+  startRefreshCooldown,
+  syncActiveRunsAfterLockError,
+  syncColabTabVisibility,
+  syncHeaderHealth,
+  syncLangFromConfig,
+  syncStaticChrome,
+  topUpdateBtn,
+  tr,
+  translateServerMessage,
+  translateUpdaterLog,
+  triggerBackgroundQuotaSync,
+  uiState,
+  writeCachedLang,
+};
+
+const routingTab = createRoutingTab(tabCtx);
+const providersTab = createProvidersTab(tabCtx);
+const keysTab = createKeysTab(tabCtx);
+const clisTab = createClisTab(tabCtx);
+const colabTab = createColabTab(tabCtx);
+const backupTab = createBackupTab(tabCtx);
+const runsTab = createRunsTab(tabCtx);
+const languageTab = createLanguageTab(tabCtx);
+const triggersTab = createTriggersTab(tabCtx);
+
+let cachedOverlayScrollbars = null;
+let vscrollCleanup = null;
+
+function usesOverlayScrollbars() {
+  if (cachedOverlayScrollbars !== null) return cachedOverlayScrollbars;
+  if (!document.body) return false;
+  const probe = document.createElement('div');
+  probe.style.position = 'absolute';
+  probe.style.top = '-9999px';
+  probe.style.left = '-9999px';
+  probe.style.width = '100px';
+  probe.style.height = '100px';
+  probe.style.overflowY = 'scroll';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  document.body.appendChild(probe);
+  const probeWidth = probe.offsetWidth;
+  const gutterWidth = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  if (probeWidth > 0) {
+    cachedOverlayScrollbars = gutterWidth === 0;
+    return cachedOverlayScrollbars;
+  }
+  return false;
+}
+
+function cleanupCustomVScrollbars() {
+  if (!vscrollCleanup) return;
+  const cleanup = vscrollCleanup;
+  vscrollCleanup = null;
+  cleanup();
+}
+
+function bindCustomVScrollbars(root) {
+  cleanupCustomVScrollbars();
+  const rails = [...root.querySelectorAll('.vscroll-rail[data-vscroll-for]')];
+  if (rails.length === 0) return;
+  const isOverlay = usesOverlayScrollbars();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const observers = [];
+  const rafIds = new Set();
+  let activeDragCount = 0;
+
+  vscrollCleanup = () => {
+    controller.abort();
+    for (const id of rafIds) cancelAnimationFrame(id);
+    rafIds.clear();
+    for (const observer of observers) observer.disconnect();
+    observers.length = 0;
+    if (activeDragCount > 0) {
+      activeDragCount = 0;
+      uiState.dragging = false;
+    }
+  };
+
+  const flushDeferredToolResult = () => flushDeferredDragUpdates();
+
+  for (const rail of rails) {
+    const targetId = rail.dataset.vscrollFor;
+    const scroller = rail.parentElement?.querySelector(`[data-scroll-id="${targetId}"]`);
+    const thumb = rail.querySelector('.vscroll-thumb');
+    if (!scroller || !thumb) continue;
+
+    if (!isOverlay) {
+      rail.hidden = true;
+      scroller.classList.remove('runs-overlay-scroll');
+      scroller.classList.add('runs-classic-scroll');
+      continue;
+    }
+    rail.hidden = false;
+    scroller.classList.remove('runs-classic-scroll');
+    scroller.classList.add('runs-overlay-scroll');
+
+    const getTrackMetrics = () => {
+      const style = getComputedStyle(rail);
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const padBottom = parseFloat(style.paddingBottom) || 0;
+      const borderTop = parseFloat(style.borderTopWidth) || 0;
+      const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+      const rect = rail.getBoundingClientRect();
+      return {
+        top: rect.top + borderTop + padTop,
+        height: Math.max(0, rect.height - borderTop - borderBottom - padTop - padBottom),
+      };
+    };
+
+    const sync = () => {
+      const { height: trackH } = getTrackMetrics();
+      if (trackH <= 0) return;
+      const clientH = scroller.clientHeight;
+      const scrollH = scroller.scrollHeight;
+      if (scrollH <= clientH + 1) {
+        rail.dataset.scrollable = 'false';
+        thumb.style.height = `${trackH}px`;
+        thumb.style.transform = 'translateY(0px)';
+        return;
+      }
+      rail.dataset.scrollable = 'true';
+      const thumbH = Math.max(28, Math.min(trackH, Math.round((clientH / scrollH) * trackH)));
+      const maxScroll = scrollH - clientH;
+      const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0;
+      const top = Math.round(ratio * Math.max(0, trackH - thumbH));
+      thumb.style.height = `${thumbH}px`;
+      thumb.style.transform = `translateY(${top}px)`;
+    };
+
+    let syncRaf = null;
+    const scheduleSync = () => {
+      if (syncRaf !== null) return;
+      syncRaf = requestAnimationFrame(() => {
+        if (syncRaf !== null) rafIds.delete(syncRaf);
+        syncRaf = null;
+        sync();
+      });
+      rafIds.add(syncRaf);
+    };
+
+    scroller.addEventListener('scroll', scheduleSync, { passive: true, signal });
+    scroller.addEventListener('toggle', scheduleSync, { capture: true, signal });
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(scheduleSync);
+      observer.observe(scroller);
+      observer.observe(rail);
+      observers.push(observer);
+    }
+
+    let dragState = null;
+    const finishDrag = (ev) => {
+      if (!dragState) return;
+      if (ev && ev.pointerId !== undefined && ev.pointerId !== dragState.pointerId) return;
+      const state = dragState;
+      dragState = null;
+      state.moveTarget.removeEventListener('pointermove', state.onMove);
+      state.moveTarget.removeEventListener('pointerup', finishDrag);
+      state.moveTarget.removeEventListener('pointercancel', finishDrag);
+      rail.removeEventListener('lostpointercapture', finishDrag);
+      rail.classList.remove('is-dragging');
+      try {
+        if (state.captured && rail.hasPointerCapture?.(state.pointerId)) {
+          rail.releasePointerCapture(state.pointerId);
+        }
+      } catch {
+        // ignore pointer capture release errors
+      }
+      if (activeDragCount > 0) {
+        activeDragCount--;
+      }
+      uiState.dragging = activeDragCount > 0;
+      if (activeDragCount === 0) flushDeferredToolResult();
+    };
+
+    rail.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.button !== 0 || dragState) return;
+        if (rail.dataset.scrollable === 'false') return;
+        const metrics = getTrackMetrics();
+        const trackH = metrics.height;
+        if (trackH <= 0) return;
+        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+        if (maxScroll <= 0) return;
+        const thumbH = Math.max(28, Math.min(trackH, thumb.offsetHeight || 28));
+        const maxTop = Math.max(0, trackH - thumbH);
+        if (maxTop <= 0) return;
+
+        ev.preventDefault();
+        let captured = false;
+        try {
+          rail.setPointerCapture(ev.pointerId);
+          captured = Boolean(rail.hasPointerCapture?.(ev.pointerId));
+        } catch {
+          // fall back to window listeners when pointer capture is unavailable
+        }
+        activeDragCount++;
+        uiState.dragging = true;
+        rail.classList.add('is-dragging');
+        const startY = ev.clientY;
+        let startTop = Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) * maxTop;
+        if (ev.target !== thumb) {
+          startTop = Math.max(0, Math.min(maxTop, ev.clientY - metrics.top - thumbH / 2));
+          scroller.scrollTop = (startTop / maxTop) * maxScroll;
+          sync();
+        }
+        const onMove = (moveEv) => {
+          if (moveEv.pointerId !== ev.pointerId) return;
+          const current = getTrackMetrics();
+          if (current.height <= 0) return;
+          const currentMaxScroll = scroller.scrollHeight - scroller.clientHeight;
+          const currentThumbH = Math.max(28, Math.min(current.height, thumb.offsetHeight || 28));
+          const currentMaxTop = Math.max(0, current.height - currentThumbH);
+          if (currentMaxScroll <= 0 || currentMaxTop <= 0) return;
+          const nextTop = Math.max(0, Math.min(currentMaxTop, startTop + (moveEv.clientY - startY)));
+          scroller.scrollTop = (nextTop / currentMaxTop) * currentMaxScroll;
+          sync();
+        };
+        const moveTarget = captured ? rail : window;
+        dragState = { pointerId: ev.pointerId, onMove, moveTarget, captured };
+        moveTarget.addEventListener('pointermove', onMove, { signal });
+        moveTarget.addEventListener('pointerup', finishDrag, { signal });
+        moveTarget.addEventListener('pointercancel', finishDrag, { signal });
+        if (captured) {
+          rail.addEventListener('lostpointercapture', finishDrag, { signal });
+        }
+      },
+      { signal },
+    );
+
+    sync();
+  }
+}
+
+function escapeAttrSelectorValue(val) {
+  return String(val ?? '')
+    .replace(/\\/gu, '\\\\')
+    .replace(/"/gu, '\\"')
+    .replace(/\r/gu, '\\d ')
+    .replace(/\n/gu, '\\a ')
+    .replace(/\f/gu, '\\c ');
+}
+
+function captureFocusSelector(root) {
+  const el = document.activeElement;
+  if (!el || !root || !root.contains(el)) return null;
+  if (el.id) return `[id="${escapeAttrSelectorValue(el.id)}"]`;
+  if (el.dataset?.taskKey) return `[data-task-key="${escapeAttrSelectorValue(el.dataset.taskKey)}"]`;
+  if (el.dataset?.scrollId) return `[data-scroll-id="${escapeAttrSelectorValue(el.dataset.scrollId)}"]`;
+  if (el.dataset?.copyConvId) return `[data-copy-conv-id="${escapeAttrSelectorValue(el.dataset.copyConvId)}"]`;
+  if (el.dataset?.cancelRun !== undefined) return `[data-cancel-run="${escapeAttrSelectorValue(el.dataset.cancelRun)}"]`;
+  if (el.dataset?.selectProvider) return `[data-select-provider="${escapeAttrSelectorValue(el.dataset.selectProvider)}"]`;
+  if (el.dataset?.selectKeyPool) return `[data-select-key-pool="${escapeAttrSelectorValue(el.dataset.selectKeyPool)}"]`;
+  if (el.dataset?.editSlot) return `[data-edit-slot="${escapeAttrSelectorValue(el.dataset.editSlot)}"]`;
+  if (el.dataset?.saveSlotEdit) return `[data-save-slot-edit="${escapeAttrSelectorValue(el.dataset.saveSlotEdit)}"]`;
+  if (el.dataset?.dragStage && el.dataset?.dragIndex !== undefined) {
+    return `.drag-handle[data-drag-stage="${escapeAttrSelectorValue(el.dataset.dragStage)}"][data-drag-index="${escapeAttrSelectorValue(el.dataset.dragIndex)}"]`;
+  }
+  if (el.dataset?.triggerMode) return `[data-trigger-mode="${escapeAttrSelectorValue(el.dataset.triggerMode)}"]`;
+  if (el.dataset?.keyDragIndex !== undefined) {
+    return `.key-drag-handle[data-key-drag-index="${escapeAttrSelectorValue(el.dataset.keyDragIndex)}"]`;
+  }
+  if (el.dataset?.stageMode) return `[data-stage-mode="${escapeAttrSelectorValue(el.dataset.stageMode)}"]`;
+  if (el.dataset?.stageConcurrency) return `[data-stage-concurrency="${escapeAttrSelectorValue(el.dataset.stageConcurrency)}"]`;
+  if (el.dataset?.refreshKey) return `[data-refresh-key="${escapeAttrSelectorValue(el.dataset.refreshKey)}"]`;
+  if (el.dataset?.selectLang) return `[data-select-lang="${escapeAttrSelectorValue(el.dataset.selectLang)}"]`;
+  return null;
+}
+
+let runsOrientationCleanup = null;
+
+function cleanupRunsTaskListOrientation() {
+  if (!runsOrientationCleanup) return;
+  const cleanup = runsOrientationCleanup;
+  runsOrientationCleanup = null;
+  cleanup();
+}
+
+function syncRunsTaskListOrientation() {
+  cleanupRunsTaskListOrientation();
+  const listEl = panelRoot?.querySelector('.runs-task-list');
+  if (!listEl) return;
+  const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 680px)') : null;
+  const apply = (isHorizontal) => {
+    listEl.setAttribute('aria-orientation', isHorizontal ? 'horizontal' : 'vertical');
+  };
+  if (!mq) {
+    apply(typeof window.innerWidth === 'number' && window.innerWidth <= 680);
+    return;
+  }
+  apply(Boolean(mq.matches));
+  const onChange = (ev) => apply(Boolean(ev.matches));
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', onChange);
+    runsOrientationCleanup = () => mq.removeEventListener('change', onChange);
+  } else if (typeof mq.addListener === 'function') {
+    mq.addListener(onChange);
+    runsOrientationCleanup = () => mq.removeListener(onChange);
+  }
+}
+
+let activePointerDragCleanup = null;
+
+function cleanupActivePointerDrag() {
+  if (!activePointerDragCleanup) return;
+  const fn = activePointerDragCleanup;
+  activePointerDragCleanup = null;
+  try {
+    fn();
+  } catch {
+    uiState.dragging = false;
+  }
+}
+
+function render({ preserveView = false } = {}) {
+  syncStaticChrome();
+  patchRefreshButtons();
+  if (!uiState.data) {
+    cleanupActivePointerDrag();
+    cleanupRunsTaskListOrientation();
+    cleanupCustomVScrollbars();
+    if (!panelRoot.querySelector('#btn-retry-connect')) {
+      panelRoot.innerHTML = `<div class="loading-box">${esc(tr('loadingState'))}</div>`;
+    }
+    return;
+  }
+  uiState.pendingRenderAfterEdit = false;
+  if (isConfigLockedByActiveRun()) {
+    uiState.editingSlot = null;
+  }
+  syncHeaderHealth();
+  syncColabTabVisibility();
+  ensureCliJobPolling();
+  ensureUpdatePolling();
+  ensureActiveRunPolling();
+  ensureColabAuthPolling();
+
+  let prevPanelScroll = 0;
+  let prevWinScroll = 0;
+  let openDetailsState = null;
+  let openDetailsIndices = null;
+  let logPreScrollMap = null;
+  let scrollPositions = null;
+  let prevFocusSelector = null;
+  if (preserveView) {
+    prevFocusSelector = captureFocusSelector(panelRoot);
+    prevPanelScroll = panelRoot.scrollTop;
+    prevWinScroll = window.scrollY;
+    scrollPositions = new Map();
+    panelRoot.querySelectorAll('[data-scroll-id]').forEach((el) => {
+      const id = el.dataset.scrollId;
+      if (!id) return;
+      scrollPositions.set(id, { scrollTop: el.scrollTop, scrollLeft: el.scrollLeft });
+    });
+    openDetailsState = new Map();
+    openDetailsIndices = [];
+    const detailsEls = [...panelRoot.querySelectorAll('details')];
+    detailsEls.forEach((el, i) => {
+      if (el.dataset.detailsId) {
+        openDetailsState.set(el.dataset.detailsId, {
+          open: Boolean(el.open),
+          defaultOpen: el.dataset.defaultOpen ?? null,
+        });
+      } else if (el.open) {
+        openDetailsIndices.push(i);
+      }
+    });
+    logPreScrollMap = new Map();
+    panelRoot.querySelectorAll('.log-pre[data-log-pre-id]').forEach((pre) => {
+      const atBottom = pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 16;
+      logPreScrollMap.set(pre.dataset.logPreId, { scrollTop: pre.scrollTop, atBottom });
+    });
+  }
+
+  cleanupActivePointerDrag();
+  cleanupRunsTaskListOrientation();
+  cleanupCustomVScrollbars();
+  if (uiState.tab === 'routing') panelRoot.innerHTML = routingTab.renderRoutingTab();
+  else if (uiState.tab === 'providers') panelRoot.innerHTML = providersTab.renderProvidersTab();
+  else if (uiState.tab === 'keys') panelRoot.innerHTML = keysTab.renderKeysTab();
+  else if (uiState.tab === 'clis') panelRoot.innerHTML = clisTab.renderClisTab();
+  else if (uiState.tab === 'colab') panelRoot.innerHTML = colabTab.renderColabTab();
+  else if (uiState.tab === 'triggers') panelRoot.innerHTML = triggersTab.renderTriggersTab();
+  else if (uiState.tab === 'backup') panelRoot.innerHTML = backupTab.renderBackupTab();
+  else if (uiState.tab === 'runs') panelRoot.innerHTML = runsTab.renderRunsTab();
+  else if (uiState.tab === 'language') panelRoot.innerHTML = languageTab.renderLanguageTab();
+
+  if (preserveView) {
+    const nextDetails = panelRoot.querySelectorAll('details');
+    if (openDetailsState && openDetailsState.size > 0) {
+      nextDetails.forEach((el) => {
+        if (el.dataset.detailsId && openDetailsState.has(el.dataset.detailsId)) {
+          const saved = openDetailsState.get(el.dataset.detailsId);
+          if (saved && typeof saved === 'object') {
+            if (saved.defaultOpen === '0' && el.dataset.defaultOpen === '1') {
+              el.open = true;
+            } else {
+              el.open = Boolean(saved.open);
+            }
+          } else {
+            el.open = Boolean(saved);
+          }
+        }
+      });
+    }
+    if (openDetailsIndices && openDetailsIndices.length > 0) {
+      for (const idx of openDetailsIndices) {
+        if (nextDetails[idx] && !nextDetails[idx].dataset.detailsId) nextDetails[idx].open = true;
+      }
+    }
+    if (logPreScrollMap && logPreScrollMap.size > 0) {
+      panelRoot.querySelectorAll('.log-pre[data-log-pre-id]').forEach((pre) => {
+        const saved = logPreScrollMap.get(pre.dataset.logPreId);
+        if (!saved) return;
+        pre.scrollTop = saved.atBottom ? pre.scrollHeight : saved.scrollTop;
+      });
+    }
+    if (scrollPositions && scrollPositions.size > 0) {
+      panelRoot.querySelectorAll('[data-scroll-id]').forEach((el) => {
+        const saved = scrollPositions.get(el.dataset.scrollId);
+        if (!saved) return;
+        el.scrollTop = saved.scrollTop;
+        el.scrollLeft = saved.scrollLeft;
+      });
+    }
+    panelRoot.scrollTop = prevPanelScroll;
+    if (prevWinScroll > 0) window.scrollTo(0, prevWinScroll);
+  }
+
+  bindPanelEvents();
+  bindCustomVScrollbars(panelRoot);
+  syncRunsTaskListOrientation();
+  if (preserveView && prevFocusSelector) {
+    const focusTarget = panelRoot.querySelector(prevFocusSelector);
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      try {
+        focusTarget.focus({ preventScroll: true });
+      } catch {
+        // ignore focus restore failures
+      }
+    }
+  }
+  patchRefreshButtons();
+}
+
+function populateAddSlotDatalist(stage, providerId) {
+  const form = document.querySelector(`[data-add-slot-form="${stage}"]`);
+  const combo = form?.querySelector('[data-model-combo]');
+  const modelInput = form?.querySelector('.add-slot-model');
+  const runnerSel = form?.querySelector('.add-slot-runner');
+  const effortField = form?.querySelector('.add-slot-effort-field');
+  const effortSel = form?.querySelector('.add-slot-effort');
+  const prov =
+    uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, providerId)
+      ? uiState.data.config.providers[providerId]
+      : null;
+  if (combo) {
+    combo.dataset.providerId = providerId || '';
+    const menu = combo.querySelector('.model-combo-menu');
+    if (menu) menu.hidden = true;
+  }
+  if (modelInput) {
+    const { all } = getModelOptionsForProvider(providerId);
+    modelInput.value = prov?.defaultModel || all[0] || '';
+  }
+  if (runnerSel) {
+    const isSub = prov?.kind === 'subscription';
+    const isOpencodeSub = isSub && prov?.cli === 'opencode';
+    runnerSel.disabled = (isSub && !isOpencodeSub) || isConfigLockedByActiveRun();
+    if (isSub && !isOpencodeSub) {
+      runnerSel.value = 'auto';
+    }
+    for (const opt of runnerSel.options) {
+      opt.disabled = isRunnerOptionDisabledUi(prov, opt.value);
+    }
+    if (isRunnerOptionDisabledUi(prov, runnerSel.value)) {
+      runnerSel.value = 'auto';
+    }
+  }
+  if (effortField) {
+    const isAgy = prov?.cli === 'agy';
+    effortField.hidden = isAgy;
+    if (isAgy && effortSel) effortSel.value = '';
+  }
+}
+
+function bindModelCombos() {
+  const combos = [...panelRoot.querySelectorAll('[data-model-combo]')];
+  const closeAll = (except = null) => {
+    combos.forEach((c) => {
+      if (c === except) return;
+      const m = c.querySelector('.model-combo-menu');
+      if (m) m.hidden = true;
+      const inp = c.querySelector('input[type="text"]');
+      if (inp) {
+        inp.setAttribute('aria-expanded', 'false');
+        inp.removeAttribute?.('aria-activedescendant');
+      }
+    });
+  };
+
+  combos.forEach((combo) => {
+    const input = combo.querySelector('input[type="text"]');
+    const toggleBtn = combo.querySelector('.model-combo-toggle');
+    const menu = combo.querySelector('.model-combo-menu');
+    if (!input || !toggleBtn || !menu) return;
+
+    const setMenuOpen = (open) => {
+      menu.hidden = !open;
+      input.setAttribute('aria-expanded', String(Boolean(open)));
+      if (!open) input.removeAttribute?.('aria-activedescendant');
+    };
+
+    let activeIndex = -1;
+    let suppressFocusRender = false;
+    const optIdPrefix = menu.id ? `${menu.id}-opt-` : `combo-opt-${Math.random().toString(36).slice(2, 8)}-`;
+
+    const renderOptions = (filterQuery = '') => {
+      const pid = combo.dataset.providerId || '';
+      const { pinned, others, selectedSet } = getModelOptionsForProvider(pid);
+      const q = String(filterQuery || '').trim().toLowerCase();
+      const filterList = (arr) =>
+        q ? arr.filter((m) => typeof m === 'string' && m.toLowerCase().includes(q)) : arr.filter((m) => typeof m === 'string');
+      const fPinned = filterList(pinned);
+      const fOthers = filterList(others);
+
+      if (fPinned.length === 0 && fOthers.length === 0) {
+        setMenuOpen(false);
+        return;
+      }
+
+      const curVal = input.value.trim();
+      const renderItem = (m, itemIdx) => {
+        const isSelected = m === curVal;
+        const isStarred = selectedSet?.has(m);
+        return `<button type="button" id="${esc(optIdPrefix + itemIdx)}" role="option" tabindex="-1" aria-selected="${isSelected ? 'true' : 'false'}" class="model-combo-opt ${isSelected ? 'is-selected' : ''}" data-combo-val="${esc(m)}" title="${esc(m)}">
+          <span class="model-combo-label">${esc(m)}</span>
+          ${isStarred ? '<span class="model-combo-dot" aria-hidden="true"></span>' : ''}
+        </button>`;
+      };
+
+      const MAX_COMBO_ITEMS = 100;
+      const totalCount = fPinned.length + fOthers.length;
+      const shownPinned = fPinned.slice(0, MAX_COMBO_ITEMS);
+      const remainingCap = Math.max(0, MAX_COMBO_ITEMS - shownPinned.length);
+      const shownOthers = fOthers.slice(0, remainingCap);
+      const shownCount = shownPinned.length + shownOthers.length;
+
+      let html = shownPinned.map((m, i) => renderItem(m, i)).join('');
+      if (shownPinned.length > 0 && shownOthers.length > 0) {
+        html += '<div class="model-combo-sep"></div>';
+      }
+      html += shownOthers.map((m, i) => renderItem(m, shownPinned.length + i)).join('');
+      if (totalCount > shownCount) {
+        html += `<div class="model-combo-hint">${esc(tr('modelsTruncatedHint', { shown: shownCount, total: totalCount }))}</div>`;
+      }
+      menu.innerHTML = html;
+      activeIndex = -1;
+      input.removeAttribute?.('aria-activedescendant');
+
+      const rect = combo.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const shouldFlipUp = spaceBelow < 220 && rect.top > spaceBelow;
+      menu.classList.toggle('open-up', shouldFlipUp);
+      menu.classList.remove('align-right');
+      menu.style.maxWidth = '';
+      setMenuOpen(true);
+
+      const menuRect = menu.getBoundingClientRect();
+      if (menuRect.right > window.innerWidth - 12) {
+        const availRight = Math.max(rect.width, window.innerWidth - rect.left - 12);
+        const availLeft = Math.max(rect.width, rect.right - 12);
+        if (rect.right >= menuRect.width + 12 || availLeft > availRight) {
+          menu.classList.add('align-right');
+          if (menuRect.width > availLeft) {
+            menu.style.maxWidth = `${Math.floor(availLeft)}px`;
+          }
+        } else {
+          menu.style.maxWidth = `${Math.floor(availRight)}px`;
+        }
+      }
+
+      // Scroll currently selected item into view cleanly
+      const selectedEl = menu.querySelector('.model-combo-opt.is-selected');
+      if (selectedEl) selectedEl.scrollIntoView({ block: 'nearest' });
+    };
+
+    let pointerInMenu = false;
+    const clearPointerFlag = (restoreFocus = true) => {
+      pointerInMenu = false;
+      window.removeEventListener('pointerup', clearPointerFlag);
+      window.removeEventListener('pointercancel', clearPointerFlag);
+      if (restoreFocus !== false && !menu.hidden && !combo.contains(document.activeElement) && input.isConnected && !input.disabled) {
+        suppressFocusRender = true;
+        try {
+          input.focus({ preventScroll: true });
+        } finally {
+          suppressFocusRender = false;
+        }
+      }
+    };
+
+    const pickOption = (val) => {
+      clearPointerFlag(false);
+      input.value = val;
+      setMenuOpen(false);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    menu.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      pointerInMenu = true;
+      window.addEventListener('pointerup', clearPointerFlag, { once: true });
+      window.addEventListener('pointercancel', clearPointerFlag, { once: true });
+      const opt = ev.target.closest?.('[data-combo-val]');
+      if (!opt) return;
+      ev.preventDefault();
+    });
+
+    menu.addEventListener('click', (ev) => {
+      const opt = ev.target.closest?.('[data-combo-val]');
+      if (!opt) return;
+      ev.preventDefault();
+      pickOption(opt.dataset.comboVal);
+    });
+
+    input.addEventListener('focus', () => {
+      if (input.disabled || suppressFocusRender) return;
+      closeAll(combo);
+      // Always show full unfiltered model list on focus so pre-filled values never hide other models
+      renderOptions('');
+    });
+
+    input.addEventListener('click', () => {
+      if (input.disabled) return;
+      if (menu.hidden) {
+        closeAll(combo);
+        renderOptions('');
+      }
+    });
+
+    input.addEventListener('input', () => {
+      if (input.disabled) return;
+      renderOptions(input.value);
+    });
+
+    input.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (pointerInMenu) return;
+        if (!combo.contains(document.activeElement)) {
+          setMenuOpen(false);
+        }
+      }, 140);
+    });
+
+    combo.addEventListener?.('focusout', () => {
+      setTimeout(() => {
+        if (pointerInMenu) return;
+        if (!combo.contains(document.activeElement)) {
+          setMenuOpen(false);
+        }
+      }, 0);
+    });
+
+    input.addEventListener('keydown', (ev) => {
+      const items = [...menu.querySelectorAll('.model-combo-opt')];
+      if (ev.key === 'Escape') {
+        setMenuOpen(false);
+        return;
+      }
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (menu.hidden) {
+          renderOptions('');
+          return;
+        }
+        if (items.length === 0) return;
+        activeIndex = (activeIndex + 1) % items.length;
+        items.forEach((el, i) => el.classList.toggle('is-highlighted', i === activeIndex));
+        if (items[activeIndex].id) input.setAttribute('aria-activedescendant', items[activeIndex].id);
+        items[activeIndex].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (menu.hidden || items.length === 0) return;
+        activeIndex = activeIndex <= 0 ? items.length - 1 : activeIndex - 1;
+        items.forEach((el, i) => el.classList.toggle('is-highlighted', i === activeIndex));
+        if (items[activeIndex].id) input.setAttribute('aria-activedescendant', items[activeIndex].id);
+        items[activeIndex].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter' && !menu.hidden && activeIndex >= 0 && items[activeIndex]) {
+        ev.preventDefault();
+        pickOption(items[activeIndex].dataset.comboVal);
+      }
+    });
+
+    toggleBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (toggleBtn.disabled || input.disabled) return;
+      if (!menu.hidden) {
+        setMenuOpen(false);
+      } else {
+        closeAll(combo);
+        input.focus();
+        renderOptions('');
+      }
+    });
+  });
+}
+
+
+function bindPanelEvents() {
+  bindModelCombos();
+  // Cross-tab shortcut links
+  panelRoot.querySelectorAll('[data-goto-tab]').forEach((el) => {
+    el.addEventListener('click', () => setTab(el.dataset.gotoTab));
+  });
+  panelRoot.querySelectorAll('[data-goto-provider]').forEach((el) => {
+    el.addEventListener('click', () => {
+      uiState.selectedProvider = el.dataset.gotoProvider;
+      uiState.providerPickerMode = null;
+      uiState.modelSearch = '';
+      setTab('providers');
+    });
+  });
+
+  languageTab.bindLanguageTabEvents();
+  routingTab.bindRoutingTabEvents();
+  colabTab.bindColabTabEvents();
+  backupTab.bindBackupTabEvents();
+  providersTab.bindProvidersTabEvents();
+  keysTab.bindKeysTabEvents();
+  clisTab.bindClisTabEvents();
+  triggersTab.bindTriggersTabEvents();
+  runsTab.bindRunsTabEvents();
+}
+
+// ---- Top-level tab & host lifecycle ----
+const tabButtons = [...document.querySelectorAll('.tab-btn')];
+tabButtons.forEach((btn) => {
+  btn.addEventListener('click', () => setTab(btn.dataset.tab));
+});
+
+document.querySelector('.tabbar')?.addEventListener('keydown', (ev) => {
+  const tag = ev.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  const visibleTabs = tabButtons.filter((b) => !b.hidden);
+  if (visibleTabs.length === 0) return;
+  const curIdx = visibleTabs.findIndex((b) => b.dataset.tab === uiState.tab);
+  let nextIdx = -1;
+  if (ev.key === 'ArrowRight') nextIdx = (curIdx + 1 + visibleTabs.length) % visibleTabs.length;
+  else if (ev.key === 'ArrowLeft') nextIdx = (curIdx - 1 + visibleTabs.length) % visibleTabs.length;
+  else if (ev.key === 'Home') nextIdx = 0;
+  else if (ev.key === 'End') nextIdx = visibleTabs.length - 1;
+  if (nextIdx >= 0 && visibleTabs[nextIdx]?.dataset.tab) {
+    ev.preventDefault();
+    setTab(visibleTabs[nextIdx].dataset.tab, { focusTab: true });
+  }
+});
+
+function openUpdaterEntry() {
+  setTab('runs');
+  const detailsEl = panelRoot.querySelector('details[data-details-id="updater-panel"]');
+  if (detailsEl) {
+    detailsEl.open = true;
+    if (typeof detailsEl.scrollIntoView === 'function') {
+      detailsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+}
+
+topUpdateBtn?.addEventListener('click', async () => {
+  const uSt = uiState.data?.updaterStatus;
+  if (uSt?.job?.state === 'running' || uSt?.lastCheck?.hasUpdate) {
+    openUpdaterEntry();
+    return;
+  }
+  if (uiState.updateChecking) return;
+  uiState.updateChecking = true;
+  topUpdateBtn.disabled = true;
+  const checkBtn = document.getElementById('btn-check-update');
+  if (checkBtn) checkBtn.disabled = true;
+  const epoch = uiState.stateEpoch;
+  try {
+    const res = await callTool('app_check_update', {});
+    if (epoch !== uiState.stateEpoch) return;
+    if (uiState.data) uiState.data.updaterStatus = res.updaterStatus;
+    const msg = res.updaterStatus?.lastCheck?.message || tr('toastCheckDone');
+    showToast(msg);
+    if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
+      if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+      else uiState.pendingRenderAfterEdit = true;
+      syncHeaderHealth();
+    } else if (res.updaterStatus?.lastCheck?.hasUpdate) {
+      openUpdaterEntry();
+    } else if (uiState.tab === 'runs') {
+      render({ preserveView: true });
+    } else {
+      syncHeaderHealth();
+    }
+  } catch (e) {
+    if (epoch === uiState.stateEpoch) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    uiState.updateChecking = false;
+    topUpdateBtn.disabled = false;
+    const liveCheckBtn = document.getElementById('btn-check-update');
+    if (liveCheckBtn) {
+      liveCheckBtn.disabled = uiState.data?.updaterStatus?.job?.state === 'running';
+    }
+  }
+});
+
+function collectEligibleQuotaTasks({ forceRefresh = false, onTaskDone = null } = {}) {
+  const tasks = [];
+  const keys = [];
+  const taskOpts = {
+    forceRefresh,
+    silent: true,
+    suppressRender: true,
+    startCooldownOnFinish: forceRefresh,
+    onDone: onTaskDone,
+  };
+  if (uiState.data?.clis?.agy?.installed && (!forceRefresh || getRefreshCooldownMs('agy') <= 0)) {
+    tasks.push(fetchAgyQuota(taskOpts));
+    keys.push('agy');
+  }
+  const hasOpencodeWithKey = Object.values(uiState.data?.config?.providers || {}).some(
+    (p) =>
+      p &&
+      p.cli === 'opencode' &&
+      p.enabled &&
+      uiState.data?.keys &&
+      Object.hasOwn(uiState.data.keys, p.id) &&
+      Array.isArray(uiState.data.keys[p.id]) &&
+      uiState.data.keys[p.id].some((k) => k && typeof k === 'object'),
+  );
+  if (hasOpencodeWithKey && (!forceRefresh || getRefreshCooldownMs('opencode') <= 0)) {
+    tasks.push(fetchOpencodeQuota(taskOpts));
+    keys.push('opencode');
+  }
+  const hasPaygWithKey = Object.values(uiState.data?.config?.providers || {}).some(
+    (p) =>
+      p &&
+      p.kind === 'payg' &&
+      p.enabled &&
+      uiState.data?.keys &&
+      Object.hasOwn(uiState.data.keys, p.id) &&
+      Array.isArray(uiState.data.keys[p.id]) &&
+      uiState.data.keys[p.id].some((k) => k && typeof k === 'object'),
+  );
+  if (hasPaygWithKey && (!forceRefresh || getRefreshCooldownMs('providers') <= 0)) {
+    tasks.push(fetchProviderQuotas(taskOpts));
+    keys.push('providers');
+  }
+  if (
+    uiState.data?.config?.colabMonitor?.enabled &&
+    uiState.data?.clis?.colab?.installed &&
+    (!forceRefresh || getRefreshCooldownMs('colab') <= 0)
+  ) {
+    tasks.push(fetchColabQuota(taskOpts));
+    keys.push('colab');
+  }
+  return { tasks, keys };
+}
+
+async function triggerBackgroundQuotaSync() {
+  const { tasks } = collectEligibleQuotaTasks({ forceRefresh: false });
+  if (tasks.length === 0) return;
+
+  const prevAgy = uiState.data?.agyQuota;
+  const prevOc = uiState.data?.opencodeQuota;
+  const prevColab = uiState.data?.colabQuota;
+  const prevPq = uiState.data?.providerQuotas;
+  const settled = await Promise.allSettled(tasks);
+  const anyUpdated = settled.some((r) => r.status === 'fulfilled' && r.value === true);
+  const snapshotChanged =
+    uiState.data?.agyQuota !== prevAgy ||
+    uiState.data?.opencodeQuota !== prevOc ||
+    uiState.data?.colabQuota !== prevColab ||
+    uiState.data?.providerQuotas !== prevPq;
+  if (anyUpdated || snapshotChanged) {
+    deferOrRenderForTabs(['routing', 'keys']);
+  } else if (['routing', 'keys'].includes(uiState.tab)) {
+    patchRefreshButtons();
+  }
+}
+
+topRefreshBtn?.addEventListener('click', async () => {
+  if (uiState.allRefreshing) return;
+  if (getRefreshCooldownMs('all') > 0) {
+    showToast(tr('toastRefreshCooldown'));
+    return;
+  }
+  uiState.allRefreshing = true;
+  patchRefreshButtons();
+  const epoch = bumpStateEpoch();
+  let tasks = [];
+  let keys = [];
+  try {
+    const hasStatic = Boolean(uiState.data?.providerTemplates?.length && uiState.data?.wireApiOptions?.length);
+    const fresh = await callTool('app_get_state', { refreshClis: false, includeStatic: !hasStatic });
+    if (epoch !== uiState.stateEpoch) return;
+    uiState.selectedModelsDraft = {};
+    uiState.data = hasStatic
+      ? {
+          ...fresh,
+          providerTemplates: uiState.data.providerTemplates,
+          wireApiOptions: uiState.data.wireApiOptions,
+          packyMeta: uiState.data.packyMeta,
+        }
+      : fresh;
+    syncLangFromConfig(uiState.data?.config);
+    // Sync UI immediately after app_get_state so DOM never desyncs during slow quota refreshes
+    if (!uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+      render({ preserveView: true });
+    } else {
+      if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+      else uiState.pendingRenderAfterEdit = true;
+      syncHeaderHealth({ withChrome: true });
+      ensureCliJobPolling();
+      ensureUpdatePolling();
+      ensureActiveRunPolling();
+    }
+
+    const collected = collectEligibleQuotaTasks({
+      forceRefresh: true,
+      onTaskDone: () => {
+        if (epoch !== uiState.stateEpoch) return;
+        deferOrRenderForTabs(['routing', 'keys']);
+        syncHeaderHealth();
+      },
+    });
+    tasks = collected.tasks;
+    keys = collected.keys;
+    let succeededKeys = [];
+    if (tasks.length > 0) {
+      const settled = await Promise.allSettled(tasks);
+      if (epoch !== uiState.stateEpoch) return;
+      succeededKeys = keys.filter((_, i) => settled[i]?.status === 'fulfilled' && settled[i].value === true);
+    }
+
+    deferOrRenderForTabs(['routing', 'keys']);
+    syncHeaderHealth({ withChrome: true });
+    ensureCliJobPolling();
+    ensureUpdatePolling();
+    ensureActiveRunPolling();
+    if (tasks.length > 0 && succeededKeys.length === keys.length) {
+      showToast(tr('toastAllRefreshed'));
+    } else {
+      showToast(tr('toastStateRefreshed'));
+    }
+    // Individual succeeded cards already started their own countdown immediately on completion.
+    startRefreshCooldown(['all']);
+  } catch (e) {
+    if (epoch === uiState.stateEpoch) showToast(e?.message || tr('actionFailed'));
+  } finally {
+    uiState.allRefreshing = false;
+    patchRefreshButtons();
+  }
+});
+
+function applyIncomingToolResult(result) {
+  if (!result?.structuredContent?.config) return;
+  const prev = uiState.data || {};
+  const next = result.structuredContent;
+  bumpStateEpoch();
+  uiState.selectedModelsDraft = {};
+  uiState.data = {
+    ...next,
+    providerTemplates: next.providerTemplates || prev.providerTemplates,
+    wireApiOptions: next.wireApiOptions || prev.wireApiOptions,
+    packyMeta: next.packyMeta || prev.packyMeta,
+  };
+  syncLangFromConfig(uiState.data?.config);
+  syncColabTabVisibility();
+  render();
+  triggerBackgroundQuotaSync();
+}
+
+app.ontoolresult = (result) => {
+  if (result?.structuredContent?.config) {
+    if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
+      uiState.pendingToolResult = result;
+      if (!uiState.dragging) uiState.pendingRenderAfterEdit = true;
+      return;
+    }
+    applyIncomingToolResult(result);
+  }
+};
+
+const cleanupTimers = () => {
+  if (uiState.cliPollTimer) clearInterval(uiState.cliPollTimer);
+  if (uiState.updatePollTimer) clearInterval(uiState.updatePollTimer);
+  if (uiState.activeRunTimer) clearInterval(uiState.activeRunTimer);
+  stopColabAuthPolling();
+  stopColabDriveAuthPolling();
+  stopRefreshCooldownTicker();
+  uiState.cliPollTimer = null;
+  uiState.updatePollTimer = null;
+  uiState.activeRunTimer = null;
+};
+const cleanupPageResources = () => {
+  cleanupTimers();
+  cleanupRunsTaskListOrientation();
+  cleanupCustomVScrollbars();
+};
+window.addEventListener('pagehide', cleanupPageResources);
+window.addEventListener('beforeunload', cleanupPageResources);
+window.addEventListener('focus', handleColabReturnFocus);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopRefreshCooldownTicker();
+    cleanupTimers();
+  } else {
+    patchRefreshButtons();
+    ensureRefreshCooldownTicker();
+    if (uiState.data) {
+      ensureCliJobPolling();
+      ensureUpdatePolling();
+      ensureActiveRunPolling();
+      ensureColabAuthPolling();
+      handleColabReturnFocus();
+    }
+  }
+});
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  if (ctx?.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+};
+
+async function boot() {
+  document.documentElement.dataset.nativeSwitch = String(
+    typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype,
+  );
+  syncStaticChrome({ force: true });
+  try {
+    if (!uiState.connected) {
+      await app.connect();
+      uiState.connected = true;
+    }
+    const ctx = app.getHostContext();
+    if (ctx?.theme) applyDocumentTheme(ctx.theme);
+    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+    if (ctx?.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+
+    if (!uiState.data) {
+      const epoch = bumpStateEpoch();
+      const fresh = await callTool('app_get_state', { refreshClis: false });
+      if (epoch === uiState.stateEpoch) {
+        uiState.data = fresh;
+        syncLangFromConfig(uiState.data?.config);
+        render();
+        triggerBackgroundQuotaSync();
+        const uncached = Object.values(uiState.data?.clis || {}).some((c) => c && c.checkedAt === null);
+        if (uncached) {
+          const detectEpoch = uiState.stateEpoch;
+          const detectSeq = ++uiState.cliDetectReqSeq;
+          const prevAgyInstalled = Boolean(uiState.data?.clis?.agy?.installed);
+          const prevColabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
+          void callTool('app_cli_detect', { checkLatest: false })
+            .then((det) => {
+              if (
+                !uiState.data ||
+                detectEpoch !== uiState.stateEpoch ||
+                detectSeq !== uiState.cliDetectReqSeq ||
+                !det?.clis
+              ) {
+                return;
+              }
+              uiState.data.clis = det.clis;
+              deferOrRenderForTabs(['routing', 'providers', 'keys', 'clis', 'colab']);
+              if (
+                (!prevAgyInstalled && Boolean(det.clis?.agy?.installed)) ||
+                (!prevColabInstalled &&
+                  Boolean(det.clis?.colab?.installed) &&
+                  Boolean(uiState.data?.config?.colabMonitor?.enabled))
+              ) {
+                triggerBackgroundQuotaSync();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }
+  } catch (err) {
+    panelRoot.innerHTML = `<div class="loading-box">
+      <div>${esc(tr('initFailed', { error: err?.message || String(err) }))}</div>
+      <div class="loading-box-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-retry-connect">${esc(tr('btnRetryConnect'))}</button>
+      </div>
+    </div>`;
+    document.getElementById('btn-retry-connect')?.addEventListener('click', () => {
+      panelRoot.innerHTML = `<div class="loading-box">${esc(tr('loadingState'))}</div>`;
+      boot();
+    });
+  }
+}
+
+let lastPanelActionPointerDownAt = 0;
+panelRoot?.addEventListener(
+  'pointerdown',
+  (ev) => {
+    if (ev.target?.closest?.('button, label, a, summary, [role="button"], input[type="submit"]')) {
+      lastPanelActionPointerDownAt = Date.now();
+    }
+  },
+  { capture: true },
+);
+
+function flushDeferredEditUpdates() {
+  if (uiState.inFlightMutations > 0 || isEditingFormInput() || uiState.dragging || uiState.editingSlot) return;
+  if (uiState.pendingToolResult) {
+    const deferred = uiState.pendingToolResult;
+    uiState.pendingToolResult = null;
+    uiState.pendingRenderAfterEdit = false;
+    applyIncomingToolResult(deferred);
+    return;
+  }
+  if (!uiState.pendingRenderAfterEdit) return;
+  uiState.pendingRenderAfterEdit = false;
+  if (uiState.data) render({ preserveView: true });
+}
+
+panelRoot?.addEventListener('focusout', () => {
+  if (!uiState.pendingRenderAfterEdit && !uiState.pendingToolResult) return;
+  const elapsed = Date.now() - lastPanelActionPointerDownAt;
+  const delay = elapsed >= 0 && elapsed < 350 ? Math.max(0, 350 - elapsed) : 0;
+  setTimeout(flushDeferredEditUpdates, delay);
+});
+
+document.addEventListener('pointerdown', (ev) => {
+  if (ev.target.closest?.('[data-model-combo]')) return;
+  document.querySelectorAll('.model-combo-menu:not([hidden])').forEach((m) => {
+    m.hidden = true;
+    const inp = m.closest?.('[data-model-combo]')?.querySelector('input[type="text"]');
+    if (inp) {
+      inp.setAttribute('aria-expanded', 'false');
+      inp.removeAttribute?.('aria-activedescendant');
+    }
+  });
+});
+
+boot();
