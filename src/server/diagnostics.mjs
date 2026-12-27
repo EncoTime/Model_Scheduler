@@ -75,7 +75,7 @@ function redactLocalPaths(text) {
 }
 
 export function buildDiagnosticsReport({
-  pluginVersion = '2.0.0',
+  pluginVersion = '2.0.1',
   config,
   publicKeys,
   cliStates,
@@ -239,7 +239,7 @@ export function buildDiagnosticsReport({
     format: DIAGNOSTICS_FORMAT,
     generatedAt: new Date().toISOString(),
     pluginVersion,
-    uiLanguage: config?.uiLanguage || 'zh',
+    uiLanguage: config?.uiLanguage || 'en',
     runtime: {
       nodeVersion: process.version,
       platform: process.platform,

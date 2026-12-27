@@ -4,8 +4,21 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { SUPPORTED_LANGUAGES as SERVER_LANGUAGES } from '../src/server/store.mjs';
-import { t, translateServerMessage } from '../src/ui/i18n.js';
+import {
+  DEFAULT_FALLBACK_LANGUAGE,
+  SUPPORTED_LANGUAGES as SERVER_LANGUAGES,
+  computeClientLocaleTransition,
+  detectServerInitialLanguage,
+  parseLocaleTag,
+  resolveUiLanguageFromLocale,
+} from '../src/server/store.mjs';
+import {
+  getHtmlLang,
+  getLocalizedLanguageName,
+  pickFirstValidLocale,
+  t,
+  translateServerMessage,
+} from '../src/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -325,5 +338,158 @@ test('Round 2 i18n: zh English-origin errors, hijacking order, update prefix pre
   assert.match(
     translateServerMessage('zh', 'Trigger synchronization failed: EACCES'),
     /^触发词同步失败：/u,
+  );
+});
+
+test('install-time client locale resolution matches all 6 supported languages and falls back to English', async () => {
+  assert.equal(DEFAULT_FALLBACK_LANGUAGE, 'en');
+
+  // Supported BCP 47 & POSIX tags map to the corresponding plugin language
+  const supportedCases = [
+    ['zh', 'zh'],
+    ['zh-CN', 'zh'],
+    ['zh-Hans', 'zh'],
+    ['zh-Hans-CN', 'zh'],
+    ['zh-TW', 'zh'],
+    ['zh-Hant-HK', 'zh'],
+    ['zh_CN.UTF-8', 'zh'],
+    ['cmn-Hans-CN', 'zh'],
+    ['en', 'en'],
+    ['en-US', 'en'],
+    ['en_GB.UTF-8', 'en'],
+    ['ko', 'ko'],
+    ['ko-KR', 'ko'],
+    ['ko_KR.UTF-8', 'ko'],
+    ['ja', 'ja'],
+    ['ja-JP', 'ja'],
+    ['ja_JP.UTF-8', 'ja'],
+    ['ru', 'ru'],
+    ['ru-RU', 'ru'],
+    ['ru_RU.UTF-8', 'ru'],
+    ['la', 'la'],
+    ['la-VA', 'la'],
+  ];
+  for (const [raw, expected] of supportedCases) {
+    const parsed = parseLocaleTag(raw);
+    assert.ok(parsed, `expected "${raw}" to parse as a valid locale`);
+    assert.equal(parsed.matched, expected, `expected matched="${expected}" for "${raw}"`);
+    assert.equal(parsed.resolved, expected, `expected resolved="${expected}" for "${raw}"`);
+    assert.equal(resolveUiLanguageFromLocale(raw), expected);
+  }
+
+  // Valid client locales not shipped by the plugin MUST fall back to English ('en')
+  for (const unsupported of ['fr', 'fr-FR', 'de-DE', 'es-ES', 'es-419', 'pt-BR', 'vi-VN', 'hi-IN', 'ar-SA', 'th-TH', 'it-IT']) {
+    const parsed = parseLocaleTag(unsupported);
+    assert.ok(parsed, `expected "${unsupported}" to parse as a valid locale`);
+    assert.equal(parsed.matched, null, `expected unsupported "${unsupported}" to have matched=null`);
+    assert.equal(parsed.resolved, 'en', `expected unsupported "${unsupported}" to fall back to "en"`);
+    assert.equal(resolveUiLanguageFromLocale(unsupported), 'en');
+  }
+
+  // Empty, malformed, and POSIX placeholder tags return null and default to English ('en')
+  for (const emptyOrPosix of ['', '   ', null, undefined, 'C', 'C.UTF-8', 'POSIX', 'und', 'zh-$$$']) {
+    assert.equal(parseLocaleTag(emptyOrPosix), null, `expected "${String(emptyOrPosix)}" to be ignored`);
+    assert.equal(resolveUiLanguageFromLocale(emptyOrPosix), 'en');
+  }
+
+  // pickFirstValidLocale stops at the first valid client locale even if unsupported (so French -> 'en', never falls through to secondary 'zh-CN')
+  assert.equal(pickFirstValidLocale('fr-FR', ['zh-CN', 'en-US']), 'fr-FR');
+  assert.equal(resolveUiLanguageFromLocale(pickFirstValidLocale('fr-FR', ['zh-CN'])), 'en');
+  assert.equal(pickFirstValidLocale('', 'C.UTF-8', ['ja-JP', 'en-US']), 'ja-JP');
+  assert.equal(pickFirstValidLocale('', 'POSIX', ['und']), '');
+
+  // detectServerInitialLanguage follows env precedence, ignores POSIX C overrides, and defaults to 'en'
+  assert.equal(detectServerInitialLanguage({ env: { LC_ALL: 'ja_JP.UTF-8', LANG: 'zh_CN.UTF-8' } }), 'ja');
+  assert.equal(detectServerInitialLanguage({ env: { LC_MESSAGES: 'ko_KR.UTF-8', LANG: 'zh_CN.UTF-8' } }), 'ko');
+  assert.equal(detectServerInitialLanguage({ env: { LANG: 'ru_RU.UTF-8' } }), 'ru');
+  assert.equal(detectServerInitialLanguage({ env: { LANG: 'fr_FR.UTF-8' } }), 'en');
+  assert.equal(detectServerInitialLanguage({ env: { LANG: 'C.UTF-8', LANGUAGE: 'zh_CN:en_US' } }), 'zh');
+  assert.equal(detectServerInitialLanguage({ env: { LANG: 'C.UTF-8' }, intlLocale: 'zh-CN' }), 'en');
+  assert.equal(detectServerInitialLanguage({ env: {}, intlLocale: 'ko-KR' }), 'ko');
+  assert.equal(detectServerInitialLanguage({ env: {}, intlLocale: 'de-DE' }), 'en');
+  assert.equal(detectServerInitialLanguage({ env: {}, intlLocale: '' }), 'en');
+
+  // Unknown language fallback in i18n helpers defaults to English
+  assert.equal(getHtmlLang('fr'), 'en');
+  assert.equal(getLocalizedLanguageName('fr', 'ja'), 'Japanese');
+  assert.equal(t('fr', 'langCurrentBadge'), 'Active');
+
+  // UI app.js wires hostContext.locale detection on boot & hostContextChanged
+  const appSource = await readUiAppSource();
+  assert.match(appSource, /function detectClientLocaleFromContext\(/u);
+  assert.match(appSource, /function maybeSyncClientLocale\(/u);
+  assert.match(appSource, /computeClientLocaleTransition/u);
+  assert.match(appSource, /pendingClientLocaleSync/u);
+  assert.match(appSource, /languagechange/u);
+  assert.match(appSource, /visibilitychange/u);
+  assert.match(appSource, /ctx\?\.locale/u);
+  assert.match(appSource, /clientLocale:\s*clientLocaleInfo\.locale/u);
+  assert.match(appSource, /clientLocaleSource:\s*clientLocaleInfo\.source/u);
+});
+
+test('computeClientLocaleTransition handles canonical tags, live client changes, fallback to en, and manual baseline preservation', () => {
+  assert.equal(parseLocaleTag('zh_CN.UTF-8')?.canonical, 'zh-cn');
+  assert.equal(parseLocaleTag('ja-JP')?.canonical, 'ja-jp');
+  assert.equal(parseLocaleTag('FR_fr@euro')?.canonical, 'fr-fr');
+
+  // pending -> host
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'en', uiLanguageSource: 'pending', lastClientLocale: '' }, parseLocaleTag('ja-JP'), 'host'),
+    { uiLanguage: 'ja', uiLanguageSource: 'auto', lastClientLocale: 'ja-jp' },
+  );
+  // pending -> browser
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'en', uiLanguageSource: 'pending', lastClientLocale: '' }, parseLocaleTag('ko-KR'), 'browser'),
+    { uiLanguage: 'ko', uiLanguageSource: 'auto_browser', lastClientLocale: 'ko-kr' },
+  );
+
+  // auto_browser unchanged browser -> null; changed browser -> update; host -> upgrade to auto
+  assert.equal(
+    computeClientLocaleTransition({ uiLanguage: 'ko', uiLanguageSource: 'auto_browser', lastClientLocale: 'ko-kr' }, parseLocaleTag('ko_KR.UTF-8'), 'browser'),
+    null,
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'ko', uiLanguageSource: 'auto_browser', lastClientLocale: 'ko-kr' }, parseLocaleTag('fr-FR'), 'browser'),
+    { uiLanguage: 'en', uiLanguageSource: 'auto_browser', lastClientLocale: 'fr-fr' },
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'en', uiLanguageSource: 'auto_browser', lastClientLocale: 'fr-fr' }, parseLocaleTag('ru-RU'), 'host'),
+    { uiLanguage: 'ru', uiLanguageSource: 'auto', lastClientLocale: 'ru-ru' },
+  );
+
+  // auto: unchanged host -> null; browser ignored; changed host -> sync (unsupported -> en)
+  assert.equal(
+    computeClientLocaleTransition({ uiLanguage: 'ru', uiLanguageSource: 'auto', lastClientLocale: 'ru-ru' }, parseLocaleTag('ru-RU'), 'host'),
+    null,
+  );
+  assert.equal(
+    computeClientLocaleTransition({ uiLanguage: 'ru', uiLanguageSource: 'auto', lastClientLocale: 'ru-ru' }, parseLocaleTag('zh-CN'), 'browser'),
+    null,
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'ru', uiLanguageSource: 'auto', lastClientLocale: 'ru-ru' }, parseLocaleTag('vi-VN'), 'host'),
+    { uiLanguage: 'en', uiLanguageSource: 'auto', lastClientLocale: 'vi-vn' },
+  );
+
+  // user: browser ignored; first host baselines without overriding; unchanged host -> null; changed host -> sync
+  assert.equal(
+    computeClientLocaleTransition({ uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: '' }, parseLocaleTag('zh-CN'), 'browser'),
+    null,
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: '' }, parseLocaleTag('zh-CN'), 'host'),
+    { uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: 'zh-cn' },
+  );
+  assert.equal(
+    computeClientLocaleTransition({ uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: 'zh-cn' }, parseLocaleTag('zh-CN'), 'host'),
+    null,
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: 'zh-cn' }, parseLocaleTag('ja-JP'), 'host'),
+    { uiLanguage: 'ja', uiLanguageSource: 'auto', lastClientLocale: 'ja-jp' },
+  );
+  assert.deepEqual(
+    computeClientLocaleTransition({ uiLanguage: 'la', uiLanguageSource: 'user', lastClientLocale: 'zh-cn' }, parseLocaleTag('de-DE'), 'host'),
+    { uiLanguage: 'en', uiLanguageSource: 'auto', lastClientLocale: 'de-de' },
   );
 });

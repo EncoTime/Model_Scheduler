@@ -13,6 +13,16 @@ import { dirname, join, resolve } from 'node:path';
 
 import { compareSemver, isHostAbsoluteCliPath, validateConfiguredCliPath } from './cli-manager.mjs';
 import {
+  DEFAULT_FALLBACK_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  VALID_LANGUAGE_SET,
+  VALID_UI_LANGUAGE_SOURCE_SET,
+  computeClientLocaleTransition,
+  detectServerInitialLanguage,
+  parseLocaleTag,
+  resolveUiLanguageFromLocale,
+} from '../shared/locale.mjs';
+import {
   DEFAULT_LOG_LEVEL,
   DEFAULT_LOG_RETENTION_HOURS,
   MAX_LOG_RETENTION_HOURS,
@@ -91,7 +101,14 @@ export function computeKeyOutcomeCounts(item, now = Date.now()) {
 
 export const CONFIG_SCHEMA_VERSION = 2;
 export const BACKUP_FORMAT = 'model-scheduler-backup';
-export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'en', 'ko', 'ja', 'ru', 'la']);
+export {
+  DEFAULT_FALLBACK_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  computeClientLocaleTransition,
+  detectServerInitialLanguage,
+  parseLocaleTag,
+  resolveUiLanguageFromLocale,
+};
 export const VALID_HOST_SURFACES = new Set(['app', 'cli', 'ide']);
 
 /**
@@ -149,7 +166,7 @@ export function resolveHostDataSurface(
   }
   return { canonicalDataDir: resolvedRaw, hostSurface, rawDataDir: resolvedRaw };
 }
-const VALID_LANGUAGES = new Set(SUPPORTED_LANGUAGES);
+const VALID_LANGUAGES = VALID_LANGUAGE_SET;
 const MAX_RUN_HISTORY = 40;
 
 function mergeRunRecords(diskRuns = [], memoryRuns = []) {
@@ -782,10 +799,17 @@ function createBuiltinAgyProvider() {
   };
 }
 
-export function createDefaultConfig() {
+export function createDefaultConfig({
+  defaultLanguage = DEFAULT_FALLBACK_LANGUAGE,
+  uiLanguageSource = 'pending',
+  lastClientLocale = '',
+} = {}) {
+  const canonicalLocale = typeof lastClientLocale === 'string' ? parseLocaleTag(lastClientLocale)?.canonical || '' : '';
   return {
     schemaVersion: CONFIG_SCHEMA_VERSION,
-    uiLanguage: 'zh',
+    uiLanguage: VALID_LANGUAGES.has(defaultLanguage) ? defaultLanguage : DEFAULT_FALLBACK_LANGUAGE,
+    uiLanguageSource: VALID_UI_LANGUAGE_SOURCE_SET.has(uiLanguageSource) ? uiLanguageSource : 'pending',
+    lastClientLocale: canonicalLocale,
     providers: {
       agy: createBuiltinAgyProvider(),
     },
@@ -1230,8 +1254,24 @@ function deepMergeConfig(base, incoming) {
     };
   }
 
-  if (typeof incoming.uiLanguage === 'string' && VALID_LANGUAGES.has(incoming.uiLanguage)) {
+  const hasValidIncomingLang =
+    typeof incoming.uiLanguage === 'string' && VALID_LANGUAGES.has(incoming.uiLanguage);
+  if (hasValidIncomingLang) {
     out.uiLanguage = incoming.uiLanguage;
+  }
+  if (
+    typeof incoming.uiLanguageSource === 'string' &&
+    VALID_UI_LANGUAGE_SOURCE_SET.has(incoming.uiLanguageSource)
+  ) {
+    out.uiLanguageSource = incoming.uiLanguageSource;
+  } else if (hasValidIncomingLang) {
+    // Existing config.json or older backup with a saved uiLanguage but no source marker:
+    // preserve the existing preference so upgrades and imports never overwrite it.
+    out.uiLanguageSource = 'user';
+  }
+  if (typeof incoming.lastClientLocale === 'string') {
+    const trimmedLocale = incoming.lastClientLocale.trim();
+    out.lastClientLocale = trimmedLocale ? parseLocaleTag(trimmedLocale)?.canonical || '' : '';
   }
 
   if (incoming.logging && typeof incoming.logging === 'object') {
@@ -1315,9 +1355,11 @@ async function readJsonDetailed(filePath) {
 }
 
 export class SchedulerStore {
-  constructor(dataDir, { hostSurface = 'app' } = {}) {
+  constructor(dataDir, { hostSurface = 'app', env, intlLocale } = {}) {
     this.dataDir = dataDir;
     this.hostSurface = VALID_HOST_SURFACES.has(hostSurface) ? hostSurface : 'app';
+    this._localeEnv = env;
+    this._intlLocale = intlLocale;
     this.configPath = join(dataDir, 'config.json');
     this.secretsPath = join(dataDir, 'secrets.json');
     this.runsPath = join(dataDir, 'runs.json');
@@ -1462,7 +1504,15 @@ export class SchedulerStore {
         this._configBackupPath = backupPath;
       }
 
-      this.config = deepMergeConfig(createDefaultConfig(), cfgRes.status === 'ok' ? cfgRes.data : null);
+      if (cfgRes.status === 'ok') {
+        this.config = deepMergeConfig(createDefaultConfig(), cfgRes.data);
+      } else {
+        const initialLang = detectServerInitialLanguage({
+          env: this._localeEnv !== undefined ? this._localeEnv : process.env,
+          intlLocale: this._intlLocale,
+        });
+        this.config = createDefaultConfig({ defaultLanguage: initialLang, uiLanguageSource: 'pending' });
+      }
 
       if (secRes.status === 'corrupt') {
         // Preserve unreadable/corrupt secrets.json as a timestamped backup before falling back
@@ -1979,17 +2029,21 @@ export class SchedulerStore {
     return structuredClone(this.config);
   }
 
-  exportSafeConfig(pluginVersion = '2.0.0') {
+  exportSafeConfig(pluginVersion = '2.0.1') {
+    const exportedConfig = deepMergeConfig(createDefaultConfig(), this.config);
+    delete exportedConfig.uiLanguage;
+    delete exportedConfig.uiLanguageSource;
+    delete exportedConfig.lastClientLocale;
     return {
       format: BACKUP_FORMAT,
       schemaVersion: CONFIG_SCHEMA_VERSION,
-      pluginVersion: String(pluginVersion || '2.0.0'),
+      pluginVersion: String(pluginVersion || '2.0.1'),
       exportedAt: new Date().toISOString(),
-      config: deepMergeConfig(createDefaultConfig(), this.config),
+      config: exportedConfig,
     };
   }
 
-  _validateBackupPayload(raw, currentPluginVersion = '2.0.0') {
+  _validateBackupPayload(raw, currentPluginVersion = '2.0.1') {
     const paramErr = () => new Error('配置参数错误');
     const versionErr = () => new Error('低版本插件无法导入高版本插件配置');
 
@@ -2313,6 +2367,21 @@ export class SchedulerStore {
     if (cfg.uiLanguage !== undefined && (typeof cfg.uiLanguage !== 'string' || !VALID_LANGUAGES.has(cfg.uiLanguage))) {
       throw paramErr();
     }
+    if (
+      cfg.uiLanguageSource !== undefined &&
+      (typeof cfg.uiLanguageSource !== 'string' || !VALID_UI_LANGUAGE_SOURCE_SET.has(cfg.uiLanguageSource))
+    ) {
+      throw paramErr();
+    }
+    if (cfg.lastClientLocale !== undefined) {
+      if (typeof cfg.lastClientLocale !== 'string' || cfg.lastClientLocale.length > 64) {
+        throw paramErr();
+      }
+      const trimmedLocale = cfg.lastClientLocale.trim();
+      if (trimmedLocale && !parseLocaleTag(trimmedLocale)) {
+        throw paramErr();
+      }
+    }
 
     // Validate logging if present
     if (cfg.logging !== undefined) {
@@ -2506,16 +2575,50 @@ export class SchedulerStore {
     }
     return this._mutateConfig(() => {
       this.config.uiLanguage = language;
+      this.config.uiLanguageSource = 'user';
       return this.getConfig();
     });
   }
 
-  async importSafeConfig(raw, { currentPluginVersion = '2.0.0' } = {}) {
+  async applyDetectedClientLanguage(clientLocale, { source = 'host' } = {}) {
+    const parsed = parseLocaleTag(clientLocale);
+    if (!parsed) return this.getConfig();
+    const normalizedSource = source === 'host' ? 'host' : 'browser';
+    if (!computeClientLocaleTransition(this.config, parsed, normalizedSource)) {
+      return this.getConfig();
+    }
+    return this._enqueue(async () => {
+      await this._reloadConfigIfChangedUnlocked();
+      const transition = computeClientLocaleTransition(this.config, parsed, normalizedSource);
+      if (!transition) {
+        return this.getConfig();
+      }
+      const previousConfig = this.config;
+      this.config = structuredClone(previousConfig);
+      this.config.uiLanguage = transition.uiLanguage;
+      this.config.uiLanguageSource = transition.uiLanguageSource;
+      this.config.lastClientLocale = transition.lastClientLocale;
+      try {
+        await this._writeConfigUnlocked();
+        return this.getConfig();
+      } catch (err) {
+        this.config = previousConfig;
+        throw err;
+      }
+    });
+  }
+
+  async importSafeConfig(raw, { currentPluginVersion = '2.0.1' } = {}) {
     const validatedConfig = this._validateBackupPayload(raw, currentPluginVersion);
     return this._enqueue(async () => {
+      await this._reloadConfigIfChangedUnlocked();
       const previousConfig = structuredClone(this.config);
       const previousCooldowns = new Map(this.providerCooldowns);
       this.config = deepMergeConfig(createDefaultConfig(), validatedConfig);
+      // Never import language configuration from backups; always keep local client-language state.
+      this.config.uiLanguage = previousConfig.uiLanguage;
+      this.config.uiLanguageSource = previousConfig.uiLanguageSource;
+      this.config.lastClientLocale = previousConfig.lastClientLocale;
       // Routing/provider definitions may have changed: drop stale provider cooldowns.
       this.providerCooldowns.clear();
       try {

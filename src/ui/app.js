@@ -6,14 +6,19 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 
 import {
+  DEFAULT_FALLBACK_LANGUAGE,
   SUPPORTED_LANGUAGES,
   VALID_LANGUAGE_SET,
+  computeClientLocaleTransition,
   formatCliJobStateI18n,
   formatFailureKindI18n,
   formatQuotaWindowI18n,
   formatResetCountdownI18n,
   getHtmlLang,
   getLocalizedLanguageName,
+  parseLocaleTag,
+  pickFirstValidLocale,
+  resolveUiLanguageFromLocale,
   t,
   translateServerMessage,
 } from './i18n.js';
@@ -36,17 +41,41 @@ import { createRunsTab } from './tabs/runs.js';
 import { createLanguageTab } from './tabs/language.js';
 import { createTriggersTab } from './tabs/triggers.js';
 
-const FALLBACK_VERSION = '2.0.0';
-const app = new App({ name: 'Model_Scheduler', version: '2.0.0' }, {});
+const FALLBACK_VERSION = '2.0.1';
+const app = new App({ name: 'Model_Scheduler', version: '2.0.1' }, {});
 
-function readCachedLang() {
+function getBrowserLocale() {
+  try {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (!nav) return '';
+    return pickFirstValidLocale(nav.language, nav.languages);
+  } catch {
+    return '';
+  }
+}
+
+function detectClientLocaleFromContext(ctx) {
+  const hostLocale = pickFirstValidLocale(ctx?.locale, uiState.latestHostLocale);
+  if (hostLocale) return { locale: hostLocale, source: 'host' };
+  const browserLocale = getBrowserLocale();
+  if (browserLocale) return { locale: browserLocale, source: 'browser' };
+  return { locale: '', source: '' };
+}
+
+function readStoredLang() {
   try {
     const saved = window.localStorage?.getItem('model_scheduler_lang');
     if (saved && VALID_LANGUAGE_SET.has(saved)) return saved;
   } catch {
     // ignore storage access errors in sandboxed iframes
   }
-  return 'zh';
+  return '';
+}
+
+function readCachedLang() {
+  const saved = readStoredLang();
+  if (saved) return saved;
+  return resolveUiLanguageFromLocale(getBrowserLocale(), DEFAULT_FALLBACK_LANGUAGE);
 }
 
 function writeCachedLang(lang) {
@@ -143,6 +172,9 @@ const uiState = {
   keyTesting: false,
   routingSaving: false,
   langSwitching: false,
+  hostLocaleSyncInFlight: false,
+  latestHostLocale: '',
+  pendingClientLocaleSync: null,
   triggerMutating: false,
   newTriggerDraft: '',
   updateChecking: false,
@@ -3730,7 +3762,17 @@ topRefreshBtn?.addEventListener('click', async () => {
   let keys = [];
   try {
     const hasStatic = Boolean(uiState.data?.providerTemplates?.length && uiState.data?.wireApiOptions?.length);
-    const fresh = await callTool('app_get_state', { refreshClis: false, includeStatic: !hasStatic });
+    const refreshLocaleInfo = detectClientLocaleFromContext(app.getHostContext?.());
+    const fresh = await callTool('app_get_state', {
+      refreshClis: false,
+      includeStatic: !hasStatic,
+      ...(refreshLocaleInfo.locale
+        ? {
+            clientLocale: refreshLocaleInfo.locale,
+            clientLocaleSource: refreshLocaleInfo.source,
+          }
+        : {}),
+    });
     if (epoch !== uiState.stateEpoch) return;
     uiState.selectedModelsDraft = {};
     uiState.data = hasStatic
@@ -3852,14 +3894,78 @@ document.addEventListener('visibilitychange', () => {
       ensureActiveRunPolling();
       ensureColabAuthPolling();
       handleColabReturnFocus();
+      if (uiState.connected && uiState.data?.config) {
+        const info = detectClientLocaleFromContext(app.getHostContext?.());
+        if (info.locale) void maybeSyncClientLocale(info.locale, info.source);
+      }
     }
   }
 });
+
+window.addEventListener('languagechange', () => {
+  if (uiState.latestHostLocale || !uiState.connected || !uiState.data?.config) return;
+  const browserLocale = getBrowserLocale();
+  if (browserLocale) void maybeSyncClientLocale(browserLocale, 'browser');
+});
+
+async function maybeSyncClientLocale(locale, source = 'host') {
+  const parsed = parseLocaleTag(locale);
+  if (!parsed || !uiState.connected || !uiState.data?.config) return;
+  const normalizedSource = source === 'host' ? 'host' : 'browser';
+  if (!computeClientLocaleTransition(uiState.data.config, parsed, normalizedSource)) return;
+  if (uiState.langSwitching) return;
+  if (uiState.hostLocaleSyncInFlight) {
+    uiState.pendingClientLocaleSync = { locale: parsed.raw, source: normalizedSource };
+    return;
+  }
+
+  uiState.hostLocaleSyncInFlight = true;
+  const epoch = uiState.stateEpoch;
+  try {
+    const res = await callTool('app_get_state', {
+      refreshClis: false,
+      includeStatic: false,
+      includeLoggingMeta: false,
+      clientLocale: parsed.raw,
+      clientLocaleSource: normalizedSource,
+    });
+    if (epoch !== uiState.stateEpoch || !res?.config || !uiState.data) return;
+    uiState.data.config = res.config;
+    const prevLang = uiState.lang;
+    syncLangFromConfig(res.config);
+    if (uiState.lang !== prevLang) {
+      if (!uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+        render({ preserveView: true });
+      } else {
+        syncStaticChrome();
+        syncHeaderHealth();
+        if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+        else uiState.pendingRenderAfterEdit = true;
+      }
+    }
+  } catch {
+    // Non-fatal: keep currently displayed language
+  } finally {
+    uiState.hostLocaleSyncInFlight = false;
+    const nextPending = uiState.pendingClientLocaleSync;
+    uiState.pendingClientLocaleSync = null;
+    if (nextPending) {
+      void maybeSyncClientLocale(nextPending.locale, nextPending.source);
+    }
+  }
+}
 
 app.onhostcontextchanged = (ctx) => {
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
   if (ctx?.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+  const validHostLocale = pickFirstValidLocale(ctx?.locale);
+  if (validHostLocale) {
+    uiState.latestHostLocale = validHostLocale;
+    if (uiState.connected && uiState.data?.config) {
+      void maybeSyncClientLocale(validHostLocale, 'host');
+    }
+  }
 };
 
 async function boot() {
@@ -3877,13 +3983,45 @@ async function boot() {
     if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
     if (ctx?.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
 
+    const hostLocale = pickFirstValidLocale(ctx?.locale);
+    if (hostLocale) {
+      uiState.latestHostLocale = hostLocale;
+    }
+    const clientLocaleInfo = detectClientLocaleFromContext(ctx);
+    if (clientLocaleInfo.locale && !readStoredLang() && !uiState.data) {
+      const detectedLang = resolveUiLanguageFromLocale(clientLocaleInfo.locale, DEFAULT_FALLBACK_LANGUAGE);
+      if (uiState.lang !== detectedLang) {
+        uiState.lang = detectedLang;
+        syncStaticChrome();
+      }
+    }
+
     if (!uiState.data) {
       const epoch = bumpStateEpoch();
-      const fresh = await callTool('app_get_state', { refreshClis: false });
+      const fresh = await callTool('app_get_state', {
+        refreshClis: false,
+        ...(clientLocaleInfo.locale
+          ? {
+              clientLocale: clientLocaleInfo.locale,
+              clientLocaleSource: clientLocaleInfo.source,
+            }
+          : {}),
+      });
       if (epoch === uiState.stateEpoch) {
         uiState.data = fresh;
         syncLangFromConfig(uiState.data?.config);
         render();
+        if (
+          uiState.latestHostLocale &&
+          uiState.data?.config &&
+          computeClientLocaleTransition(
+            uiState.data.config,
+            parseLocaleTag(uiState.latestHostLocale),
+            'host',
+          )
+        ) {
+          void maybeSyncClientLocale(uiState.latestHostLocale, 'host');
+        }
         triggerBackgroundQuotaSync();
         const uncached = Object.values(uiState.data?.clis || {}).some((c) => c && c.checkedAt === null);
         if (uncached) {
@@ -3915,6 +4053,8 @@ async function boot() {
             .catch(() => {});
         }
       }
+    } else if (clientLocaleInfo.locale) {
+      void maybeSyncClientLocale(clientLocaleInfo.locale, clientLocaleInfo.source);
     }
   } catch (err) {
     panelRoot.innerHTML = `<div class="loading-box">

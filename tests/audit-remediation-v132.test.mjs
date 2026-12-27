@@ -1159,7 +1159,7 @@ test('P2 (i18n): single-pass t(), prototype key guard, word-bounded quota window
 
   // Prototype keys do not return Object.prototype methods
   assert.equal(translateKey('en', 'toString'), 'toString');
-  assert.equal(translateKey('constructor', 'tabRouting'), translateKey('zh', 'tabRouting'));
+  assert.equal(translateKey('constructor', 'tabRouting'), translateKey('en', 'tabRouting'));
 
   // Word-bounded quota windows avoid corrupting unrelated words like "Monday" or "25h"
   assert.equal(formatQuotaWindowI18n('en', 'Monday'), 'Monday');

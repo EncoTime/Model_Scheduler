@@ -5,6 +5,13 @@
  *   - <lang>.json: per-language string dictionary (validated by tests/i18n.test.mjs & build.mjs)
  */
 
+import {
+  DEFAULT_FALLBACK_LANGUAGE,
+  computeClientLocaleTransition,
+  parseLocaleTag,
+  pickFirstValidLocale,
+  resolveUiLanguageFromLocale,
+} from '../shared/locale.mjs';
 import localeMeta from './locales/index.json' with { type: 'json' };
 import en from './locales/en.json' with { type: 'json' };
 import ja from './locales/ja.json' with { type: 'json' };
@@ -13,6 +20,13 @@ import la from './locales/la.json' with { type: 'json' };
 import ru from './locales/ru.json' with { type: 'json' };
 import zh from './locales/zh.json' with { type: 'json' };
 
+export {
+  DEFAULT_FALLBACK_LANGUAGE,
+  computeClientLocaleTransition,
+  parseLocaleTag,
+  pickFirstValidLocale,
+  resolveUiLanguageFromLocale,
+};
 export const SUPPORTED_LANGUAGES = Object.freeze(localeMeta.languages);
 export const LOCALIZED_LANGUAGE_NAMES = Object.freeze(localeMeta.localizedNames);
 export const VALID_LANGUAGE_SET = new Set(SUPPORTED_LANGUAGES.map((l) => l.id));
@@ -22,18 +36,24 @@ export const MESSAGES = Object.freeze({ zh, en, ko, ja, ru, la });
 export function getLocalizedLanguageName(currentLang, targetLangId) {
   const table = Object.hasOwn(LOCALIZED_LANGUAGE_NAMES, currentLang)
     ? LOCALIZED_LANGUAGE_NAMES[currentLang]
-    : LOCALIZED_LANGUAGE_NAMES.zh;
+    : LOCALIZED_LANGUAGE_NAMES[DEFAULT_FALLBACK_LANGUAGE];
   const localized = table && Object.hasOwn(table, targetLangId) ? table[targetLangId] : '';
   return localized || SUPPORTED_LANGUAGES.find((l) => l.id === targetLangId)?.nativeName || targetLangId;
 }
 
 export function getHtmlLang(lang) {
-  return SUPPORTED_LANGUAGES.find((l) => l.id === lang)?.htmlLang || 'zh-CN';
+  return SUPPORTED_LANGUAGES.find((l) => l.id === lang)?.htmlLang || DEFAULT_FALLBACK_LANGUAGE;
 }
 
 export function t(lang, key, vars = null) {
-  const dict = Object.hasOwn(MESSAGES, lang) ? MESSAGES[lang] : MESSAGES.zh;
-  const raw = Object.hasOwn(dict, key) ? dict[key] : Object.hasOwn(MESSAGES.zh, key) ? MESSAGES.zh[key] : key;
+  const dict = Object.hasOwn(MESSAGES, lang) ? MESSAGES[lang] : MESSAGES[DEFAULT_FALLBACK_LANGUAGE];
+  const raw = Object.hasOwn(dict, key)
+    ? dict[key]
+    : Object.hasOwn(MESSAGES[DEFAULT_FALLBACK_LANGUAGE], key)
+      ? MESSAGES[DEFAULT_FALLBACK_LANGUAGE][key]
+      : Object.hasOwn(MESSAGES.zh, key)
+        ? MESSAGES.zh[key]
+        : key;
   let str = String(raw);
   if (vars && typeof vars === 'object') {
     str = str.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, name) =>

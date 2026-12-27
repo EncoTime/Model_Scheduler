@@ -81,7 +81,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from './triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from './updater.mjs';
 
-export const PLUGIN_VERSION = '2.0.0';
+export const PLUGIN_VERSION = '2.0.1';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -1364,12 +1364,19 @@ export async function createSchedulerServer({
         refreshClis: z.boolean().optional(),
         includeStatic: z.boolean().optional(),
         includeLoggingMeta: z.boolean().optional(),
+        clientLocale: z.string().max(64).optional(),
+        clientLocaleSource: z.enum(['host', 'browser']).optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async ({ refreshClis, includeStatic = true, includeLoggingMeta = true } = {}) => {
+    async ({ refreshClis, includeStatic = true, includeLoggingMeta = true, clientLocale, clientLocaleSource } = {}) => {
       try {
         await reloadAndSync();
+        if (clientLocale) {
+          await store.applyDetectedClientLanguage(clientLocale, {
+            source: clientLocaleSource === 'host' ? 'host' : 'browser',
+          });
+        }
         if (refreshClis) {
           await cliManager.detectAll({ forceRefresh: true, checkLatest: false });
         }

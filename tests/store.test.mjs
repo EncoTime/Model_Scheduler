@@ -164,7 +164,10 @@ test('store separates config & secrets, never leaks plaintext keys, and enforces
       { message: '配置参数错误' },
     );
 
-    // Valid same-version (or lower-version) backup imports cleanly without wiping secrets
+    // Exported backups omit machine-local language state; legacy bad values are still rejected
+    assert.equal('uiLanguage' in exported.config, false);
+    assert.equal('uiLanguageSource' in exported.config, false);
+    assert.equal('lastClientLocale' in exported.config, false);
     const badLang = structuredClone(exported);
     badLang.config.uiLanguage = 'jp';
     await assert.rejects(
@@ -172,6 +175,8 @@ test('store separates config & secrets, never leaks plaintext keys, and enforces
       { message: '配置参数错误' },
     );
 
+    // Valid same-version (or lower-version) backup imports cleanly without wiping secrets or overriding local client language
+    await store.applyDetectedClientLanguage('ja-JP', { source: 'host' });
     exported.config.failover.agyReservePercent = 10;
     exported.config.uiLanguage = 'en';
     await store.importSafeConfig(exported, { currentPluginVersion: '0.1.0' });
@@ -179,7 +184,9 @@ test('store separates config & secrets, never leaks plaintext keys, and enforces
     const store2 = new SchedulerStore(dir);
     await store2.init();
     assert.equal(store2.config.failover.agyReservePercent, 10);
-    assert.equal(store2.config.uiLanguage, 'en');
+    assert.equal(store2.config.uiLanguage, 'ja');
+    assert.equal(store2.config.uiLanguageSource, 'auto');
+    assert.equal(store2.config.lastClientLocale, 'ja-jp');
     assert.equal(store2.getPublicKeys('openai').length, 2);
 
     await store2.updateUiLanguage('ru');
@@ -1734,8 +1741,10 @@ test('importSafeConfig rolls back in-memory config and cooldowns when write fail
     const store = new SchedulerStore(dir);
     await store.init();
     const originalLang = store.config.uiLanguage;
+    const originalReserve = store.config.failover.agyReservePercent;
     store.setProviderCooldown('packycode', { cooldownMs: 60_000, reason: 'temp' });
     const backup = store.exportSafeConfig('1.3.0');
+    backup.config.failover.agyReservePercent = 25;
     backup.config.uiLanguage = 'en';
 
     const origWrite = store._writeConfigUnlocked.bind(store);
@@ -1745,6 +1754,7 @@ test('importSafeConfig rolls back in-memory config and cooldowns when write fail
     await assert.rejects(() => store.importSafeConfig(backup, { currentPluginVersion: '1.3.0' }), /disk full/u);
     store._writeConfigUnlocked = origWrite;
 
+    assert.equal(store.config.failover.agyReservePercent, originalReserve);
     assert.equal(store.config.uiLanguage, originalLang);
     assert.ok(store.getProviderCooldown('packycode'), 'cooldowns must be restored on import write failure');
   } finally {
@@ -2280,6 +2290,154 @@ test('Round 5 store fixes: SSRF/userinfo/control URL blocks, OpenCode single-sub
     assert.equal(surf.hostSurface, 'cli');
     assert.equal(surf.canonicalDataDir, '/custom-override');
     assert.equal(resolveSlotCooldownModelKey({ quotaGroup: '   ', model: 'gpt-5' }), 'gpt-5');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('install-time & live client language detection syncs on change, falls back to en, and respects unchanged manual/legacy choices', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ms-lang-autodetect-'));
+  try {
+    // 1. Fresh install with unsupported server locale starts pending with 'en', then syncs with AGY host locale ('ja')
+    const freshDir = join(dir, 'fresh-ja');
+    const store1 = new SchedulerStore(freshDir, { env: { LANG: 'fr_FR.UTF-8' }, intlLocale: 'fr-FR' });
+    await store1.init();
+    assert.equal(store1.config.uiLanguage, 'en');
+    assert.equal(store1.config.uiLanguageSource, 'pending');
+    assert.equal(store1.config.lastClientLocale, '');
+
+    await store1.applyDetectedClientLanguage('ja-JP', { source: 'host' });
+    assert.equal(store1.config.uiLanguage, 'ja');
+    assert.equal(store1.config.uiLanguageSource, 'auto');
+    assert.equal(store1.config.lastClientLocale, 'ja-jp');
+
+    // Subsequent host locale changes sync live (supported -> 'zh', unsupported -> 'en')
+    await store1.applyDetectedClientLanguage('zh-CN', { source: 'host' });
+    assert.equal(store1.config.uiLanguage, 'zh');
+    assert.equal(store1.config.uiLanguageSource, 'auto');
+    assert.equal(store1.config.lastClientLocale, 'zh-cn');
+
+    await store1.applyDetectedClientLanguage('fr-FR', { source: 'host' });
+    assert.equal(store1.config.uiLanguage, 'en');
+    assert.equal(store1.config.uiLanguageSource, 'auto');
+    assert.equal(store1.config.lastClientLocale, 'fr-fr');
+
+    // Persisted across restart and unchanged host locale is a no-op
+    const store1Reload = new SchedulerStore(freshDir);
+    await store1Reload.init();
+    assert.equal(store1Reload.config.uiLanguage, 'en');
+    assert.equal(store1Reload.config.uiLanguageSource, 'auto');
+    assert.equal(store1Reload.config.lastClientLocale, 'fr-fr');
+
+    // 2. Fresh install on unsupported AGY client locale (e.g. de-DE) resolves and persists to English ('en')
+    const unsupportedDir = join(dir, 'fresh-de');
+    const store2 = new SchedulerStore(unsupportedDir, { env: { LANG: 'zh_CN.UTF-8' } });
+    await store2.init();
+    assert.equal(store2.config.uiLanguage, 'zh');
+    assert.equal(store2.config.uiLanguageSource, 'pending');
+    await store2.applyDetectedClientLanguage('de-DE', { source: 'host' });
+    assert.equal(store2.config.uiLanguage, 'en');
+    assert.equal(store2.config.uiLanguageSource, 'auto');
+    assert.equal(store2.config.lastClientLocale, 'de-de');
+
+    // 3. Browser fallback sets 'auto_browser', tracks browser changes, upgrades to 'auto' on host locale, and ignores weaker browser changes afterward
+    const fallbackDir = join(dir, 'fresh-browser-then-host');
+    const store3 = new SchedulerStore(fallbackDir, { env: { LANG: 'C.UTF-8' } });
+    await store3.init();
+    await store3.applyDetectedClientLanguage('en-US', { source: 'browser' });
+    assert.equal(store3.config.uiLanguage, 'en');
+    assert.equal(store3.config.uiLanguageSource, 'auto_browser');
+    assert.equal(store3.config.lastClientLocale, 'en-us');
+    await store3.applyDetectedClientLanguage('ja-JP', { source: 'browser' });
+    assert.equal(store3.config.uiLanguage, 'ja');
+    assert.equal(store3.config.uiLanguageSource, 'auto_browser');
+    assert.equal(store3.config.lastClientLocale, 'ja-jp');
+    await store3.applyDetectedClientLanguage('ko-KR', { source: 'host' });
+    assert.equal(store3.config.uiLanguage, 'ko');
+    assert.equal(store3.config.uiLanguageSource, 'auto');
+    assert.equal(store3.config.lastClientLocale, 'ko-kr');
+    // Weaker browser change cannot clobber authoritative host locale
+    await store3.applyDetectedClientLanguage('zh-CN', { source: 'browser' });
+    assert.equal(store3.config.uiLanguage, 'ko');
+    // Authoritative host change DOES sync live
+    await store3.applyDetectedClientLanguage('ru-RU', { source: 'host' });
+    assert.equal(store3.config.uiLanguage, 'ru');
+    assert.equal(store3.config.lastClientLocale, 'ru-ru');
+
+    // 4. Manual language selection stays preserved when client locale is unchanged, and syncs when client locale changes
+    const manualDir = join(dir, 'manual-first');
+    const store4 = new SchedulerStore(manualDir, { env: { LANG: 'C.UTF-8' } });
+    await store4.init();
+    await store4.updateUiLanguage('ru');
+    assert.equal(store4.config.uiLanguage, 'ru');
+    assert.equal(store4.config.uiLanguageSource, 'user');
+    // First host report baselines lastClientLocale without overriding manual 'ru'
+    await store4.applyDetectedClientLanguage('ja-JP', { source: 'host' });
+    assert.equal(store4.config.uiLanguage, 'ru');
+    assert.equal(store4.config.uiLanguageSource, 'user');
+    assert.equal(store4.config.lastClientLocale, 'ja-jp');
+    // Unchanged client locale keeps manual 'ru'
+    await store4.applyDetectedClientLanguage('ja_JP.UTF-8', { source: 'host' });
+    assert.equal(store4.config.uiLanguage, 'ru');
+    assert.equal(store4.config.uiLanguageSource, 'user');
+    // Actual client locale change syncs to new language (or 'en' if unsupported)
+    await store4.applyDetectedClientLanguage('zh-CN', { source: 'host' });
+    assert.equal(store4.config.uiLanguage, 'zh');
+    assert.equal(store4.config.uiLanguageSource, 'auto');
+    assert.equal(store4.config.lastClientLocale, 'zh-cn');
+
+    // 5. Legacy config.json (upgraded from v2.0.0 without uiLanguageSource/lastClientLocale) baselines on first host check and syncs on change
+    const legacyDir = join(dir, 'legacy-upgrade');
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(
+      join(legacyDir, 'config.json'),
+      JSON.stringify({ schemaVersion: 2, uiLanguage: 'zh', providers: {} }, null, 2),
+      'utf8',
+    );
+    const store5 = new SchedulerStore(legacyDir);
+    await store5.init();
+    assert.equal(store5.config.uiLanguage, 'zh');
+    assert.equal(store5.config.uiLanguageSource, 'user');
+    assert.equal(store5.config.lastClientLocale, '');
+    await store5.applyDetectedClientLanguage('en-US', { source: 'host' });
+    assert.equal(store5.config.uiLanguage, 'zh');
+    assert.equal(store5.config.uiLanguageSource, 'user');
+    assert.equal(store5.config.lastClientLocale, 'en-us');
+    // Subsequent client locale change syncs to unsupported -> 'en'
+    await store5.applyDetectedClientLanguage('es-ES', { source: 'host' });
+    assert.equal(store5.config.uiLanguage, 'en');
+    assert.equal(store5.config.uiLanguageSource, 'auto');
+    assert.equal(store5.config.lastClientLocale, 'es-es');
+
+    // 6. Backup validation accepts valid/omitted uiLanguageSource & lastClientLocale and rejects invalid values
+    const badSourceBackup = store4.exportSafeConfig('2.0.0');
+    badSourceBackup.config.uiLanguageSource = 'bogus';
+    await assert.rejects(
+      () => store4.importSafeConfig(badSourceBackup, { currentPluginVersion: '2.0.0' }),
+      { message: '配置参数错误' },
+    );
+
+    const badLocaleBackup = store4.exportSafeConfig('2.0.0');
+    badLocaleBackup.config.lastClientLocale = 'invalid locale!!!';
+    await assert.rejects(
+      () => store4.importSafeConfig(badLocaleBackup, { currentPluginVersion: '2.0.0' }),
+      { message: '配置参数错误' },
+    );
+
+    const legacyBackup = store4.exportSafeConfig('2.0.0');
+    assert.equal('uiLanguage' in legacyBackup.config, false);
+    assert.equal('uiLanguageSource' in legacyBackup.config, false);
+    assert.equal('lastClientLocale' in legacyBackup.config, false);
+    legacyBackup.config.lastClientLocale = 'ja-JP';
+    legacyBackup.config.uiLanguage = 'la';
+    await store4.importSafeConfig(legacyBackup, { currentPluginVersion: '2.0.0' });
+    assert.equal(store4.config.uiLanguage, 'zh');
+    assert.equal(store4.config.uiLanguageSource, 'auto');
+    assert.equal(store4.config.lastClientLocale, 'zh-cn');
+    await store4.applyDetectedClientLanguage('ko-KR', { source: 'host' });
+    assert.equal(store4.config.uiLanguage, 'ko');
+    assert.equal(store4.config.uiLanguageSource, 'auto');
+    assert.equal(store4.config.lastClientLocale, 'ko-kr');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
