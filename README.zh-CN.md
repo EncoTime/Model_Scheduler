@@ -16,7 +16,7 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity** 与 **DeepSeek Harness（`dsh`）**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity** 与 **DeepSeek Harness**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
   <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
@@ -49,7 +49,7 @@
 
 ## DeepSeek Harness 版
 
-Model Scheduler 同样原生支持 **DeepSeek Harness（`dsh`）**，在 DeepSeek Harness 内提供一致的可视化路由控制台、额度看板与可选 Google Colab 工作台。
+Model Scheduler 同样原生支持 **DeepSeek Harness**，在 DeepSeek Harness 内提供一致的可视化路由控制台、额度看板与可选 Google Colab 工作台。
 
 <p align="center">
   <img src="./docs/images/console-dsh-routing-zh.png" alt="Model Scheduler 控制台预览 — DeepSeek Harness" width="100%" />
@@ -62,20 +62,19 @@ Model Scheduler 同样原生支持 **DeepSeek Harness（`dsh`）**，在 DeepSee
 
 ## Google Colab 算力工作台（可选）
 
-需要配合开发流程使用云端 GPU / TPU？随时在 **CLI 环境** 中开启 **Colab** 页签即可使用——默认保持隐藏，不会打扰不需要它的用户。
+需要配合开发或创作使用云端显卡算力？随时在 **CLI 环境** 中开启 **Colab** 页签即可使用——默认保持隐藏，不会打扰不需要它的用户。
 
 <p align="center">
   <img src="./docs/images/console-colab-zh.png" alt="Google Colab 工作台 — 运行与执行" width="100%" />
 </p>
 
-- **余额实时监控与登录/退出自动同步**：顶部固定概览条实时显示计算单元余额、当前消耗速率与活跃实例数；在终端登录或退出后，控制台会自动检测并同步状态。
-- **云端 GPU/TPU 实例管理与代码执行**：支持创建、浏览器打开、复制 SSH、重启内核与停止 CPU、GPU（`T4`、`L4`、`G4`、`A100`、`H100`）及 TPU 实例；可选开启多级硬件自动退级（高峰期抢不到首选显卡时自动顺延），并可直接在控制台运行 Python 代码片段。
-- **快捷配置组与 AI 辅助配置**：将对话关键词绑定到固定的显卡/TPU 规格、持久会话与输出设置，提到关键词即可自动按预设调用。点击 **复制 AI 模板** 让 AI 直接帮你生成可导入的 JSON 配置，也支持导入/导出分享，内置重复 ID 与跨组关键词冲突校验。
-- **零本地流量直传 Google Drive**：生成的结果直接从 Colab 云端上传到 Google Drive，不占本地带宽与流量；支持使用与 Colab 付费账号**相互独立的 Google 账号**授权 Drive，并在终端完成授权后自动检测就绪。
-- **费用与模型权重安全护栏**：支持低余额提醒、空闲提醒与自动停止；停止实例前自动扫描本地大权重文件与未转存产物，防止误删已缓存的大模型权重。
+- **分档快捷配置，按需覆盖不同层次的生图与视频需求**：你可以为每个创作阶段预先配好对应的算力档位——例如用轻快档位快速出草稿看构图（L1 图片快出），再用高配显卡做高清精修（L2 图片精修）与分镜预览（L3 视频预览），最后把旗舰显卡留给高清成片渲染（L4 视频成片）。聊天时只需说出对应的口令，就会自动匹配最合适的显卡与保存位置，草稿省额度、成片保画质。
+- **一键复用、高峰自动补位与 AI 辅助配置**：每个配置都能记住常用云端环境，免去反复重装大模型；高峰期首选显卡紧张时可自动顺延到备选档位。不知道怎么填参数时，点一下 **复制 AI 模板** 就能让 AI 帮你生成现成方案直接导入，也支持导出分享并在导入时自动避开重复口令。
+- **云端直传 Google Drive，不占本地流量**：生成的图片、视频等大文件直接从云端存进你的 Google Drive，无需绕道本机网络；支持为 Drive 单独绑定另一个 Google 账号（与 Colab 计费账号互不干扰），在终端完成授权后界面会自动刷新就绪状态。
+- **额度实时掌握与防误删保护**：顶部随时展示剩余计算单元、当前消耗速率与运行中的云端环境，终端登录或退出后自动同步；支持低余额提醒、空闲提醒与自动关机，并在关机前自动提醒尚未保存的成品文件与已缓存的大模型，避免误删。
 
 <p align="center">
-  <img src="./docs/images/console-colab-presets-zh.png" alt="Google Colab 工作台 — 快捷配置组" width="100%" />
+  <img src="./docs/images/console-colab-presets-zh.png" alt="Google Colab 工作台 — 分档生图与视频快捷配置组" width="100%" />
 </p>
 
 ## 安装
@@ -116,9 +115,9 @@ npm run deploy
 
 > **提示**：请使用 Releases 中的预构建压缩包（方式一/二）或本地构建产物（方式三），不要直接把仓库链接传给 `agy plugin install`。安装完成后，在 Antigravity 的 **Plugins → Installed** 中确认 **Model Scheduler** 已开启。
 
-### DeepSeek Harness（`dsh`）
+### DeepSeek Harness
 
-**环境要求：** Node.js `>= 24.0.0`，DeepSeek Harness（`dsh`）`>= 0.4.0-rc.1`。
+**环境要求：** Node.js `>= 24.0.0`，DeepSeek Harness `>= 0.4.0-rc.1`。
 
 **方式一：一行命令校验安装（推荐）**
 

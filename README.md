@@ -16,7 +16,7 @@
 
 ## What Is Model Scheduler?
 
-**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START --> and **DeepSeek Harness (`dsh`)**<!-- GITHUB-DSH-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, Claude Code, OpenCode, DeepSeek) into one priority queue and visual console.
+**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START --> and **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, Claude Code, OpenCode, DeepSeek) into one priority queue and visual console.
 
 <p align="center">
   <img src="./docs/images/console-routing-en.png" alt="Model Scheduler Console — Google Antigravity" width="100%" />
@@ -50,7 +50,7 @@
 <!-- GITHUB-DSH-ONLY-START -->
 ## DeepSeek Harness Edition
 
-Model Scheduler also provides a native plugin for **DeepSeek Harness (`dsh`)**, bringing the same visual routing console, quota dashboard, and optional Google Colab workbench directly inside DeepSeek Harness.
+Model Scheduler also provides a native plugin for **DeepSeek Harness**, bringing the same visual routing console, quota dashboard, and optional Google Colab workbench directly inside DeepSeek Harness.
 
 <p align="center">
   <img src="./docs/images/console-dsh-routing-en.png" alt="Model Scheduler Console — DeepSeek Harness" width="100%" />
@@ -64,20 +64,19 @@ Model Scheduler also provides a native plugin for **DeepSeek Harness (`dsh`)**, 
 <!-- GITHUB-DSH-ONLY-END -->
 ## Google Colab Workbench (Optional)
 
-Need cloud GPUs or TPUs alongside your coding workflow? Turn on the optional **Colab** tab from **CLI Tools** whenever you need it—it stays hidden by default so it never clutters your console.
+Need cloud GPU or TPU power for heavy creative or compute work? Enable the optional **Colab** tab in **CLI Tools** whenever you need it—it stays hidden by default so your workspace stays clean.
 
 <p align="center">
   <img src="./docs/images/console-colab-en.png" alt="Google Colab Workbench — Runtimes & Exec" width="100%" />
 </p>
 
-- **Live Balance & Auto Sign-In Sync**: Check compute-unit balance, hourly burn rate, and active runtimes right in the persistent overview bar. The console refreshes automatically when you sign in or sign out in your terminal.
-- **Cloud GPU/TPU Runtimes & Quick Execution**: Create, open in browser, copy SSH command, restart, or stop CPU, GPU (`T4`, `L4`, `G4`, `A100`, `H100`), and TPU runtimes. Turn on optional multi-tier hardware fallback if your preferred GPU is busy, and run quick Python snippets directly from the console.
-- **Reusable Quick Presets & AI-Assisted Setup**: Bind chat keywords to saved GPU/TPU specs, persistent sessions, and output preferences so mentioning a keyword invokes the right setup automatically. Click **Copy AI Template** to let AI draft a ready-to-import preset, or export/import JSON presets with built-in duplicate and keyword-conflict checks.
-- **Zero-Local-Bandwidth Google Drive Direct Upload**: Stream generated files straight from Colab to Google Drive without downloading through your local connection. You can sign in with a **separate Google account** for Drive (independent from your Colab billing account), and the console detects terminal authorization automatically.
-- **Cost & Model-Weight Safety Guards**: Set low-balance alerts, idle warnings or auto-stop timers, and let the console scan for large model weights before stopping a runtime so cached weights are never wiped by accident.
+- **Tiered Quick Presets for Image & Video Creation**: Set up dedicated tiers for every stage of your creative workflow—use a fast, economical GPU for quick image drafts (L1 Draft), step up for high-resolution image polishing (L2 HD) and video storyboard previews (L3 Storyboard), and reserve flagship GPUs for final video rendering (L4 Flagship). Just say the matching phrase in chat to launch the right hardware tier automatically—saving compute balance on drafts while delivering top quality for finals.
+- **Reusable Cloud Environments, Auto-Fallback & AI-Assisted Setup**: Each preset can reuse an existing cloud environment so large models stay cached and ready, and automatically fall back to backup GPU tiers during peak hours. Click **Copy AI Template** to have AI generate a ready-to-import preset for you, or export and share setups with built-in duplicate-phrase checks.
+- **Direct Save to Google Drive (Zero Local Bandwidth)**: Send generated images, videos, and large outputs straight from Colab to your Google Drive without using your local internet bandwidth. You can connect a **separate Google account** for Drive (independent of your Colab billing account), and the console refreshes authorization status automatically.
+- **Live Balance Tracking & Safety Guards**: Check remaining compute units, hourly burn rate, and active cloud sessions at a glance with automatic sign-in/sign-out sync. Turn on low-balance alerts, idle warnings, or auto-stop timers—and let Model Scheduler scan for unsaved outputs and cached large models before shutting down so nothing important is lost by accident.
 
 <p align="center">
-  <img src="./docs/images/console-colab-presets-en.png" alt="Google Colab Workbench — Quick Presets" width="100%" />
+  <img src="./docs/images/console-colab-presets-en.png" alt="Google Colab Workbench — Tiered Image & Video Quick Presets" width="100%" />
 </p>
 
 ## Installation
@@ -119,9 +118,9 @@ npm run deploy
 > **Tip**: Always install the prebuilt `.zip` from Releases (Option A/B) or build locally (Option C), rather than passing the raw repository URL directly to `agy plugin install`. After installing, open **Plugins → Installed** in Antigravity and make sure **Model Scheduler** is enabled.
 
 <!-- GITHUB-DSH-ONLY-START -->
-### For DeepSeek Harness (`dsh`)
+### For DeepSeek Harness
 
-**Requirements:** Node.js `>= 24.0.0`, DeepSeek Harness (`dsh`) `>= 0.4.0-rc.1`.
+**Requirements:** Node.js `>= 24.0.0`, DeepSeek Harness `>= 0.4.0-rc.1`.
 
 **Option A: One-Line Verified Installer (Recommended)**
 
