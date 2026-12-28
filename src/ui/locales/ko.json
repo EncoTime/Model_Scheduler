@@ -440,7 +440,7 @@
   "agyCreditOverageActiveBadge": "크레딧 초과 사용 활성",
   "routingModeSelectLabel": "실행 모드",
   "routingConcurrencySelectLabel": "병렬 수",
-  "routingModeSerial": "장애 대비 · 자동 전환",
+  "routingModeSerial": "장애 조치 · 자동 전환",
   "routingModeParallel": "가속 · 병렬 분산",
   "routingModeRace": "초고속 · 멀티 모델 레이스",
   "routingModeEnsemble": "선별 · 멀티 모델 비교",

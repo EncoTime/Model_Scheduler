@@ -440,7 +440,7 @@
   "agyCreditOverageActiveBadge": "クレジット超過有効",
   "routingModeSelectLabel": "実行モード",
   "routingConcurrencySelectLabel": "並列数",
-  "routingModeSerial": "耐障害 · 自動切替",
+  "routingModeSerial": "フェイルオーバー · 自動切替",
   "routingModeParallel": "高速 · 並列分散",
   "routingModeRace": "最速 · マルチモデルレース",
   "routingModeEnsemble": "厳選 · マルチモデル比較",

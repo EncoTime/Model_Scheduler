@@ -2013,19 +2013,19 @@ export class SchedulerStore {
     return structuredClone(this.config);
   }
 
-  exportSafeConfig(pluginVersion = '2.0.2') {
+  exportSafeConfig(pluginVersion = '2.0.3') {
     const exportedConfig = deepMergeConfig(createDefaultConfig(), this.config);
     delete exportedConfig.uiLanguage;
     return {
       format: BACKUP_FORMAT,
       schemaVersion: CONFIG_SCHEMA_VERSION,
-      pluginVersion: String(pluginVersion || '2.0.2'),
+      pluginVersion: String(pluginVersion || '2.0.3'),
       exportedAt: new Date().toISOString(),
       config: exportedConfig,
     };
   }
 
-  _validateBackupPayload(raw, currentPluginVersion = '2.0.2') {
+  _validateBackupPayload(raw, currentPluginVersion = '2.0.3') {
     const paramErr = () => new Error('配置参数错误');
     const versionErr = () => new Error('低版本插件无法导入高版本插件配置');
 
@@ -2561,7 +2561,7 @@ export class SchedulerStore {
     });
   }
 
-  async importSafeConfig(raw, { currentPluginVersion = '2.0.2' } = {}) {
+  async importSafeConfig(raw, { currentPluginVersion = '2.0.3' } = {}) {
     const validatedConfig = this._validateBackupPayload(raw, currentPluginVersion);
     return this._enqueue(async () => {
       await this._reloadConfigIfChangedUnlocked();

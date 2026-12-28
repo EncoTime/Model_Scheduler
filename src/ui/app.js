@@ -40,8 +40,8 @@ import { createRunsTab } from './tabs/runs.js';
 import { createLanguageTab } from './tabs/language.js';
 import { createTriggersTab } from './tabs/triggers.js';
 
-const FALLBACK_VERSION = '2.0.2';
-const app = new App({ name: 'Model_Scheduler', version: '2.0.2' }, {});
+const FALLBACK_VERSION = '2.0.3';
+const app = new App({ name: 'Model_Scheduler', version: '2.0.3' }, {});
 
 function getBrowserLocale() {
   try {

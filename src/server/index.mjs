@@ -81,7 +81,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from './triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from './updater.mjs';
 
-export const PLUGIN_VERSION = '2.0.2';
+export const PLUGIN_VERSION = '2.0.3';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
