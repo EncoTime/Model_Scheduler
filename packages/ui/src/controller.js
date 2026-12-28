@@ -237,8 +237,11 @@ const uiState = {
   colabDriveChecking: false,
   colabDriveReqSeq: 0,
   colabDriveLastCheckedAtMs: 0,
+  colabDriveLastFocusCheckAtMs: 0,
   colabDriveAuthWatchTimer: null,
   colabDriveAuthWatchUntilMs: 0,
+  colabDriveAuthWatchExpired: false,
+  colabDrivePollMode: null,
   colabDriveUploadingPath: null,
   providerQuotaLoading: false,
   packyCatalog: null, // cached result of app_get_packy_catalog
@@ -1199,12 +1202,81 @@ function ensureColabAuthPolling() {
   }
 }
 
-function stopColabDriveAuthPolling() {
+function stopColabDriveAuthPolling({ resetWindow = false } = {}) {
   if (uiState.colabDriveAuthWatchTimer) {
     clearInterval(uiState.colabDriveAuthWatchTimer);
     uiState.colabDriveAuthWatchTimer = null;
   }
-  uiState.colabDriveAuthWatchUntilMs = 0;
+  uiState.colabDrivePollMode = null;
+  if (resetWindow) {
+    uiState.colabDriveAuthWatchUntilMs = 0;
+  }
+}
+
+function ensureColabDriveAuthPolling() {
+  const enabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
+  if (!enabled || !uiState.data || uiState.tab !== 'colab') {
+    stopColabDriveAuthPolling({ resetWindow: true });
+    return;
+  }
+  if (document.hidden) {
+    stopColabDriveAuthPolling({ resetWindow: false });
+    return;
+  }
+  const onFilesSubTab = uiState.colabSubTab === 'files';
+  const hasActiveWatchWindow = uiState.colabDriveAuthWatchUntilMs > Date.now();
+  if (!onFilesSubTab && !hasActiveWatchWindow) {
+    stopColabDriveAuthPolling({ resetWindow: false });
+    return;
+  }
+  const desiredMode = uiState.colabDriveStatus?.ok ? (onFilesSubTab ? 'live' : null) : 'auth';
+  if (!desiredMode) {
+    stopColabDriveAuthPolling({ resetWindow: false });
+    return;
+  }
+  if (desiredMode === 'auth') {
+    if (uiState.colabDriveAuthWatchUntilMs <= 0 && !uiState.colabDriveAuthWatchExpired) {
+      uiState.colabDriveAuthWatchUntilMs = Date.now() + COLAB_AUTH_WATCH_WINDOW_MS;
+    }
+    if (Date.now() >= uiState.colabDriveAuthWatchUntilMs) {
+      uiState.colabDriveAuthWatchExpired = true;
+      stopColabDriveAuthPolling({ resetWindow: false });
+      return;
+    }
+  } else {
+    uiState.colabDriveAuthWatchUntilMs = 0;
+    uiState.colabDriveAuthWatchExpired = false;
+  }
+  if (uiState.colabDriveAuthWatchTimer && uiState.colabDrivePollMode !== desiredMode) {
+    stopColabDriveAuthPolling({ resetWindow: false });
+  }
+  if (!uiState.colabDriveAuthWatchTimer) {
+    const intervalMs =
+      desiredMode === 'auth' ? COLAB_AUTH_POLL_INTERVAL_MS : COLAB_LIVE_SYNC_INTERVAL_MS;
+    uiState.colabDrivePollMode = desiredMode;
+    uiState.colabDriveAuthWatchTimer = setInterval(() => {
+      if (
+        document.hidden ||
+        !uiState.data ||
+        uiState.tab !== 'colab' ||
+        !uiState.data?.config?.colabMonitor?.enabled
+      ) {
+        stopColabDriveAuthPolling({ resetWindow: !document.hidden });
+        return;
+      }
+      if (uiState.colabDrivePollMode === 'auth') {
+        if (uiState.colabDriveStatus?.ok || Date.now() >= uiState.colabDriveAuthWatchUntilMs) {
+          if (!uiState.colabDriveStatus?.ok) uiState.colabDriveAuthWatchExpired = true;
+          ensureColabDriveAuthPolling();
+          return;
+        }
+      } else if (uiState.colabDrivePollMode === 'live' && (!uiState.colabDriveStatus?.ok || uiState.colabSubTab !== 'files')) {
+        ensureColabDriveAuthPolling();
+        return;
+      }
+      void fetchColabDriveStatus({ silent: true });
+    }, intervalMs);
+  }
 }
 
 async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
@@ -1234,7 +1306,11 @@ async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
       prev.errorCode !== res?.errorCode;
     uiState.colabDriveStatus = res;
     uiState.colabDriveLastCheckedAtMs = Date.now();
-    if (res?.ok) stopColabDriveAuthPolling();
+    if (res?.ok) {
+      uiState.colabDriveAuthWatchUntilMs = 0;
+      uiState.colabDriveAuthWatchExpired = false;
+    }
+    ensureColabDriveAuthPolling();
     if (!silent) {
       showToast(res?.ok ? tr('toastColabDriveReady') : tr('toastColabDriveNotReady'));
     }
@@ -1246,6 +1322,7 @@ async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
     statusChanged = !prev || prev.ok !== false || prev.error !== next.error;
     uiState.colabDriveStatus = next;
     uiState.colabDriveLastCheckedAtMs = Date.now();
+    ensureColabDriveAuthPolling();
     if (!silent) showToast(tr('toastColabDriveNotReady'));
     return { ok: false, changed: statusChanged };
   } finally {
@@ -1254,38 +1331,37 @@ async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
       if (uiState.tab === 'colab') {
         if (!silent) {
           render({ preserveView: true });
-        } else if (statusChanged && canSafeBackgroundRender(['colab'])) {
-          render({ preserveView: true });
+        } else if (statusChanged) {
+          deferOrRenderForTabs(['colab']);
         }
       }
     }
   }
 }
 
-function armColabDriveAuthWatch() {
+function armColabDriveAuthWatch(durationMs = COLAB_AUTH_WATCH_WINDOW_MS) {
   if (!uiState.data?.config?.colabMonitor?.enabled) return;
-  uiState.colabDriveAuthWatchUntilMs = Date.now() + COLAB_AUTH_WATCH_WINDOW_MS;
-  if (uiState.colabDriveAuthWatchTimer) return;
-  uiState.colabDriveAuthWatchTimer = setInterval(() => {
-    if (document.hidden || !uiState.data?.config?.colabMonitor?.enabled) {
-      stopColabDriveAuthPolling();
-      return;
-    }
-    if (uiState.colabDriveStatus?.ok || Date.now() > uiState.colabDriveAuthWatchUntilMs) {
-      stopColabDriveAuthPolling();
-      return;
-    }
-    void fetchColabDriveStatus({ silent: true });
-  }, COLAB_AUTH_POLL_INTERVAL_MS);
+  uiState.colabDriveAuthWatchExpired = false;
+  uiState.colabDriveAuthWatchUntilMs = Date.now() + durationMs;
+  ensureColabDriveAuthPolling();
 }
 
 function handleColabReturnFocus() {
   if (document.hidden || !uiState.data || !uiState.data?.config?.colabMonitor?.enabled) return;
   const now = Date.now();
-  if (now - (uiState.colabLastAutoCheckAtMs || 0) < COLAB_FOCUS_REFRESH_MIN_GAP_MS) return;
-  if (uiState.tab === 'colab') {
+  if (
+    uiState.tab === 'colab' &&
+    now - (uiState.colabDriveLastFocusCheckAtMs || 0) >= COLAB_FOCUS_REFRESH_MIN_GAP_MS
+  ) {
+    uiState.colabDriveLastFocusCheckAtMs = now;
+    if (!uiState.colabDriveStatus?.ok && uiState.colabSubTab === 'files') {
+      armColabDriveAuthWatch();
+    } else {
+      ensureColabDriveAuthPolling();
+    }
     void fetchColabDriveStatus({ silent: true });
   }
+  if (now - (uiState.colabLastAutoCheckAtMs || 0) < COLAB_FOCUS_REFRESH_MIN_GAP_MS) return;
   if (!uiState.data?.clis?.colab?.installed) {
     uiState.colabLastAutoCheckAtMs = now;
     const epoch = uiState.stateEpoch;
@@ -2273,6 +2349,11 @@ function setTab(tabName, { focusTab = false } = {}) {
     render();
   }
   if (tabName === 'colab' && uiState.data?.config?.colabMonitor?.enabled) {
+    if (!uiState.colabDriveStatus?.ok && uiState.colabSubTab === 'files') {
+      armColabDriveAuthWatch();
+    } else {
+      ensureColabDriveAuthPolling();
+    }
     void fetchColabDriveStatus({ silent: true });
     if (uiState.data?.clis?.colab?.installed) {
       const needsFresh = isColabAwaitingAuth() || !uiState.data?.colabQuota?.ok;
@@ -2281,6 +2362,8 @@ function setTab(tabName, { focusTab = false } = {}) {
         armColabAuthWatch();
       }
     }
+  } else {
+    ensureColabDriveAuthPolling();
   }
   if (tabName === 'routing' && uiState.data?.config?.colabMonitor?.enabled && uiState.data?.clis?.colab?.installed) {
     if (isColabAwaitingAuth()) {
@@ -2915,6 +2998,8 @@ const tabCtx = {
   applyIncomingToolResult,
   armColabAuthWatch,
   armColabDriveAuthWatch,
+  ensureColabDriveAuthPolling,
+  stopColabDriveAuthPolling,
   fetchColabDriveStatus,
   bumpStateEpoch,
   callTool,
@@ -4023,6 +4108,7 @@ addDocListener("visibilitychange", () => {
       ensureUpdatePolling();
       ensureActiveRunPolling();
       ensureColabAuthPolling();
+      ensureColabDriveAuthPolling();
       handleColabReturnFocus();
       applyLiveHostLocaleIfFollowing();
     }

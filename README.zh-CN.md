@@ -49,7 +49,7 @@
 
 ## DeepSeek Harness 版
 
-自 **`v3.0.0`** 起，**Google Antigravity** 与 **DeepSeek Harness（`dsh`）** 已合并至本仓库统一维护与发布，在同一发布页提供双端安装包。
+Model Scheduler 同样原生支持 **DeepSeek Harness（`dsh`）**，在 DeepSeek Harness 内提供一致的可视化路由控制台、额度看板与可选 Google Colab 工作台。
 
 <p align="center">
   <img src="./docs/images/console-dsh-routing-zh.png" alt="Model Scheduler 控制台预览 — DeepSeek Harness" width="100%" />

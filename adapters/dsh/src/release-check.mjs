@@ -528,7 +528,7 @@ function extractReleaseAssets(release, repo, latestVersion) {
 
 export class ReleaseChecker {
   constructor({
-    currentVersion = '3.0.0',
+    currentVersion = '3.0.1',
     store,
     logger,
     hostProfile = 'web',
@@ -544,7 +544,7 @@ export class ReleaseChecker {
     getPluginManager = null,
     getHmr = null,
   } = {}) {
-    this.currentVersion = String(currentVersion || '3.0.0');
+    this.currentVersion = String(currentVersion || '3.0.1');
     this.store = store;
     this.logger = logger;
     this.hostProfile = hostProfile || 'web';

@@ -772,6 +772,28 @@ test('DSH defaults to host language, falls back to English, and excludes uiLangu
     await store2.init();
     assert.equal(store2.getConfig().updater.repo, 'EncoTime/Model_Scheduler');
     assert.equal(store2.getConfig().updater.defaultRepo, 'EncoTime/Model_Scheduler');
+
+    // Importing an empty-Colab backup preserves existing local presets & Drive config
+    await store2.updateColabMonitor({
+      enabled: true,
+      driveDirectUpload: { enabled: true, quotaProject: 'dsh-proj-123', folderId: '', folderName: 'DshOut' },
+      presets: [{ id: 'dsh-keep', name: 'DSH Keep', keywords: ['use dsh keep'], accelerator: 'T4' }],
+    });
+    const emptyBk = store2.exportSafeConfig('3.0.0');
+    emptyBk.config.colabMonitor = {
+      enabled: false,
+      authMode: 'oauth2',
+      lowBalanceThreshold: 0,
+      idleWarnMinutes: 15,
+      idleAutoStopMinutes: 0,
+      driveDirectUpload: { enabled: false, quotaProject: '', folderId: '', folderName: 'Model_Scheduler_Colab_Outputs' },
+      presets: [],
+    };
+    const mergedCfg = await store2.importSafeConfig(emptyBk, { currentPluginVersion: '3.0.0' });
+    assert.equal(mergedCfg.colabMonitor.presets.length, 1);
+    assert.equal(mergedCfg.colabMonitor.presets[0].id, 'dsh-keep');
+    assert.equal(mergedCfg.colabMonitor.driveDirectUpload.enabled, true);
+    assert.equal(mergedCfg.colabMonitor.driveDirectUpload.quotaProject, 'dsh-proj-123');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -8,6 +8,7 @@ export function createColabTab(ctx) {
     COLAB_AUTH_WAIT_ERROR_CODES,
     armColabAuthWatch,
     armColabDriveAuthWatch,
+    ensureColabDriveAuthPolling,
     callTool,
     clearColabSignedInState,
     copyTextToClipboard,
@@ -1007,12 +1008,17 @@ export function createColabTab(ctx) {
     panelRoot.querySelectorAll('[data-colab-subpanel]').forEach((panel) => {
       panel.hidden = panel.dataset.colabSubpanel !== nextKey;
     });
-    if (
-      nextKey === 'files' &&
-      uiState.data?.config?.colabMonitor?.enabled &&
-      (!uiState.colabDriveStatus?.ok || Date.now() - (uiState.colabDriveLastCheckedAtMs || 0) > 30_000)
-    ) {
-      void fetchColabDriveStatus({ silent: true });
+    if (nextKey === 'files' && uiState.data?.config?.colabMonitor?.enabled) {
+      if (!uiState.colabDriveStatus?.ok) {
+        armColabDriveAuthWatch();
+      } else {
+        ensureColabDriveAuthPolling();
+      }
+      if (!uiState.colabDriveStatus?.ok || Date.now() - (uiState.colabDriveLastCheckedAtMs || 0) > 30_000) {
+        void fetchColabDriveStatus({ silent: true });
+      }
+    } else {
+      ensureColabDriveAuthPolling();
     }
   };
   colabSubTabBtns.forEach((btn, idx) => {
@@ -1091,7 +1097,10 @@ export function createColabTab(ctx) {
   byId('btn-colab-drive-check')?.addEventListener('click', async () => {
     if (uiState.colabDriveChecking) return;
     const projVal = String(byId('colab-drive-quota-project')?.value || '').trim();
-    await fetchColabDriveStatus({ silent: false, quotaProject: projVal });
+    const res = await fetchColabDriveStatus({ silent: false, quotaProject: projVal });
+    if (!res?.ok) {
+      armColabDriveAuthWatch();
+    }
   });
   byId('btn-colab-preset-add')?.addEventListener('click', () => {
     uiState.colabPresetEditingId = '__new__';

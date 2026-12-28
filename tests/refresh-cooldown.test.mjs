@@ -561,6 +561,7 @@ test('bumpStateEpoch increments both stateEpoch and runsReqSeq and all mutations
     'isEditingFormInput',
     'syncHeaderHealth',
     'ensureActiveRunPolling',
+    'ensureColabDriveAuthPolling',
     'LOCKED_CONFIG_TABS',
     'getActiveRunsList',
     `${setTabSrc}; return setTab;`,
@@ -572,6 +573,7 @@ test('bumpStateEpoch increments both stateEpoch and runsReqSeq and all mutations
     () => { renderCount += 1; },
     () => new Promise((resolve) => pending.push(resolve)),
     () => false,
+    () => {},
     () => {},
     () => {},
     new Set(['routing', 'providers', 'keys', 'backup']),
@@ -2622,4 +2624,32 @@ test('Round 2 UI guards: isEditingFormInput skips checkbox/log filters, hasCliSt
   assert.match(appSrc, /uiState\.exportText = '';\s*uiState\.diagnosticsText = '';\s*uiState\.logEntries = \[\];/);
   assert.match(appSrc, /void triggerBackgroundQuotaSync\(\);/);
   assert.match(appSrc, /if \(uiState\.dragging\) uiState\.pendingRenderAfterDrag = true;\s*else uiState\.pendingRenderAfterEdit = true;\s*syncHeaderHealth\(\);/);
+});
+
+test('Model list grid redesign: responsive 3/2/1 columns, equal row height, single-line ellipsis with tooltip, and isolated standalone checkboxes', async () => {
+  const appSrc = await readUiAppSource();
+  const baseCss = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
+  const modelChecksSrc = extractFunctionSource(appSrc, 'function renderModelCheckboxesHtml(');
+  const esc = (v) => String(v ?? '').replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;').replace(/"/gu, '&quot;');
+  const tr = (k, vars) => `${k}:${vars?.shown}/${vars?.total}`;
+  const renderModelCheckboxesHtml = new Function('esc', 'tr', `${modelChecksSrc}; return renderModelCheckboxesHtml;`)(esc, tr);
+
+  const html = renderModelCheckboxesHtml(
+    ['gemini-4-neon-high', 'very-long-model-id-"quoted"-for-tooltip'],
+    new Set(['gemini-4-neon-high']),
+    { disabled: true },
+  );
+  assert.match(html, /class="model-check is-selected" title="gemini-4-neon-high"/u);
+  assert.match(html, /class="model-check" title="very-long-model-id-&quot;quoted&quot;-for-tooltip"/u);
+  assert.match(html, /class="chk-model" value="gemini-4-neon-high" checked disabled/u);
+  assert.match(html, /<span>very-long-model-id-&quot;quoted&quot;-for-tooltip<\/span>/u);
+
+  assert.match(appSrc, /ev\.target\.closest\('\.model-check'\)\?\.classList\.toggle\('is-selected',\s*Boolean\(ev\.target\.checked\)\);/u);
+
+  assert.match(baseCss, /\[data-id="model-picker-container"\]\s*\{[^}]*container:\s*model-picker\s*\/\s*inline-size/su);
+  assert.match(baseCss, /\.ms-root \.model-picker-list\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)[^}]*grid-auto-rows:\s*38px/su);
+  assert.match(baseCss, /@container model-picker \(inline-size < 820px\)\s*\{\s*\.ms-root \.model-picker-list\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/su);
+  assert.match(baseCss, /@container model-picker \(inline-size < 520px\)\s*\{\s*\.ms-root \.model-picker-list\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/su);
+  assert.match(baseCss, /\.ms-root \.model-picker-list \.model-check > span\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/su);
+  assert.match(baseCss, /\.ms-root \.model-check > span\s*\{[^}]*overflow-wrap:\s*anywhere;/su);
 });

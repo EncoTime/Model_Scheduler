@@ -225,13 +225,14 @@ export function createProvidersTab(ctx) {
         ? `<div class="muted models-truncated-hint">${esc(tr('modelsTruncatedHint', { shown: MAX_SHOWN, total: filteredModels.length }))}</div>`
         : '';
     return `<div class="model-picker-list">${shown
-      .map(
-        (m) => `
-            <label class="model-check">
-              <input type="checkbox" class="chk-model" value="${esc(m)}" ${selectedSet.has(m) ? 'checked' : ''}${disabled ? ' disabled' : ''} />
+      .map((m) => {
+        const checked = selectedSet.has(m);
+        return `
+            <label class="model-check${checked ? ' is-selected' : ''}" title="${esc(m)}">
+              <input type="checkbox" class="chk-model" value="${esc(m)}" ${checked ? 'checked' : ''}${disabled ? ' disabled' : ''} />
               <span>${esc(m)}</span>
-            </label>`,
-      )
+            </label>`;
+      })
       .join('')}</div>${truncNote}`;
   }
 
@@ -1145,6 +1146,7 @@ export function createProvidersTab(ctx) {
   const bindModelCatalogControls = () => {
     byId('model-picker-container')?.addEventListener('change', (ev) => {
       if (!ev.target?.classList?.contains('chk-model')) return;
+      ev.target.closest('.model-check')?.classList.toggle('is-selected', Boolean(ev.target.checked));
       syncModelDraftFromContainer(uiState.selectedProvider, ev.currentTarget);
     });
 

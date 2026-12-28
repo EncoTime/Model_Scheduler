@@ -157,17 +157,28 @@ export async function resolveGcloudExecutable({ env = process.env, platform = pr
   return null;
 }
 
-async function defaultRunGcloud(args, { timeoutMs = 10_000, secrets = [] } = {}) {
-  const executable = await resolveGcloudExecutable();
-  if (!executable) {
-    return { ok: false, stdout: '', stderr: 'gcloud CLI not found', errorCode: 'gcloud_missing' };
-  }
-  const env = buildIsolatedRunnerEnv({
+export function buildGcloudEnv(baseEnv = process.env) {
+  const overrides = {
     CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
     NO_COLOR: '1',
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
-  });
+  };
+  if (baseEnv?.GOOGLE_APPLICATION_CREDENTIALS) {
+    overrides.GOOGLE_APPLICATION_CREDENTIALS = baseEnv.GOOGLE_APPLICATION_CREDENTIALS;
+  }
+  if (baseEnv?.GOOGLE_CLOUD_QUOTA_PROJECT) {
+    overrides.GOOGLE_CLOUD_QUOTA_PROJECT = baseEnv.GOOGLE_CLOUD_QUOTA_PROJECT;
+  }
+  return buildIsolatedRunnerEnv(overrides, baseEnv);
+}
+
+async function defaultRunGcloud(args, { timeoutMs = 15_000, secrets = [] } = {}) {
+  const executable = await resolveGcloudExecutable();
+  if (!executable) {
+    return { ok: false, stdout: '', stderr: 'gcloud CLI not found', errorCode: 'gcloud_missing' };
+  }
+  const env = buildGcloudEnv(process.env);
   const res = await runChildProcess({
     executable,
     args,
@@ -187,7 +198,7 @@ async function defaultRunGcloud(args, { timeoutMs = 10_000, secrets = [] } = {})
 
 async function fetchAdcTokenAndProject({ quotaProject = '', gcloudRunner = null } = {}) {
   const runGcloud = typeof gcloudRunner === 'function' ? gcloudRunner : defaultRunGcloud;
-  const tokRes = await runGcloud(['auth', 'application-default', 'print-access-token'], { timeoutMs: 10_000 });
+  const tokRes = await runGcloud(['auth', 'application-default', 'print-access-token'], { timeoutMs: 15_000 });
   if (!tokRes.ok) {
     if (tokRes.errorCode === 'gcloud_missing') {
       return {
@@ -262,10 +273,12 @@ export async function getAdcDriveStatus({ quotaProject = '', fetchImpl = fetch, 
     }
     accessToken = auth.accessToken;
     const body = new URLSearchParams({ access_token: accessToken }).toString();
+    const timeoutSignal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(10_000) : undefined;
     const res = await fetchImpl('https://oauth2.googleapis.com/tokeninfo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      ...(timeoutSignal ? { signal: timeoutSignal } : {}),
     });
     if (!res.ok) {
       return {

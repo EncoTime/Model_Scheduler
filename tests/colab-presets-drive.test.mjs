@@ -12,8 +12,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import {
   buildColabVmResumableUploadPython,
+  buildGcloudEnv,
   COLAB_DRIVE_LOGIN_CMD,
   ensureDriveOutputFolder,
+  getAdcDriveStatus,
   inferMimeTypeFromPath,
   initiateDriveResumableUpload,
   validateDriveResumableSessionUrl,
@@ -797,6 +799,7 @@ test('packages/ui/src/controller.js imports all 9 modular tab files under packag
   for (const token of [
     'fetchColabDriveStatus',
     'armColabDriveAuthWatch',
+    'ensureColabDriveAuthPolling',
     'stopColabDriveAuthPolling',
     'data-colab-drive-login-cmd="1"',
     'colabDriveAccountLabel',
@@ -804,5 +807,140 @@ test('packages/ui/src/controller.js imports all 9 modular tab files under packag
     'colabDriveQuotaProjectDetected',
   ]) {
     assert.equal(fullUiSrc.includes(token), true, `UI sources missing ${token}`);
+  }
+
+  // Ensure Drive auto-refresh resumes on visibilitychange, uses deferOrRenderForTabs, and preserves watch window
+  const controllerSrc = await readFile(resolve('packages/ui/src/controller.js'), 'utf8');
+  assert.ok(controllerSrc.includes('function ensureColabDriveAuthPolling()'), 'controller.js must define ensureColabDriveAuthPolling()');
+  assert.ok(controllerSrc.includes('stopColabDriveAuthPolling({ resetWindow: false })'), 'controller.js must preserve Drive watch window across document.hidden');
+  assert.ok(controllerSrc.includes('deferOrRenderForTabs([\'colab\'])'), 'fetchColabDriveStatus must defer background renders during form edits');
+  assert.ok(controllerSrc.includes('colabDriveLastFocusCheckAtMs'), 'Drive focus refresh must use independent throttle');
+  const visIdx = controllerSrc.indexOf('addDocListener("visibilitychange"');
+  const visSlice = controllerSrc.slice(visIdx, visIdx + 600);
+  assert.ok(visSlice.includes('ensureColabDriveAuthPolling();'), 'visibilitychange must resume Drive auth polling');
+  assert.ok(colabTabSrc.includes('armColabDriveAuthWatch();'), 'colab files subtab entry must arm Drive auth watch');
+});
+
+test('buildGcloudEnv preserves custom ADC vars and getAdcDriveStatus passes abort signal', async () => {
+  const env = buildGcloudEnv({
+    PATH: '/usr/bin',
+    OPENAI_API_KEY: 'sk-should-strip',
+    GOOGLE_APPLICATION_CREDENTIALS: '/custom/adc.json',
+    GOOGLE_CLOUD_QUOTA_PROJECT: 'my-gcp-project',
+  });
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.GOOGLE_APPLICATION_CREDENTIALS, '/custom/adc.json');
+  assert.equal(env.GOOGLE_CLOUD_QUOTA_PROJECT, 'my-gcp-project');
+
+  let seenSignal = null;
+  const st = await getAdcDriveStatus({
+    gcloudRunner: async (args) => {
+      if (args[2] === 'print-access-token') return { ok: true, stdout: 'ya29.test-token\n', stderr: '' };
+      return { ok: true, stdout: 'my-gcp-project\n', stderr: '' };
+    },
+    fetchImpl: async (_url, init) => {
+      seenSignal = init?.signal || null;
+      return new Response(
+        JSON.stringify({
+          scope: 'openid https://www.googleapis.com/auth/drive.file',
+          email: 'drive-user@example.com',
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  assert.equal(st.ok, true);
+  assert.equal(st.email, 'drive-user@example.com');
+  assert.ok(seenSignal instanceof AbortSignal, 'tokeninfo fetch must pass an AbortSignal timeout');
+});
+
+test('importSafeConfig preserves local Colab settings when importing legacy or empty-Colab backups', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ms-colab-backup-preserve-'));
+  try {
+    const store = new SchedulerStore(dir);
+    await store.init();
+    await store.updateColabMonitor({
+      enabled: true,
+      driveDirectUpload: {
+        enabled: true,
+        quotaProject: 'my-gcp-project',
+        folderId: '1AbCdEfGhIjKlMnOp',
+        folderName: 'CustomOutputs',
+      },
+      presets: [
+        {
+          id: 'keep-me',
+          name: 'Saved Preset',
+          keywords: ['run saved preset'],
+          accelerator: 'L4',
+          lifecycle: 'persistent',
+          sessionName: 'saved-sess',
+          outputMode: 'drive_resumable',
+        },
+      ],
+    });
+
+    // 1. Legacy backup omitting colabMonitor completely preserves everything
+    const legacyBackup = store.exportSafeConfig(PLUGIN_VERSION);
+    delete legacyBackup.config.colabMonitor;
+    const afterLegacy = await store.importSafeConfig(legacyBackup, { currentPluginVersion: PLUGIN_VERSION });
+    assert.equal(afterLegacy.colabMonitor.enabled, true);
+    assert.equal(afterLegacy.colabMonitor.presets.length, 1);
+    assert.equal(afterLegacy.colabMonitor.presets[0].id, 'keep-me');
+    assert.equal(afterLegacy.colabMonitor.driveDirectUpload.enabled, true);
+    assert.equal(afterLegacy.colabMonitor.driveDirectUpload.quotaProject, 'my-gcp-project');
+
+    // 2. Backup with disabled empty colabMonitor preserves local presets and Drive config
+    const emptyColabBackup = store.exportSafeConfig(PLUGIN_VERSION);
+    emptyColabBackup.config.colabMonitor = {
+      enabled: false,
+      authMode: 'oauth2',
+      lowBalanceThreshold: 0,
+      idleWarnMinutes: 15,
+      idleAutoStopMinutes: 0,
+      driveDirectUpload: {
+        enabled: false,
+        quotaProject: '',
+        folderId: '',
+        folderName: 'Model_Scheduler_Colab_Outputs',
+      },
+      presets: [],
+    };
+    const afterEmpty = await store.importSafeConfig(emptyColabBackup, { currentPluginVersion: PLUGIN_VERSION });
+    assert.equal(afterEmpty.colabMonitor.presets.length, 1);
+    assert.equal(afterEmpty.colabMonitor.presets[0].id, 'keep-me');
+    assert.equal(afterEmpty.colabMonitor.driveDirectUpload.enabled, true);
+    assert.equal(afterEmpty.colabMonitor.driveDirectUpload.folderId, '1AbCdEfGhIjKlMnOp');
+
+    // 3. Backup with explicit non-empty presets & active Drive config replaces cleanly
+    const richBackup = store.exportSafeConfig(PLUGIN_VERSION);
+    richBackup.config.colabMonitor = {
+      ...richBackup.config.colabMonitor,
+      enabled: true,
+      driveDirectUpload: {
+        enabled: true,
+        quotaProject: 'next-gcp-project',
+        folderId: '',
+        folderName: 'NextFolder',
+      },
+      presets: [
+        {
+          id: 'new-preset',
+          name: 'Imported Preset',
+          keywords: ['use imported preset'],
+          accelerator: 'A100',
+          lifecycle: 'persistent',
+          sessionName: 'imp-sess',
+          outputMode: 'drive_resumable',
+        },
+      ],
+    };
+    const afterRich = await store.importSafeConfig(richBackup, { currentPluginVersion: PLUGIN_VERSION });
+    assert.equal(afterRich.colabMonitor.presets.length, 1);
+    assert.equal(afterRich.colabMonitor.presets[0].id, 'new-preset');
+    assert.equal(afterRich.colabMonitor.driveDirectUpload.quotaProject, 'next-gcp-project');
+    assert.equal(afterRich.colabMonitor.driveDirectUpload.folderName, 'NextFolder');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

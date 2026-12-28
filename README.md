@@ -50,7 +50,7 @@
 <!-- GITHUB-DSH-ONLY-START -->
 ## DeepSeek Harness Edition
 
-Starting with **v3.0.0**, Model Scheduler ships both **Google Antigravity** and **DeepSeek Harness (`dsh`)** from this single repository and release page.
+Model Scheduler also provides a native plugin for **DeepSeek Harness (`dsh`)**, bringing the same visual routing console, quota dashboard, and optional Google Colab workbench directly inside DeepSeek Harness.
 
 <p align="center">
   <img src="./docs/images/console-dsh-routing-en.png" alt="Model Scheduler Console — DeepSeek Harness" width="100%" />

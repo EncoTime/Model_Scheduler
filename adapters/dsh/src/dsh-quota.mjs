@@ -133,9 +133,9 @@ function normalizeBalanceInfosWallets(balanceInfos = []) {
   return sortWallets([...byCurrency.values()]);
 }
 
-function buildClientMeta({ uiLanguage = 'zh', pluginVersion = '3.0.0' } = {}) {
+function buildClientMeta({ uiLanguage = 'zh', pluginVersion = '3.0.1' } = {}) {
   return {
-    version: String(pluginVersion || '3.0.0'),
+    version: String(pluginVersion || '3.0.1'),
     locale: uiLanguage === 'zh' ? 'zh-CN' : 'en-US',
     timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
   };
@@ -162,7 +162,7 @@ export async function fetchDshAccountQuota({
   deepseekAccount = null,
   deepseekAuth = null,
   uiLanguage = 'zh',
-  pluginVersion = '3.0.0',
+  pluginVersion = '3.0.1',
   fetchImpl = fetch,
   timeoutMs = DSH_QUOTA_TIMEOUT_MS,
 } = {}) {

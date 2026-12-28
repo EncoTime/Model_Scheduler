@@ -2539,6 +2539,39 @@ class SchedulerStore {
       this.config = deepMergeConfig(createDefaultConfig(), validatedConfig);
       // Never import language configuration from backups; always keep local language preference.
       this.config.uiLanguage = previousConfig.uiLanguage;
+      // Preserve local Colab configuration when importing legacy or empty-Colab full backups
+      // so restoring an older snapshot never silently wipes saved presets or Drive settings.
+      const prevColab = previousConfig.colabMonitor;
+      const incomingColab = validatedConfig.colabMonitor;
+      if (incomingColab === undefined && prevColab && typeof prevColab === 'object') {
+        this.config.colabMonitor = normalizeColabMonitor(prevColab);
+      } else if (incomingColab && typeof incomingColab === 'object' && prevColab && typeof prevColab === 'object') {
+        const hasIncomingPresets = Array.isArray(incomingColab.presets) && incomingColab.presets.length > 0;
+        const hasPrevPresets = Array.isArray(prevColab.presets) && prevColab.presets.length > 0;
+        if (!hasIncomingPresets && hasPrevPresets) {
+          this.config.colabMonitor.presets = structuredClone(prevColab.presets);
+        }
+        const prevDrive = prevColab.driveDirectUpload;
+        const prevDriveConfigured = Boolean(
+          prevDrive &&
+            typeof prevDrive === 'object' &&
+            (prevDrive.enabled ||
+              String(prevDrive.quotaProject || '').trim() ||
+              String(prevDrive.folderId || '').trim()),
+        );
+        const incomingDrive = incomingColab.driveDirectUpload;
+        const incomingDriveEmpty =
+          incomingDrive === undefined ||
+          (incomingColab.enabled !== true &&
+            incomingDrive &&
+            typeof incomingDrive === 'object' &&
+            !incomingDrive.enabled &&
+            !String(incomingDrive.quotaProject || '').trim() &&
+            !String(incomingDrive.folderId || '').trim());
+        if (prevDriveConfigured && incomingDriveEmpty) {
+          this.config.colabMonitor.driveDirectUpload = structuredClone(prevDrive);
+        }
+      }
       // Routing/provider definitions may have changed: drop stale provider cooldowns.
       this.providerCooldowns.clear();
       try {

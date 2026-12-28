@@ -106,7 +106,7 @@ function commitOrphanBranch(branch, stageDir, version, { push }) {
   execFileSync('git', ['init', '--initial-branch', branch], { cwd: stageDir, env, stdio: 'inherit' });
   execFileSync('git', ['add', '-A'], { cwd: stageDir, env, stdio: 'inherit' });
   execFileSync('git', ['commit', '-m', `dist(${branch}): export v${version}`], { cwd: stageDir, env, stdio: 'inherit' });
-  execFileSync('git', ['fetch', tmpGit, `${branch}:refs/heads/${branch}`], { cwd: rootDir, env, stdio: 'inherit' });
+  execFileSync('git', ['fetch', '--force', tmpGit, `+${branch}:refs/heads/${branch}`], { cwd: rootDir, env, stdio: 'inherit' });
   if (push) {
     execFileSync('git', ['push', '--force-with-lease', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], {
       cwd: rootDir,
