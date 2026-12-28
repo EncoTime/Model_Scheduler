@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "Multi-model routing, quota monitoring, and console",
+  "open_console": "Open Model Scheduler Console",
+  "refresh": "Refresh",
+  "open_browser": "Open in Browser",
+  "opened_browser": "Opened Model Scheduler console in browser",
+  "mode_label": "Trigger Mode",
+  "offline": "Server offline",
+  "load_failed": "Failed to connect to Model Scheduler service"
+}

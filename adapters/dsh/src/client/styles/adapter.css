@@ -45,6 +45,18 @@
 .ms-root[data-surface="sidebar-right"] .workspace {
   padding-inline: 12px;
 }
+.ms-root[data-surface="sidebar-right"] .colab-session-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+.ms-root[data-surface="sidebar-right"] .colab-session-metrics {
+  width: 100%;
+  justify-content: space-between;
+}
+.ms-root[data-surface="sidebar-right"] .colab-session-metric {
+  flex: 1 1 0;
+  min-width: 0;
+}
 
 /* Standalone slot UI outside .ms-root (plugins page buttons & tool call card) */
 .ms-tool-card {

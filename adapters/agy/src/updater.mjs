@@ -388,7 +388,7 @@ export async function detectInstallChannel({
     };
   }
 
-  return candidate;
+  return listProbeFailed ? { ...candidate, listProbeFailed: true } : candidate;
 }
 
 const CANCEL_BODY_TIMEOUT_MS = 1000;
@@ -1298,6 +1298,14 @@ export class PluginUpdater {
       this.job.log += `当前插件由官方 Antigravity Marketplace（${channel.source}）托管，已跳过自动更新。请在 Plugins → Installed 中更新。\n`;
       return;
     }
+    if (channel.listProbeFailed && !channel.managed) {
+      this.job.state = 'failed';
+      this.job.finishedAt = new Date().toISOString();
+      this.job.restartRequired = false;
+      this.job.log +=
+        'Unable to verify install channel because `agy plugin list` did not respond. Please retry once Antigravity CLI is available.\n';
+      return;
+    }
     if (!(await isPluginRootWritable(this.pluginRoot))) {
       this.job.state = 'failed';
       this.job.finishedAt = new Date().toISOString();
@@ -1410,6 +1418,11 @@ export class PluginUpdater {
         }
 
         // Defense-in-depth: re-validate roots right before any backup/copy/prune mutation
+        if (this.installChannel?.listProbeFailed && !this.installChannel?.managed) {
+          throw new Error(
+            'Unable to verify install channel because `agy plugin list` did not respond. Please retry once Antigravity CLI is available.',
+          );
+        }
         if (this._dataDirOverlapsPluginRoot()) {
           throw new Error(dataDirOverlapMessage(this.pluginRoot, this.store.dataDir));
         }

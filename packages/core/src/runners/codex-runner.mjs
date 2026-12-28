@@ -36,11 +36,25 @@ export function escapeTomlString(value) {
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/gu, '');
 }
 
+function resolveCodexScratchBaseDataDir(dataDir) {
+  if (dataDir) return dataDir;
+  if (process.env.MODEL_SCHEDULER_DATA_DIR) return process.env.MODEL_SCHEDULER_DATA_DIR;
+  if (process.env.PLUGIN_DATA) return process.env.PLUGIN_DATA;
+  if (process.env.CODEX_HOME) return join(process.env.CODEX_HOME, 'plugin_data', 'model-scheduler');
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+}
+
+function buildNativeCodexEnv() {
+  return buildIsolatedRunnerEnv({
+    ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
+    ...(process.env.CODEX_SQLITE_HOME ? { CODEX_SQLITE_HOME: process.env.CODEX_SQLITE_HOME } : {}),
+    MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
+    MODEL_SCHEDULER_DISABLE_HOOKS: '1',
+  });
+}
+
 export async function sweepStaleCodexTmp(dataDir, maxAgeMs = 24 * 60 * 60 * 1000) {
-  const baseDataDir =
-    dataDir ||
-    process.env.MODEL_SCHEDULER_DATA_DIR ||
-    join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  const baseDataDir = resolveCodexScratchBaseDataDir(dataDir);
   const codexScratchBase = join(baseDataDir, '.codex-tmp');
   try {
     const entries = await readdir(codexScratchBase);
@@ -72,6 +86,7 @@ export async function runCodexTask({
   baseUrl,
   wireApi = 'responses',
   apiKey,
+  nativeSubscription = false,
   workspacePath,
   dataDir = '',
   stage,
@@ -81,7 +96,8 @@ export async function runCodexTask({
   signal,
   secrets = [],
 }) {
-  if (!model || !String(model).trim()) {
+  const useNativeSub = Boolean(nativeSubscription && !apiKey);
+  if (!useNativeSub && (!model || !String(model).trim())) {
     return {
       ok: false,
       output: '',
@@ -97,11 +113,13 @@ export async function runCodexTask({
       durationMs: 0,
     };
   }
-  // Codex CLI refuses to create helper binaries when CODEX_HOME is inside os.tmpdir().
-  // Create ephemeral CODEX_HOME under the active ${PLUGIN_DATA}/.codex-tmp and remove it on exit.
-  const rawBaseUrl = String(baseUrl ?? '').trim();
-  const normalizedUrl = rawBaseUrl ? normalizeBaseUrl(rawBaseUrl, 'openai') : 'https://api.openai.com/v1';
-  if (rawBaseUrl && !normalizedUrl) {
+  const rawBaseUrl = useNativeSub ? '' : String(baseUrl ?? '').trim();
+  const normalizedUrl = useNativeSub
+    ? ''
+    : rawBaseUrl
+      ? normalizeBaseUrl(rawBaseUrl, 'openai')
+      : 'https://api.openai.com/v1';
+  if (!useNativeSub && rawBaseUrl && !normalizedUrl) {
     return {
       ok: false,
       output: '',
@@ -117,69 +135,89 @@ export async function runCodexTask({
       durationMs: 0,
     };
   }
-  const baseDataDir =
-    dataDir ||
-    process.env.MODEL_SCHEDULER_DATA_DIR ||
-    join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  // Codex CLI refuses to create helper binaries when CODEX_HOME is inside os.tmpdir().
+  // Create ephemeral scratch dir under the active ${PLUGIN_DATA}/.codex-tmp and remove it on exit.
+  const baseDataDir = resolveCodexScratchBaseDataDir(dataDir);
   const codexScratchBase = join(baseDataDir, '.codex-tmp');
   await mkdir(codexScratchBase, { recursive: true, mode: 0o700 });
   const tempHome = await mkdtemp(join(codexScratchBase, 'run-'));
   const lastMsgFile = join(tempHome, 'last-message.txt');
   try {
-    const trimmedModel = String(model).trim();
-    // Modern Codex CLI (v0.178+) removed `wire_api = "chat"` and `disable_response_storage`
-    // (it natively sends `store: false`), and `model_catalog_url` expects a Codex-native
-    // catalog schema rather than standard OpenAI `/v1/models` (which causes startup errors).
-    const wire = 'responses';
-    const tomlLines = [
-      `model = "${escapeTomlString(trimmedModel)}"`,
-      'model_provider = "model_scheduler"',
-      'approval_policy = "never"',
-    ];
+    const trimmedModel = String(model ?? '').trim();
     const normEffort = String(effort ?? '').trim().toLowerCase();
-    if (normEffort) {
-      // Legacy o1/o3/o4 models only support low/medium/high; modern Codex models (gpt-5.4+, gpt-6+, etc.)
-      // natively accept none/minimal/low/medium/high/xhigh/max in Codex CLI v0.178+.
-      let codexEffort = normEffort;
+    let codexEffort = normEffort;
+    if (codexEffort) {
       if (/^(?:o1|o3|o4)(?:-|$)/iu.test(trimmedModel)) {
         if (codexEffort === 'max' || codexEffort === 'xhigh') codexEffort = 'high';
         else if (codexEffort === 'none') codexEffort = 'low';
       } else if (codexEffort === 'max') {
         codexEffort = 'xhigh';
       }
-      tomlLines.push(`model_reasoning_effort = "${escapeTomlString(codexEffort)}"`);
     }
-    tomlLines.push(
-      '',
-      '[model_providers.model_scheduler]',
-      'name = "Model Scheduler Gateway"',
-      `base_url = "${escapeTomlString(normalizedUrl)}"`,
-      `wire_api = "${wire}"`,
-      'env_key = "CODEX_API_KEY"',
-      '',
-    );
-    const toml = tomlLines.join('\n');
-
-    await writeFile(join(tempHome, 'config.toml'), toml, { encoding: 'utf8', mode: 0o600 });
-
-    const env = buildIsolatedRunnerEnv({
-      CODEX_HOME: tempHome,
-      CODEX_API_KEY: apiKey,
-      MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
-    });
 
     const effectiveSandbox = sandbox || (stage === 'plan' ? 'read-only' : 'workspace-write');
-    const args = [
-      'exec',
-      '--skip-git-repo-check',
-      '--ephemeral',
-      '--sandbox',
-      effectiveSandbox,
-      '--json',
-      '-o',
-      lastMsgFile,
-      '-',
-    ];
+    let args;
+    let env;
+    if (useNativeSub) {
+      args = [
+        'exec',
+        '--skip-git-repo-check',
+        '--ephemeral',
+        '-c',
+        'approval_policy="never"',
+        ...(trimmedModel ? ['-m', trimmedModel] : []),
+        ...(codexEffort ? ['-c', `model_reasoning_effort="${escapeTomlString(codexEffort)}"`] : []),
+        '--sandbox',
+        effectiveSandbox,
+        '--json',
+        '-o',
+        lastMsgFile,
+        '-',
+      ];
+      env = buildNativeCodexEnv();
+    } else {
+      // Modern Codex CLI (v0.178+) removed `wire_api = "chat"` and `disable_response_storage`
+      // (it natively sends `store: false`), and `model_catalog_url` expects a Codex-native
+      // catalog schema rather than standard OpenAI `/v1/models` (which causes startup errors).
+      const wire = 'responses';
+      const tomlLines = [
+        `model = "${escapeTomlString(trimmedModel)}"`,
+        'model_provider = "model_scheduler"',
+        'approval_policy = "never"',
+      ];
+      if (codexEffort) {
+        tomlLines.push(`model_reasoning_effort = "${escapeTomlString(codexEffort)}"`);
+      }
+      tomlLines.push(
+        '',
+        '[model_providers.model_scheduler]',
+        'name = "Model Scheduler Gateway"',
+        `base_url = "${escapeTomlString(normalizedUrl)}"`,
+        `wire_api = "${wire}"`,
+        'env_key = "CODEX_API_KEY"',
+        '',
+      );
+      const toml = tomlLines.join('\n');
+      await writeFile(join(tempHome, 'config.toml'), toml, { encoding: 'utf8', mode: 0o600 });
+
+      env = buildIsolatedRunnerEnv({
+        CODEX_HOME: tempHome,
+        CODEX_API_KEY: apiKey,
+        MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
+        MODEL_SCHEDULER_DISABLE_HOOKS: '1',
+      });
+      args = [
+        'exec',
+        '--skip-git-repo-check',
+        '--ephemeral',
+        '--sandbox',
+        effectiveSandbox,
+        '--json',
+        '-o',
+        lastMsgFile,
+        '-',
+      ];
+    }
 
     const allSecrets = [...(Array.isArray(secrets) ? secrets : []), apiKey].filter(Boolean);
     const { timeoutMs, idleTimeoutMs } = resolveChildTimeoutBudget({ timeoutSec, stage, streaming: true });
@@ -423,4 +461,73 @@ export function parseCodexNdjson(stdout) {
     }
   }
   return { text: chunks.join('\n').trim(), hasJson, usage, error: terminalErr };
+}
+
+export function parseCodexModelsJson(rawText) {
+  const text = String(rawText ?? '').trim();
+  if (!text) return [];
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(parsed?.models) ? parsed.models : Array.isArray(parsed) ? parsed : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.visibility && String(item.visibility).toLowerCase() === 'hide') continue;
+    const slug = String(item.slug || item.id || '').trim();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(slug);
+  }
+  return out;
+}
+
+export async function fetchCodexModelsFromCli(cliManager, { timeoutMs = 15_000 } = {}) {
+  const cliInfo = await cliManager?.resolveExecutable?.('codex');
+  if (!cliInfo?.executable) {
+    return {
+      ok: false,
+      models: [],
+      latencyMs: 0,
+      source: 'codex-cli',
+      error: 'Official Codex CLI is not installed. Install it in CLI Tools.',
+    };
+  }
+  const res = await runChildProcess({
+    executable: cliInfo.executable,
+    args: ['debug', 'models'],
+    timeoutMs,
+    idleTimeoutMs: timeoutMs,
+    env: buildNativeCodexEnv(),
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      models: [],
+      latencyMs: res.durationMs || 0,
+      source: 'codex-cli',
+      error: res.error || res.stderr?.trim() || 'Failed to read models from Codex CLI.',
+    };
+  }
+  const models = parseCodexModelsJson(res.stdout);
+  if (models.length === 0) {
+    return {
+      ok: false,
+      models: [],
+      latencyMs: res.durationMs || 0,
+      source: 'codex-cli',
+      error: 'Codex CLI returned an empty model catalog.',
+    };
+  }
+  return {
+    ok: true,
+    models,
+    latencyMs: res.durationMs || 0,
+    source: 'codex-cli',
+    error: '',
+  };
 }

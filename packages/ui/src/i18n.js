@@ -238,7 +238,7 @@ export function createI18n({
     if (text.includes('Another update is already running') || text.includes('另一个更新任务正在进行中')) {
       return t(lang, 'errUpdaterLockBusy');
     }
-    if (text.includes('Custom providers cannot bind the built-in opencode')) {
+    if (/Custom providers cannot bind the (?:built-in|official) opencode/iu.test(text)) {
       return t(lang, 'errCustomOpencodeDisallowed');
     }
     if (text === 'System Access Token is too short.') return t(lang, 'errSystemTokenTooShort');
@@ -255,6 +255,10 @@ export function createI18n({
     }
     if (text === 'OpenCode Go is a single official subscription channel and cannot be added more than once.') {
       return t(lang, 'errOpencodeDuplicate');
+    }
+    const subDupMatch = /^(.+) is a single official subscription channel and cannot be added more than once\.?$/u.exec(text);
+    if (subDupMatch) {
+      return t(lang, 'errSubChannelDuplicate', { name: subDupMatch[1] });
     }
     const maxKeysMatch = /^Each provider supports at most (\d+) API keys\.?$/u.exec(text);
     if (maxKeysMatch) return t(lang, 'errMaxKeysPerProvider', { max: maxKeysMatch[1] });
@@ -287,6 +291,13 @@ export function createI18n({
     if (dupIdMatch) {
       return t(lang, 'errColabDupPresetId', { id: dupIdMatch[1] });
     }
+    if (text === 'No GitHub release published yet.') return t(lang, 'errUpdaterNotPublished');
+    const enUpToDate = /^Up to date \(v?([0-9A-Za-z._+-]+)\)\.?$/u.exec(text);
+    if (enUpToDate) return t(lang, 'errUpdaterUpToDate', { ver: enUpToDate[1] });
+    const enNewVer = /^New version v?([0-9A-Za-z._+-]+) available\b/u.exec(text);
+    if (enNewVer) return t(lang, 'errUpdaterAvailable', { ver: enNewVer[1] });
+    const enHttp = /^HTTP (\d+) while checking /u.exec(text);
+    if (enHttp) return lang === 'zh' ? `GitHub API 返回 HTTP ${enHttp[1]}` : `GitHub API HTTP ${enHttp[1]}`;
     if (lang === 'zh') return text;
 
     if (text === '配置导入成功') return t(lang, 'toastImportOk');

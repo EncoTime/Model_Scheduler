@@ -660,10 +660,6 @@ export function createProvidersTab(ctx) {
     });
   });
 
-  panelRoot.querySelectorAll('[data-open-ext]').forEach((btn) => {
-    btn.addEventListener('click', () => openExternalUrl(btn.dataset.openExt));
-  });
-
   panelRoot.querySelectorAll('[data-copy-baseurl]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const input = byId(btn.dataset.copyBaseurl || '');

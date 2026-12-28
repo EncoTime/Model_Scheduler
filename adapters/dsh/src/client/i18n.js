@@ -33,6 +33,9 @@ const i18n = createI18n({
     la: laOverlay,
   },
   beforeEnglishRules: ({ lang, text, t }) => {
+    if (text.includes('Custom providers cannot bind the built-in dsh CLI')) {
+      return t(lang, 'errCustomCannotBindDsh');
+    }
     if (text.includes('Custom providers cannot bind the official Antigravity subscription CLI')) {
       return t(lang, 'errCustomCannotBindAgy');
     }
@@ -46,7 +49,7 @@ const i18n = createI18n({
     return undefined;
   },
   afterTranslate: ({ lang, text, t }) => {
-    if (text.includes('DeepSeek Harness 为内置唯一渠道') || text.includes('Antigravity 为内置唯一渠道')) {
+    if (text.includes('DeepSeek Harness 为内置唯一渠道')) {
       return t(lang, 'errAgyBuiltinSingle');
     }
     return undefined;

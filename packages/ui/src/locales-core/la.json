@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "Configuratio Colab servata est",
   "toastColabPresetDeleted": "Configuratio Colab deleta est",
   "colabIdleBadge": "Otiosa {min}m",
+  "colabSessionUptimeLabel": "Tempus activum",
+  "colabSessionObservedUptimeLabel": "Observatum",
+  "colabSessionConsumedLabel": "Consumptum",
+  "colabSessionSharedBilling": "Commune pret.",
+  "colabSessionStartedAtTip": "Creatum {time} (ex diario colab)",
+  "colabSessionObservedTip": "Observatum ab {time}",
+  "colabSessionConsumedEstTip": "Aestimatum ex rate {rate} CU/hr",
+  "colabSessionConsumedSharedTip": "Plures sessiones ratem {rate} CU/hr partiuntur",
   "colabStopInspecting": "Discus temporarius inspicitur...",
   "colabStopLargeWeightWarn": "Circiter {gb} GB ponderum in disco temporario delebuntur.",
   "colabStopRecentOutputsWarn": "{count} fructus recentes inventi sunt; confirma antequam sistas.",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "Importatum: {added} additae, {updated} renovatae",
   "colabDriveAccountLabel": "Ratio Google Drive",
   "colabDriveSeparateAccountHint": "Alia ratio Google a Colab separatim adhiberi potest (serva Colab in \"OAuth2\").",
-  "colabDriveQuotaProjectDetected": "Proiectum detectum: {project}"
+  "colabDriveQuotaProjectDetected": "Proiectum detectum: {project}",
+  "errSubChannelDuplicate": "{name} est canalis subscriptionis officialis unicus nec iterum addi potest"
 }

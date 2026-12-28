@@ -31,9 +31,11 @@ function parseArgs(argv) {
 }
 
 function loadConfig(dataDirOverride, defaultDataDirs = []) {
-  const candidates = [dataDirOverride, ...(Array.isArray(defaultDataDirs) ? defaultDataDirs : [])].filter(Boolean);
+  const candidates = [dataDirOverride, ...(Array.isArray(defaultDataDirs) ? defaultDataDirs : [])]
+    .map((dir) => String(dir || '').trim())
+    .filter(Boolean);
   for (const dir of candidates) {
-    const cfgPath = join(String(dir), 'config.json');
+    const cfgPath = join(dir, 'config.json');
     if (!existsSync(cfgPath)) continue;
     try {
       return JSON.parse(readFileSync(cfgPath, 'utf8'));
@@ -55,7 +57,8 @@ export async function runColabDriveCli({
     process.stdout.write(
       `${JSON.stringify({ ok: false, errorCode: 'invalid_input', error: 'Usage: colab-drive-upload.mjs --session <name> --remote-path <path> [--name <filename>] [--folder-id <id>] [--folder-name <name>] [--quota-project <id>] [--auth-mode <oauth2|adc>] [--timeout-sec <sec>]' })}\n`,
     );
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const cfg = loadConfig(args['data-dir'], defaultDataDirs);
@@ -85,5 +88,5 @@ export async function runColabDriveCli({
   });
 
   process.stdout.write(`${JSON.stringify(res)}\n`);
-  process.exit(res.ok ? 0 : 1);
+  process.exitCode = res.ok ? 0 : 1;
 }

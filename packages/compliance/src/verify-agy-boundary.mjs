@@ -4,13 +4,27 @@
  * ZERO internal host RPC references, and ZERO machine-local absolute paths.
  */
 
+import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isSameEntryPath } from '#core/runners/base.mjs';
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.yml', '.yaml']);
+
+const REQUIRED_AGY_FILES = Object.freeze([
+  'plugin.json',
+  'mcp_config.json',
+  'hooks.json',
+  'server/index.mjs',
+  'ui/app.html',
+  'scripts/trigger-hook.mjs',
+  'scripts/colab-drive-upload.mjs',
+  'skills/tri-model-workflow/SKILL.md',
+]);
 
 export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   // DSH-only direct main-chat takeover & host internals (05-spec A1/A2/A5)
@@ -24,6 +38,15 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'dsh-plugin-manager-update', pattern: /pluginManager\.updateBundle/u },
   { id: 'dsh-css-token', pattern: /--dsw-alias-/u },
   { id: 'dsh-module-loader', pattern: /window\.__ModuleLoader__/u },
+  // OpenCode-only adapter & runtime internals
+  { id: 'opencode-package-name', pattern: /opencode-model-scheduler/u },
+  { id: 'opencode-backup-format', pattern: /model-scheduler-opencode-backup/u },
+  { id: 'opencode-plugin-sdk', pattern: /@opencode\/plugin/u },
+  { id: 'opencode-data-dir-env', pattern: /MODEL_SCHEDULER_OPENCODE_DATA_DIR/u },
+  // Codex-only adapter & runtime internals
+  { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
+  { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
+  { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
   // Restricted internal Antigravity host RPCs
   { id: 'agy-internal-jetbox', pattern: /\bJetboxWriteState\b/u },
   { id: 'agy-internal-refresh-mcp', pattern: /\bRefreshMcpServers\b/u },
@@ -51,8 +74,17 @@ async function collectTextFiles(dir, out = []) {
 export async function verifyAgyBoundary({
   distPluginDir = join(repoRoot, 'dist', 'plugin'),
 } = {}) {
+  if (!existsSync(distPluginDir)) {
+    throw new Error(`AGY dist directory not found: ${distPluginDir}`);
+  }
   const files = await collectTextFiles(distPluginDir);
   const violations = [];
+
+  for (const relReq of REQUIRED_AGY_FILES) {
+    if (!existsSync(join(distPluginDir, relReq))) {
+      violations.push(`${relReq} is missing`);
+    }
+  }
 
   for (const file of files) {
     const content = await readFile(file, 'utf8');
@@ -71,7 +103,7 @@ export async function verifyAgyBoundary({
   return { ok: true, scannedFiles: files.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isSameEntryPath(import.meta.url, process.argv[1])) {
   const dir = process.argv[2] ? resolve(process.argv[2]) : undefined;
   const res = await verifyAgyBoundary(dir ? { distPluginDir: dir } : {});
   console.log(`AGY boundary OK (${res.scannedFiles} files scanned, 0 violations)`);

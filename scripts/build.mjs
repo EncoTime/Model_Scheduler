@@ -106,6 +106,15 @@ async function validateVersionParity() {
     }
   }
 
+  const bugTplPath = join(rootDir, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml');
+  if (existsSync(bugTplPath)) {
+    const bugTpl = await readFile(bugTplPath, 'utf8');
+    const tplVer = /placeholder:\s*e\.g\.\s*v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/u.exec(bugTpl)?.[1] || '';
+    if (tplVer !== expected) {
+      mismatches.push(`.github/ISSUE_TEMPLATE/bug_report.yml (${tplVer || 'missing'})`);
+    }
+  }
+
   if (mismatches.length > 0) {
     throw new Error(`Version parity check failed (package.json=${expected}): ${mismatches.join(', ')}`);
   }
@@ -202,6 +211,7 @@ async function copyPluginAssets() {
   const rawReadme = await readFile(join(rootDir, 'README.md'), 'utf8');
   const pluginReadme = rawReadme
     .replace(/<!--\s*GITHUB-DSH-ONLY-START\s*-->[\s\S]*?<!--\s*GITHUB-DSH-ONLY-END\s*-->\r?\n?/gu, '')
+    .replace(/<!--\s*GITHUB-ONLY-START\s*-->[\s\S]*?<!--\s*GITHUB-ONLY-END\s*-->\r?\n?/gu, '')
     .replace(/\.\/plugin\/assets\//gu, './assets/')
     .replace(/\.\/docs\/images\//gu, 'https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/docs/images/')
     .replace(/\r?\n<p align="center">\r?\n\s*<strong>English<\/strong>[^\n]*README\.zh-CN\.md[^\n]*\r?\n<\/p>\r?\n/u, '\n')
@@ -342,7 +352,18 @@ async function packReleaseAssets() {
   }
   const sha256 = createHash('sha256').update(zipBuf).digest('hex');
   const sumsPath = join(distDir, 'SHA256SUMS.txt');
-  await writeFile(sumsPath, `${sha256}  ${zipName}\n`, 'utf8');
+  const lines = [];
+  if (existsSync(sumsPath)) {
+    const prev = await readFile(sumsPath, 'utf8').catch(() => '');
+    for (const line of prev.split(/\r?\n/u)) {
+      const m = /^([0-9a-fA-F]{64})\s+\*?(\S+)$/.exec(line.trim());
+      if (m && m[2] !== zipName && existsSync(join(distDir, m[2]))) {
+        lines.push(`${m[1].toLowerCase()}  ${m[2]}`);
+      }
+    }
+  }
+  lines.unshift(`${sha256}  ${zipName}`);
+  await writeFile(sumsPath, `${lines.join('\n')}\n`, 'utf8');
   console.log(`Packed GitHub Release asset -> ${zipPath} (${(zipBuf.length / 1024).toFixed(1)} KiB)`);
   console.log(`  SHA-256: ${sha256}`);
 }

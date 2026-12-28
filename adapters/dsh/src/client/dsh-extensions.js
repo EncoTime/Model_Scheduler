@@ -7,7 +7,7 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.0.1';
+export const FALLBACK_VERSION = '3.0.2';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
@@ -163,7 +163,7 @@ export function createDshExtensions(api) {
     getCustomSlotStatusBadge(slot, stage, provider, data, helpers) {
       if (stage !== 'direct' || provider.kind !== 'subscription') return null;
       const { isKeyUsableUi, tr: tFn, esc: eFn } = helpers;
-      const cliId = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : 'agy';
+      const cliId = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : provider.cli === 'codex' ? 'codex' : 'agy';
       if (cliId === 'agy') {
         const label = tFn('directAgyUnsupportedBadge');
         return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };

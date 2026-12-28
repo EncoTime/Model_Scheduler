@@ -56,5 +56,6 @@
   "toastWorkflowEnabled": "세부 계획 및 구현 워크플로가 활성화되었습니다",
   "toastWorkflowDisabled": "세부 계획 및 구현이 꺼지고 장애 조치만 활성화되었습니다",
   "triggersWorkflowDisabledNotice": "세부 계획 및 구현이 꺼져 있어 트리거 규칙이 비활성 상태입니다. 다시 켜면 복원됩니다.",
-  "gotoRouting": "라우팅 및 할당량으로 →"
+  "gotoRouting": "라우팅 및 할당량으로 →",
+  "errCustomCannotBindDsh": "사용자 지정 채널은 내장 DeepSeek Harness CLI를 연결할 수 없습니다"
 }

@@ -30,10 +30,12 @@ import {
 } from '#core/colab-quota.mjs';
 import {
   ColabIdleTracker,
+  ColabOverviewCache,
   createColabRuntime,
   deleteColabFile,
   execColabCode,
   getColabRuntimeUrl,
+  getColabSessionCreatedAt,
   getColabWhoami,
   inspectColabRuntimeBeforeStop,
   listColabFiles,
@@ -67,7 +69,7 @@ import {
 import { PROVIDER_TEMPLATES, WIRE_API_OPTIONS } from '#core/provider-templates.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
 import { ModelRouter } from '#core/router.mjs';
-import { killAllActiveChildren } from '#core/runners/base.mjs';
+import { isSameEntryPath, killAllActiveChildren } from '#core/runners/base.mjs';
 import { fetchAgyModelsFromCli, fetchAgyUsageFromCli, sweepStaleAgyTmp } from '#core/runners/agy-runner.mjs';
 import { sweepStaleCodexTmp } from '#core/runners/codex-runner.mjs';
 import { sweepStaleDshTmp } from '#core/runners/dsh-runner.mjs';
@@ -81,7 +83,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.0.1';
+export const PLUGIN_VERSION = '3.0.2';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -166,33 +168,7 @@ function enqueueSkillSyncTask(skillPath, task) {
   return run;
 }
 
-export function isSameEntryPath(moduleUrl, argv1, platform = process.platform) {
-  if (!argv1) return false;
-  const normalize = (p) => {
-    if (platform === 'win32') {
-      const cleaned = p.replace(/^\/([a-zA-Z]:)/u, '$1');
-      const abs = win32.resolve(cleaned);
-      let real = abs;
-      if (process.platform === 'win32') {
-        try {
-          real = realpathSync(abs);
-        } catch {
-          // keep resolved path
-        }
-      }
-      return real.replace(/\//gu, '\\').toLowerCase();
-    }
-    const abs = resolve(p);
-    let real = abs;
-    try {
-      real = realpathSync(abs);
-    } catch {
-      // keep resolved path
-    }
-    return real;
-  };
-  return normalize(fileURLToPath(moduleUrl)) === normalize(argv1);
-}
+export { isSameEntryPath };
 
 export function resolveEffectiveConversationId(explicitId, extra) {
   const candidates = [
@@ -329,6 +305,14 @@ export async function createSchedulerServer({
   };
   const getColabAuthMode = () => (store.config.colabMonitor?.authMode === 'adc' ? 'adc' : 'oauth2');
   const colabIdleTracker = new ColabIdleTracker();
+  const colabOverviewCache = new ColabOverviewCache({
+    listSessions: () => listColabSessions(cliManager, { authMode: getColabAuthMode(), secrets: store.getAllSecretValues() }),
+    getWhoami: () => getColabWhoami(cliManager, { authMode: getColabAuthMode(), secrets: store.getAllSecretValues() }),
+    getSessionCreatedAt: (session) =>
+      getColabSessionCreatedAt(cliManager, { session, authMode: getColabAuthMode(), secrets: store.getAllSecretValues() }),
+    initialSnapshot: providerBalanceCache.getExtraQuotaSnapshot('colabOverview'),
+    onUpdate: (snap) => providerBalanceCache.setExtraQuotaSnapshot('colabOverview', snap),
+  });
   const opencodeEffortsCache = new OpencodeModelEffortsCache();
   const effectivePluginRoot = pluginRoot || resolvePluginRoot();
   const router = new ModelRouter({ store, cliManager, agyQuotaCache, opencodeEffortsCache, logger, pluginVersion: PLUGIN_VERSION });
@@ -557,6 +541,7 @@ export async function createSchedulerServer({
       agyQuota: agyQuotaCache.getCached(),
       opencodeQuota: opencodeQuotaCache.getCached(),
       colabQuota: colabQuotaCache.getCached(),
+      colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
       providerQuotas: providerBalanceCache.getAll(),
       updaterStatus: updater.getState(),
       ...(includeLoggingMeta === false ? {} : { loggingMeta: await getLoggingMetaCached() }),
@@ -1736,6 +1721,7 @@ export async function createSchedulerServer({
         if (colabMonitor.authMode !== prevAuthMode) {
           colabQuotaCache.clear();
           colabIdleTracker.clearAll();
+          colabOverviewCache.clearAll();
           await providerBalanceCache.flush().catch(() => {});
         }
         logger.info('plugin', 'config.colab_monitor', 'Updated Google Colab monitor settings', {
@@ -1748,6 +1734,7 @@ export async function createSchedulerServer({
           ok: true,
           config: store.getConfig(),
           colabQuota: colabQuotaCache.getCached(),
+      colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
         });
       } catch (err) {
         return errResult(safeShortMessage(err?.message || String(err), store.getAllSecretValues()));
@@ -1775,16 +1762,18 @@ export async function createSchedulerServer({
           store.config.failover?.agyUsageCacheSec || DEFAULT_COLAB_QUOTA_TTL_SEC,
         );
         const prevFetchedAt = colabQuotaCache.getCached()?.fetchedAt || '';
-        let [colabQuota, sessionsRes, whoamiRes] = await Promise.all([
+        let [colabQuota, overviewRes] = await Promise.all([
           colabQuotaCache.getQuota({ ttlSec, forceRefresh: Boolean(forceRefresh) }),
-          listColabSessions(cliManager, { authMode, secrets }),
-          getColabWhoami(cliManager, { authMode, secrets }),
+          colabOverviewCache.getOverview({
+            forceRefresh: Boolean(forceRefresh),
+            colabQuota: colabQuotaCache.getCached(),
+          }),
         ]);
         const authFailureDetected =
-          sessionsRes.errorCode === 'not_logged_in' ||
-          sessionsRes.errorCode === 'auth_failed' ||
-          whoamiRes.errorCode === 'not_logged_in' ||
-          whoamiRes.errorCode === 'auth_failed';
+          overviewRes.sessionsErrorCode === 'not_logged_in' ||
+          overviewRes.sessionsErrorCode === 'auth_failed' ||
+          overviewRes.whoami?.errorCode === 'not_logged_in' ||
+          overviewRes.whoami?.errorCode === 'auth_failed';
         if (!forceRefresh && colabQuota?.ok && authFailureDetected) {
           colabQuota = await colabQuotaCache.getQuota({
             ttlSec,
@@ -1793,10 +1782,12 @@ export async function createSchedulerServer({
           });
         }
         const fetchedFresh = Boolean(colabQuota?.fetchedAt && colabQuota.fetchedAt !== prevFetchedAt);
-        let finalSessions = sessionsRes.ok ? sessionsRes.sessions : [];
+        let finalSessions = overviewRes.sessionsOk
+          ? colabOverviewCache.recomputeWithQuota(overviewRes.sessions, colabQuota)
+          : [];
         const autoStoppedSessions = [];
-        if (sessionsRes.ok) {
-          const obs = colabIdleTracker.observe(sessionsRes.sessions, {
+        if (overviewRes.sessionsOk) {
+          const obs = colabIdleTracker.observe(finalSessions, {
             idleWarnMinutes: store.config.colabMonitor?.idleWarnMinutes ?? 15,
             idleAutoStopMinutes: store.config.colabMonitor?.idleAutoStopMinutes ?? 0,
           });
@@ -1818,17 +1809,22 @@ export async function createSchedulerServer({
               }
             }
             if (autoStoppedSessions.length > 0) {
-              const [refreshedSessions, refreshedQuota] = await Promise.all([
-                listColabSessions(cliManager, { authMode, secrets }),
+              colabOverviewCache.invalidateSessions();
+              const [refreshedQuota, refreshedOverview] = await Promise.all([
                 colabQuotaCache.getQuota({ ttlSec, forceRefresh: true, bypassBurstGuard: true }),
+                colabOverviewCache.getOverview({ forceRefresh: true, bypassBurstGuard: true, colabQuota }),
               ]);
-              if (refreshedSessions.ok) {
-                finalSessions = colabIdleTracker.observe(refreshedSessions.sessions, {
-                  idleWarnMinutes: store.config.colabMonitor?.idleWarnMinutes ?? 15,
-                  idleAutoStopMinutes: store.config.colabMonitor?.idleAutoStopMinutes ?? 0,
-                }).sessions;
-              }
               colabQuota = refreshedQuota;
+              if (refreshedOverview.sessionsOk) {
+                finalSessions = colabIdleTracker.observe(
+                  colabOverviewCache.recomputeWithQuota(refreshedOverview.sessions, colabQuota),
+                  {
+                    idleWarnMinutes: store.config.colabMonitor?.idleWarnMinutes ?? 15,
+                    idleAutoStopMinutes: store.config.colabMonitor?.idleAutoStopMinutes ?? 0,
+                  },
+                ).sessions;
+              }
+              overviewRes = refreshedOverview;
             }
           }
         }
@@ -1841,10 +1837,10 @@ export async function createSchedulerServer({
         return okResult('Colab overview refreshed', {
           colabQuota,
           sessions: finalSessions,
-          sessionsOk: sessionsRes.ok,
-          sessionsError: sessionsRes.error || '',
-          sessionsErrorCode: sessionsRes.errorCode || '',
-          whoami: whoamiRes,
+          sessionsOk: overviewRes.sessionsOk,
+          sessionsError: overviewRes.sessionsError || '',
+          sessionsErrorCode: overviewRes.sessionsErrorCode || '',
+          whoami: overviewRes.whoami,
           autoStoppedSessions,
           fetchedFresh,
           refreshError,
@@ -1897,10 +1893,14 @@ export async function createSchedulerServer({
             attempts: res.attempts,
           });
         }
-        const [sessionsRes, colabQuota] = await Promise.all([
-          listColabSessions(cliManager, { authMode, secrets }),
+        colabOverviewCache.invalidateSessions();
+        const [colabQuota, overviewRes] = await Promise.all([
           colabQuotaCache.getQuota({ ttlSec: 120, forceRefresh: true }),
+          colabOverviewCache.getOverview({ forceRefresh: true, bypassBurstGuard: true, colabQuota: colabQuotaCache.getCached() }),
         ]);
+        const sessions = overviewRes.sessionsOk
+          ? colabOverviewCache.recomputeWithQuota(overviewRes.sessions, colabQuota)
+          : [];
         return okResult(res.message || 'Runtime created.', {
           ok: true,
           message: res.message,
@@ -1908,8 +1908,8 @@ export async function createSchedulerServer({
           selectedHighMem: res.selectedHighMem,
           fellBack: res.fellBack,
           attempts: res.attempts,
-          sessions: sessionsRes.ok ? sessionsRes.sessions : [],
-          sessionsOk: sessionsRes.ok,
+          sessions,
+          sessionsOk: overviewRes.sessionsOk,
           colabQuota,
         });
       } catch (err) {
@@ -1936,15 +1936,19 @@ export async function createSchedulerServer({
         const secrets = store.getAllSecretValues();
         const res = await stopColabRuntime(cliManager, { target, all: Boolean(all), authMode, secrets });
         if (!res.ok) return errResult(res.error || 'Failed to stop Colab runtime.', { errorCode: res.errorCode });
-        const [sessionsRes, colabQuota] = await Promise.all([
-          listColabSessions(cliManager, { authMode, secrets }),
+        colabOverviewCache.invalidateSessions();
+        const [colabQuota, overviewRes] = await Promise.all([
           colabQuotaCache.getQuota({ ttlSec: 120, forceRefresh: true }),
+          colabOverviewCache.getOverview({ forceRefresh: true, bypassBurstGuard: true, colabQuota: colabQuotaCache.getCached() }),
         ]);
+        const sessions = overviewRes.sessionsOk
+          ? colabOverviewCache.recomputeWithQuota(overviewRes.sessions, colabQuota)
+          : [];
         return okResult(res.message || 'Runtime stopped.', {
           ok: true,
           message: res.message,
-          sessions: sessionsRes.ok ? sessionsRes.sessions : [],
-          sessionsOk: sessionsRes.ok,
+          sessions,
+          sessionsOk: overviewRes.sessionsOk,
           colabQuota,
         });
       } catch (err) {
@@ -2024,6 +2028,8 @@ export async function createSchedulerServer({
         });
         if (!res.ok) return errResult(res.error || 'Failed to sign out.', { errorCode: res.errorCode });
         colabQuotaCache.clear();
+        colabIdleTracker.clearAll();
+        colabOverviewCache.clearAll();
         const colabQuota = await colabQuotaCache.getQuota({
           ttlSec: DEFAULT_COLAB_QUOTA_TTL_SEC,
           forceRefresh: true,
@@ -2467,6 +2473,8 @@ export async function createSchedulerServer({
       providerBalanceCache.clear();
       opencodeQuotaCache.clear();
       colabQuotaCache.clear();
+      colabIdleTracker.clearAll();
+      colabOverviewCache.clearAll();
       agyQuotaCache.clear?.();
       const nextPreferHomebrew = config.preferHomebrew !== false;
       for (const cliId of Object.keys(CLI_SPECS || {})) {
@@ -2518,6 +2526,7 @@ export async function createSchedulerServer({
         agyQuota: agyQuotaCache.getCached(),
         opencodeQuota: opencodeQuotaCache.getCached(),
         colabQuota: colabQuotaCache.getCached(),
+      colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
         providerQuotas: providerBalanceCache.getAll(),
         updaterStatus: updater.getState(),
         loggingMeta: await getLoggingMetaCached(),
@@ -3201,6 +3210,8 @@ export async function createSchedulerServer({
         await store.setCliPath(cliId, check.path);
         if (cliId === 'colab') {
           colabQuotaCache.clear();
+          colabIdleTracker.clearAll();
+          colabOverviewCache.clearAll();
           await providerBalanceCache.flush().catch(() => {});
         }
         await cliManager.detectOne(cliId, { forceRefresh: true, checkLatest: false });
@@ -3407,6 +3418,7 @@ export async function createSchedulerServer({
           agyQuota: agyQuotaCache.getCached(),
           opencodeQuota: opencodeQuotaCache.getCached(),
           colabQuota: colabQuotaCache.getCached(),
+      colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
           providerQuotas: providerBalanceCache.getAll(),
           runs: store.getRuns(),
           secrets: store.getAllSecretValues(),

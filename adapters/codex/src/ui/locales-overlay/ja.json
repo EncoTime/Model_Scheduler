@@ -1,0 +1,16 @@
+{
+  "foCache": "クォータキャッシュ (秒)",
+  "subChannelsTab": "Codex",
+  "subChannelsMultiTab": "サブスクリプション",
+  "updaterSummary": "バージョンと更新確認",
+  "updaterApply": "更新を確認",
+  "updaterManualHint": "ターミナルで次のコマンドを実行して更新してください：",
+  "timeoutHint": "ストリーミング CLI（Codex / Antigravity / Claude / OpenCode / DeepSeek Harness）は無出力のアイドル時間で計測し、出力継続中は自動延長します（計画最大 2× / 実装最大 3×、上限 1800 秒）。",
+  "triggerModeKeywordsHint": "下に有効なトリガー語句が含まれる場合のみ起動し、通常の会話は Codex の標準動作を維持します。",
+  "errBuiltinProviderProtected": "組み込みの Codex チャネルは削除できません",
+  "errAgyBuiltinSingle": "Codex は組み込み済みのため、重複追加は不要です",
+  "errCustomCannotBindAgy": "カスタムチャネルには公式 Antigravity CLI を紐づけできません",
+  "errCustomOpencodeDisallowed": "カスタム従量課金チャネルには公式 OpenCode サブスクリプション CLI を紐づけできません",
+  "errCustomCannotBindCodex": "カスタムチャネルには組み込み Codex CLI を紐づけできません",
+  "errCustomCannotBindDsh": "カスタムチャネルには公式 DeepSeek Harness CLI を紐づけできません"
+}

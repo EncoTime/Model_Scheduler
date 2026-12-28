@@ -47,27 +47,34 @@ function createConsoleComponent(ctx, surface) {
         hostBridge: {
           async callTool(endpoint, payload) {
             const raw = await ctx.connection.rpc.call(RPC_CHANNEL, endpoint, payload);
-            if (raw && typeof raw === 'object' && 'value' in raw) {
-              if (raw.ok === false) {
-                const errMsg = raw.error?.message || raw.error || 'Action failed';
-                const err = new Error(typeof errMsg === 'string' ? errMsg : 'Action failed');
-                if (raw.error?.code) err.code = raw.error.code;
-                if (Array.isArray(raw.error?.activeRuns)) err.activeRuns = raw.error.activeRuns;
-                throw err;
-              }
-              return raw.value ?? {};
-            }
-            if (raw && typeof raw === 'object' && raw.ok === false && raw.error) {
-              const err = new Error(typeof raw.error === 'string' ? raw.error : 'Action failed');
-              if (raw.code) err.code = raw.code;
-              if (Array.isArray(raw.activeRuns)) err.activeRuns = raw.activeRuns;
+            if (raw && typeof raw === 'object' && raw.ok === false) {
+              const errObj = raw.error && typeof raw.error === 'object' ? raw.error : null;
+              const errMsg =
+                (typeof errObj?.message === 'string' && errObj.message) ||
+                (typeof raw.error === 'string' && raw.error) ||
+                'Action failed';
+              const err = new Error(errMsg);
+              const code = errObj?.code || raw.code;
+              if (code) err.code = code;
+              const activeRuns = errObj?.details?.activeRuns || errObj?.activeRuns || raw.activeRuns;
+              if (Array.isArray(activeRuns)) err.activeRuns = activeRuns;
               throw err;
+            }
+            if (raw && typeof raw === 'object' && 'value' in raw) {
+              return raw.value ?? {};
             }
             return raw ?? {};
           },
           normalizeStatePayload: normalizeDshStatePayload,
           openExternalUrl(url) {
-            return Boolean(window.open(url, '_blank', 'noopener,noreferrer'));
+            try {
+              const parsed = new URL(String(url));
+              if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+              window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+              return true;
+            } catch {
+              return false;
+            }
           },
           onReconnect: (cb) =>
             typeof ctx.on === 'function' ? ctx.on('connection/reset', cb) : () => {},

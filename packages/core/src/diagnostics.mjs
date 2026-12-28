@@ -74,7 +74,7 @@ function redactLocalPaths(text) {
 }
 
 export function buildDiagnosticsReport({
-  pluginVersion = '3.0.1',
+  pluginVersion = '3.0.2',
   config,
   publicKeys,
   cliStates,

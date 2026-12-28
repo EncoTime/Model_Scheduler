@@ -7,8 +7,11 @@
  *   - agent/disposed (emit): release per-session transient state
  */
 
+import { detectUserOptOut, isProseDocPath } from '#core/triggers-core.mjs';
 import { countEligibleStageModels } from '#dsh/store.mjs';
 import { getActiveTriggerPhrases } from '#dsh/triggers.mjs';
+
+export { detectUserOptOut };
 
 const WRITE_TOOL_NAMES = new Set([
   'write',
@@ -22,30 +25,33 @@ const WRITE_TOOL_NAMES = new Set([
 
 const PROSE_DOC_EXT_RE = /\.(?:md|mdx|txt)$/iu;
 
-const OPT_OUT_ZH_RE = /(?:不用|不要用|别用|无需使用|禁用|跳过)\s*(?:model\s*scheduler|多模型调度|\bms\b)/iu;
-const OPT_OUT_EN_RE = /\b(?:don'?t|do\s+not|skip|without|disable|bypass)\s+(?:use\s+|using\s+)?(?:model\s*scheduler|ms)\b/iu;
-
-function extractTextFromMessages(messages) {
-  if (!Array.isArray(messages)) return '';
-  const parts = [];
-  for (const msg of messages) {
-    if (!msg || typeof msg !== 'object') continue;
-    if (typeof msg.content === 'string') {
-      parts.push(msg.content);
-    } else if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        if (block?.type === 'text' && typeof block.text === 'string') {
-          parts.push(block.text);
-        }
+function extractMessageText(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.content === 'string') return msg.content.trim();
+  if (Array.isArray(msg.content)) {
+    const parts = [];
+    for (const block of msg.content) {
+      if (block?.type === 'text' && typeof block.text === 'string') {
+        parts.push(block.text);
       }
     }
+    return parts.join('\n').trim();
   }
-  return parts.join('\n').trim();
+  return '';
 }
 
-export function detectUserOptOut(text) {
-  const s = String(text ?? '');
-  return OPT_OUT_ZH_RE.test(s) || OPT_OUT_EN_RE.test(s);
+function extractTextFromMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return '';
+  const hasAnyRole = messages.some((m) => m && typeof m === 'object' && typeof m.role === 'string');
+  if (hasAnyRole) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === 'user') {
+        return extractMessageText(messages[i]);
+      }
+    }
+    return '';
+  }
+  return extractMessageText(messages[messages.length - 1]);
 }
 
 export function detectTriggerHit(text, triggers) {
@@ -65,8 +71,8 @@ function extractTargetPathsFromArgs(args) {
   return candidates;
 }
 
-function areAllProseDocPaths(paths) {
-  return paths.length > 0 && paths.every((p) => PROSE_DOC_EXT_RE.test(p));
+function areAllProseDocPaths(paths, cwd = process.cwd()) {
+  return paths.length > 0 && paths.every((p) => isProseDocPath(p, cwd));
 }
 
 export function createHookController(ctx, service) {
@@ -117,7 +123,12 @@ export function createHookController(ctx, service) {
     if (triggerMode === 'global' && !state?.optedOut && WRITE_TOOL_NAMES.has(toolName)) {
       if (state?.implementedInTurn) return { kind: 'allow' };
       const targetPaths = extractTargetPathsFromArgs(exec?.arguments);
-      if (targetPaths.length === 0 || areAllProseDocPaths(targetPaths)) {
+      const cwd =
+        (typeof exec?.cwd === 'string' && exec.cwd.trim()) ||
+        (typeof exec?.agent?.cwd === 'string' && exec.agent.cwd.trim()) ||
+        (typeof exec?.agent?.workspacePath === 'string' && exec.agent.workspacePath.trim()) ||
+        process.cwd();
+      if (targetPaths.length === 0 || areAllProseDocPaths(targetPaths, cwd)) {
         return { kind: 'allow' };
       }
       const eligibleImpl = countEligibleStageModels(
@@ -138,7 +149,10 @@ export function createHookController(ctx, service) {
 
   function observeToolResult(exec, result) {
     if (isHooksDisabled()) return;
-    if (exec?.name !== 'run_code_implement') return;
+    const isImplDirect = exec?.name === 'run_code_implement';
+    const stage = result?.value?.stage || result?.meta?.stage || '';
+    const isImplPoll = exec?.name === 'poll_scheduler_run' && stage === 'implement';
+    if (!isImplDirect && !isImplPoll) return;
     const key = getSessionKey(exec?.agent);
     if (!key) return;
     const state = turnStates.get(key);

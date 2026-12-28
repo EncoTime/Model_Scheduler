@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "다중 모델 라우팅, 할당량 모니터링 및 콘솔",
+  "open_console": "Model Scheduler 콘솔 열기",
+  "refresh": "새로 고침",
+  "open_browser": "브라우저에서 열기",
+  "opened_browser": "브라우저에서 콘솔을 열었습니다",
+  "mode_label": "트리거 모드",
+  "offline": "서버 오프라인",
+  "load_failed": "Model Scheduler 서비스에 연결하지 못했습니다"
+}

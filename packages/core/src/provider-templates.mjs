@@ -519,7 +519,30 @@ export const PROVIDER_TEMPLATES = deepFreeze([
   },
 ]);
 
+export const DSH_SUBSCRIPTION_TEMPLATE = deepFreeze({
+  id: 'dsh',
+  name: 'DeepSeek Harness',
+  group: 'D',
+  kind: 'subscription',
+  cli: 'dsh',
+  defaultBaseUrl: '',
+  wireApi: 'chat',
+  keywords: ['deepseek', 'harness', 'dsh', 'subscription'],
+});
+
 export const DSH_PROVIDER_TEMPLATES = deepFreeze([AGY_SUBSCRIPTION_TEMPLATE, ...PROVIDER_TEMPLATES]);
+
+export const OPENCODE_PROVIDER_TEMPLATES = deepFreeze([
+  AGY_SUBSCRIPTION_TEMPLATE,
+  DSH_SUBSCRIPTION_TEMPLATE,
+  ...PROVIDER_TEMPLATES,
+]);
+
+export const CODEX_PROVIDER_TEMPLATES = deepFreeze([
+  AGY_SUBSCRIPTION_TEMPLATE,
+  DSH_SUBSCRIPTION_TEMPLATE,
+  ...PROVIDER_TEMPLATES,
+]);
 
 export function findProviderTemplate(templateId, { templates = PROVIDER_TEMPLATES } = {}) {
   const norm = typeof templateId === 'string' ? templateId.trim().toLowerCase() : '';

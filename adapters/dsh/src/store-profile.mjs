@@ -50,7 +50,7 @@ export const DSH_STORE_PROFILE = {
   providerTemplates: DSH_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-dsh-backup',
   defaultHostSurface: 'web',
-  defaultPluginVersion: '3.0.1',
+  defaultPluginVersion: '3.0.2',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'dsh-model-scheduler.tgz',
   resolveHostDataSurface,
@@ -72,7 +72,7 @@ export const DSH_STORE_PROFILE = {
     bindSubscription: (cli) =>
       cli === 'agy'
         ? 'Custom providers cannot bind the official Antigravity subscription CLI.'
-        : 'Custom providers cannot bind the built-in opencode subscription CLI.',
+        : 'Custom providers cannot bind the official OpenCode subscription CLI.',
     addBuiltin: 'DeepSeek Harness 为内置唯一渠道，无需重复添加',
     addSubDuplicate: (name) =>
       `${name} is a single official subscription channel and cannot be added more than once.`,

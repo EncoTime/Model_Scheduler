@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "Moderatio exemplarium plurium et tabula moderationis",
+  "open_console": "Aperi tabulam Model Scheduler",
+  "refresh": "Renova",
+  "open_browser": "Aperi in navigatro",
+  "opened_browser": "Tabula in navigatro aperta est",
+  "mode_label": "Modus excitandi",
+  "offline": "Servus abest",
+  "load_failed": "Non licuit coniungere ad Model Scheduler"
+}

@@ -20,8 +20,10 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fetchWithRetry } from '#core/net-retry.mjs';
+import { quoteCmdArg } from '#core/runners/base.mjs';
 
 export const PACKAGE_NAME = 'dsh-model-scheduler';
+export const DEFAULT_VERSION = '3.0.2';
 export const DEFAULT_UPDATE_TIMEOUT_MS = 180_000;
 export const DEFAULT_SETTLE_DELAY_MS = 250;
 
@@ -365,6 +367,7 @@ function isTrustedGithubReleaseUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
+    if (parsed.port && parsed.port !== '443') return false;
     if (parsed.username !== '' || parsed.password !== '') return false;
     return TRUSTED_RELEASE_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
@@ -372,9 +375,10 @@ function isTrustedGithubReleaseUrl(rawUrl) {
   }
 }
 
-async function readBoundedBuffer(response, maxBytes) {
+async function readBoundedBuffer(response, maxBytes, signal = undefined) {
   const contentLen = Number(response.headers?.get?.('content-length') || 0);
   if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    await response.body?.cancel?.().catch(() => {});
     throw new Error(`Asset exceeds size limit (${maxBytes} bytes)`);
   }
   if (!response.body || typeof response.body.getReader !== 'function') {
@@ -385,19 +389,48 @@ async function readBoundedBuffer(response, maxBytes) {
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
+  let doneCleanly = false;
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) {
+      await reader.cancel().catch(() => {});
+      throw signal.reason instanceof Error ? signal.reason : new Error('Asset download aborted');
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     while (true) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new Error('Asset download aborted');
+      }
       const { done, value } = await reader.read();
-      if (done) break;
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new Error('Asset download aborted');
+      }
+      if (done) {
+        doneCleanly = true;
+        break;
+      }
       const chunk = Buffer.from(value);
       total += chunk.byteLength;
       if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
         throw new Error(`Asset exceeds size limit (${maxBytes} bytes)`);
       }
       chunks.push(chunk);
     }
   } finally {
-    reader.releaseLock();
+    if (signal) signal.removeEventListener('abort', onAbort);
+    if (!doneCleanly) {
+      await reader.cancel().catch(() => {});
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
   }
   return Buffer.concat(chunks, total);
 }
@@ -410,27 +443,29 @@ async function fetchTrustedGithubAsset(rawUrl, { fetchImpl = fetch, timeoutMs = 
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('Asset download timed out')), timeoutMs);
-    let res;
+    timer.unref?.();
     try {
-      res = await fetchImpl(currentUrl, {
+      const res = await fetchImpl(currentUrl, {
         method: 'GET',
         headers: { 'User-Agent': `${PACKAGE_NAME}/updater` },
         redirect: 'manual',
         signal: controller.signal,
       });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers?.get?.('location') || '';
+        await res.body?.cancel?.().catch(() => {});
+        if (!location || hop === MAX_REDIRECTS) throw new Error('Too many redirects downloading asset');
+        currentUrl = new URL(location, currentUrl).href;
+        continue;
+      }
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => {});
+        throw new Error(`Asset download returned HTTP ${res.status}`);
+      }
+      return await readBoundedBuffer(res, maxBytes, controller.signal);
     } finally {
       clearTimeout(timer);
     }
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers?.get?.('location') || '';
-      if (!location || hop === MAX_REDIRECTS) throw new Error('Too many redirects downloading asset');
-      currentUrl = new URL(location, currentUrl).href;
-      continue;
-    }
-    if (!res.ok) {
-      throw new Error(`Asset download returned HTTP ${res.status}`);
-    }
-    return readBoundedBuffer(res, maxBytes);
   }
   throw new Error('Asset download failed');
 }
@@ -455,11 +490,23 @@ function defaultSpawnRunCommand({ command, args, cwd }, { signal, timeoutMs = DE
     };
     let child;
     try {
-      child = spawn(command, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        signal: controller.signal,
-        ...(cwd ? { cwd } : {}),
-      });
+      if (process.platform === 'win32' && command === 'pnpm') {
+        const cmdLine = [quoteCmdArg('pnpm.cmd'), ...args.map((a) => quoteCmdArg(String(a)))].join(' ');
+        child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/v:off', '/c', `"${cmdLine}"`], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          signal: controller.signal,
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          ...(cwd ? { cwd } : {}),
+        });
+      } else {
+        child = spawn(command, args, {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          signal: controller.signal,
+          windowsHide: true,
+          ...(cwd ? { cwd } : {}),
+        });
+      }
     } catch (err) {
       settle(reject, err);
       return;
@@ -528,7 +575,7 @@ function extractReleaseAssets(release, repo, latestVersion) {
 
 export class ReleaseChecker {
   constructor({
-    currentVersion = '3.0.1',
+    currentVersion = DEFAULT_VERSION,
     store,
     logger,
     hostProfile = 'web',
@@ -544,7 +591,7 @@ export class ReleaseChecker {
     getPluginManager = null,
     getHmr = null,
   } = {}) {
-    this.currentVersion = String(currentVersion || '3.0.1');
+    this.currentVersion = String(currentVersion || DEFAULT_VERSION);
     this.store = store;
     this.logger = logger;
     this.hostProfile = hostProfile || 'web';

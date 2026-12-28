@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "Colab preset saved",
   "toastColabPresetDeleted": "Colab preset deleted",
   "colabIdleBadge": "Idle {min}m",
+  "colabSessionUptimeLabel": "Uptime",
+  "colabSessionObservedUptimeLabel": "Observed",
+  "colabSessionConsumedLabel": "Est. Used",
+  "colabSessionSharedBilling": "Shared rate",
+  "colabSessionStartedAtTip": "Created at {time} (from official colab log)",
+  "colabSessionObservedTip": "Observed online since {time}",
+  "colabSessionConsumedEstTip": "Estimated from official live rate {rate} CU/hr",
+  "colabSessionConsumedSharedTip": "Official API reports shared rate {rate} CU/hr across multiple runtimes",
   "colabStopInspecting": "Scanning temporary disk...",
   "colabStopLargeWeightWarn": "~{gb} GB of model weights on temp disk will be wiped on stop.",
   "colabStopRecentOutputsWarn": "{count} recent media output(s) detected. Make sure they are saved before stopping.",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "Imported: {added} added, {updated} updated",
   "colabDriveAccountLabel": "Direct Upload Account",
   "colabDriveSeparateAccountHint": "Supports a separate Google account from Colab billing (keep Colab on \"OAuth2 (Default)\" so both stay independent).",
-  "colabDriveQuotaProjectDetected": "Detected quota project: {project}"
+  "colabDriveQuotaProjectDetected": "Detected quota project: {project}",
+  "errSubChannelDuplicate": "{name} is a single official subscription channel and cannot be added more than once"
 }

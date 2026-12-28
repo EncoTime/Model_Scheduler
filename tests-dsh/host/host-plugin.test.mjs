@@ -355,6 +355,25 @@ test('host plugin mounts full web surface, enforces owner RPC, live llm models, 
     hooks.onPreStep({ agent, turn: 3, messages: [{ content: '不用 ms，直接改 src/auth.ts' }] });
     assert.equal(hooks.evaluatePreExecute({ agent, name: 'edit', arguments: { path: 'src/auth.ts' } }).kind, 'allow');
 
+    // Stale opt-out in earlier user message must NOT bypass when latest user message does not opt out
+    hooks.onPreStep({
+      agent,
+      turn: 4,
+      messages: [
+        { role: 'user', content: '不用 ms，直接改' },
+        { role: 'assistant', content: '好的' },
+        { role: 'user', content: '现在实现新功能' },
+      ],
+    });
+    assert.equal(hooks.evaluatePreExecute({ agent, name: 'edit', arguments: { path: 'src/auth.ts' } }).kind, 'deny');
+
+    // Detached poll_scheduler_run completion for stage === 'implement' unlocks gate
+    hooks.observeToolResult(
+      { agent, name: 'poll_scheduler_run' },
+      { isError: false, value: { stage: 'implement', status: 'succeeded' } },
+    );
+    assert.equal(hooks.evaluatePreExecute({ agent, name: 'edit', arguments: { path: 'src/auth.ts' } }).kind, 'allow');
+
     await ctx.disposeAll();
   } finally {
     if (prevDepth === undefined) delete process.env.MODEL_SCHEDULER_DEPTH;

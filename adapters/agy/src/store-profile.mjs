@@ -78,7 +78,7 @@ export const AGY_STORE_PROFILE = {
   providerTemplates: PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-backup',
   defaultHostSurface: 'app',
-  defaultPluginVersion: '3.0.1',
+  defaultPluginVersion: '3.0.2',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'model-scheduler-plugin.zip',
   resolveHostDataSurface,
@@ -87,7 +87,7 @@ export const AGY_STORE_PROFILE = {
   emitSessionId: false,
   builtinErrorMessages: {
     bindBuiltin: '自定义渠道不可绑定内置 agy CLI',
-    bindSubscription: (cli) => `Custom providers cannot bind the built-in ${cli} subscription CLI.`,
+    bindSubscription: (cli) => `Custom providers cannot bind the official ${cli} subscription CLI.`,
     addBuiltin: 'Antigravity 为内置唯一渠道，无需重复添加',
     addSubDuplicate: (name) => `${name} is a single official subscription channel and cannot be added more than once.`,
     deleteBuiltin: '内置 Antigravity 渠道不可删除',

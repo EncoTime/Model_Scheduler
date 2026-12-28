@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "快捷配置组已保存",
   "toastColabPresetDeleted": "快捷配置组已删除",
   "colabIdleBadge": "空闲 {min}m",
+  "colabSessionUptimeLabel": "已运行",
+  "colabSessionObservedUptimeLabel": "已观测",
+  "colabSessionConsumedLabel": "已消耗积分",
+  "colabSessionSharedBilling": "多实例合并计费",
+  "colabSessionStartedAtTip": "创建于 {time}（来自官方 colab 日志）",
+  "colabSessionObservedTip": "自 {time} 起观测到该实例在线",
+  "colabSessionConsumedEstTip": "按官方实时速率 {rate} CU/hr 估算",
+  "colabSessionConsumedSharedTip": "当前多实例共用官方总速率 {rate} CU/hr，无法精确拆分至单个实例",
   "colabStopInspecting": "正在检查临时盘文件...",
   "colabStopLargeWeightWarn": "临时盘存在约 {gb} GB 大模型权重，停止后将被清空。",
   "colabStopRecentOutputsWarn": "发现 {count} 个近期生成的媒体文件，确认已保存后再停止。",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "导入完成：新增 {added} 组，更新 {updated} 组",
   "colabDriveAccountLabel": "当前直传账号",
   "colabDriveSeparateAccountHint": "支持与上方 Colab 算力登录不同账号（Colab 保持「OAuth2（默认）」即可两套账号各自独立使用）。",
-  "colabDriveQuotaProjectDetected": "已检测配额项目：{project}"
+  "colabDriveQuotaProjectDetected": "已检测配额项目：{project}",
+  "errSubChannelDuplicate": "{name} 为单一官方订阅渠道，不可重复添加"
 }

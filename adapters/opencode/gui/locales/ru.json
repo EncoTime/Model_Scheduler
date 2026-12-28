@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "Маршрутизация моделей, мониторинг квот и консоль",
+  "open_console": "Открыть консоль Model Scheduler",
+  "refresh": "Обновить",
+  "open_browser": "Открыть в браузере",
+  "opened_browser": "Консоль открыта в браузере",
+  "mode_label": "Режим запуска",
+  "offline": "Сервер недоступен",
+  "load_failed": "Не удалось подключиться к Model Scheduler"
+}

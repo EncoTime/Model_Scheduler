@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Plugin Version / 插件版本
-      placeholder: e.g. v3.0.1
+      placeholder: e.g. v3.0.2
     validations:
       required: true
   - type: dropdown
@@ -23,6 +23,8 @@ body:
         - Antigravity CLI (agy)
         - Antigravity IDE / Extension
         - DeepSeek Harness (Desktop / Web / CLI)
+        - OpenCode (TUI / Desktop)
+        - OpenAI Codex (CLI / Desktop)
     validations:
       required: true
   - type: input

@@ -8,9 +8,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import {
+  ColabOverviewCache,
   buildColabConnectUrlFromEndpoint,
   createColabRuntime,
   deleteColabFile,
+  enrichColabSessionsWithTelemetry,
   execColabCode,
   getColabRuntimeUrl,
   getColabWhoami,
@@ -18,6 +20,7 @@ import {
   listColabSessions,
   logoutColab,
   parseColabLsOutput,
+  parseColabSessionCreatedOutput,
   parseColabSessionsOutput,
   parseColabWhoamiOutput,
   restartColabKernel,
@@ -201,6 +204,191 @@ test('colab-ops commands pass --auth adc before subcommand, gate --high-mem, sup
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('parseColabSessionCreatedOutput parses UTC timestamps, selects latest event, and rejects stale/invalid output', () => {
+  const now = Date.parse('2026-12-28T10:30:00Z');
+  const parsed = parseColabSessionCreatedOutput(
+    [
+      '[2026-12-27 08:00:00] EVENT: session_created',
+      '[2026-12-28 09:41:29] EVENT: session_created',
+      '',
+    ].join('\n'),
+    { now },
+  );
+  assert.deepEqual(parsed, { ok: true, startedAtMs: Date.parse('2026-12-28T09:41:29Z') });
+
+  // Older than 48h rejected
+  assert.deepEqual(
+    parseColabSessionCreatedOutput('[2026-12-25 01:00:00] EVENT: session_created\n', { now }),
+    { ok: false, startedAtMs: null },
+  );
+  // Missing / invalid output rejected
+  assert.deepEqual(parseColabSessionCreatedOutput('no events here', { now }), { ok: false, startedAtMs: null });
+  assert.deepEqual(parseColabSessionCreatedOutput('', { now }), { ok: false, startedAtMs: null });
+});
+
+test('enrichColabSessionsWithTelemetry handles single-instance, zero rate, multi-instance shared rate, and missing quota', () => {
+  const startMs = Date.parse('2026-12-28T10:00:00Z');
+  const now = Date.parse('2026-12-28T10:30:00Z'); // 0.5 hr
+  const one = [{ name: 's1', endpoint: 'ep-1', hardware: 'T4', shape: 'High-RAM', variant: 'GPU', isOrphan: false }];
+
+  // Single instance with cli_log start time and live rate 2.17/hr => 1.09 CU
+  const singleEst = enrichColabSessionsWithTelemetry(one, {
+    colabQuota: { ok: true, rateHourly: 2.17 },
+    sessionMeta: { 'ep-1': { startedAtMs: startMs, startedAtSource: 'cli_log' } },
+    now,
+  });
+  assert.equal(singleEst[0].uptimeSec, 1800);
+  assert.equal(singleEst[0].startedAtSource, 'cli_log');
+  assert.equal(singleEst[0].consumedCuMode, 'estimated');
+  assert.equal(singleEst[0].consumedCu, 1.09);
+
+  // Single instance observed start time
+  const singleObs = enrichColabSessionsWithTelemetry(one, {
+    colabQuota: { ok: true, rateHourly: 2.0 },
+    sessionMeta: { 'ep-1': { startedAtMs: startMs, startedAtSource: 'observed' } },
+    now,
+  });
+  assert.equal(singleObs[0].consumedCuMode, 'observed');
+  assert.equal(singleObs[0].consumedCu, 1.0);
+
+  // Zero rate => exact_zero
+  const zero = enrichColabSessionsWithTelemetry(one, {
+    colabQuota: { ok: true, rateHourly: 0 },
+    sessionMeta: { 'ep-1': { startedAtMs: startMs, startedAtSource: 'cli_log' } },
+    now,
+  });
+  assert.equal(zero[0].consumedCuMode, 'exact_zero');
+  assert.equal(zero[0].consumedCu, 0);
+
+  // Multiple active instances => multi_instance_shared (do not fabricate split)
+  const two = [
+    ...one,
+    { name: 's2', endpoint: 'ep-2', hardware: 'L4', shape: 'Standard', variant: 'GPU', isOrphan: false },
+  ];
+  const shared = enrichColabSessionsWithTelemetry(two, {
+    colabQuota: { ok: true, rateHourly: 6.5 },
+    sessionMeta: { 'ep-1': { startedAtMs: startMs, startedAtSource: 'cli_log' } },
+    now,
+  });
+  assert.equal(shared[0].consumedCuMode, 'multi_instance_shared');
+  assert.equal(shared[0].consumedCu, null);
+  assert.equal(shared[0].sharedRateHourly, 6.5);
+  assert.equal(shared[1].consumedCuMode, 'multi_instance_shared');
+  assert.equal(shared[1].startedAtSource, 'observed');
+
+  // Missing quota => unavailable
+  const noQuota = enrichColabSessionsWithTelemetry(one, { colabQuota: null, sessionMeta: {}, now });
+  assert.equal(noQuota[0].consumedCuMode, 'unavailable');
+  assert.equal(noQuota[0].consumedCu, null);
+});
+
+test('ColabOverviewCache enforces TTL, burst guard, whoami caching, 1x session_created lookup, negative cache, and clearAll', async () => {
+  let sessionsCalls = 0;
+  let whoamiCalls = 0;
+  let logCalls = 0;
+  let logResult = { ok: true, startedAtMs: Date.parse('2026-12-28T09:30:00Z') };
+  const persisted = [];
+
+  const cache = new ColabOverviewCache({
+    listSessions: async () => {
+      sessionsCalls++;
+      return {
+        ok: true,
+        sessions: [{ name: 'img-draft', endpoint: 'ep-draft', hardware: 'T4', shape: 'High-RAM', variant: 'GPU', isOrphan: false }],
+      };
+    },
+    getWhoami: async () => {
+      whoamiCalls++;
+      return { ok: true, email: 'user@example.com', provider: 'oauth2' };
+    },
+    getSessionCreatedAt: async () => {
+      logCalls++;
+      return logResult;
+    },
+    onUpdate: (snap) => persisted.push(snap),
+  });
+
+  const t0 = Date.parse('2026-12-28T10:00:00Z');
+  const first = await cache.getOverview({ now: t0, colabQuota: { ok: true, rateHourly: 2 } });
+  assert.equal(first.sessionsOk, true);
+  assert.equal(first.sessions[0].startedAtSource, 'cli_log');
+  assert.equal(first.sessions[0].uptimeSec, 1800);
+  assert.equal(first.sessions[0].consumedCu, 1.0);
+  assert.equal(sessionsCalls, 1);
+  assert.equal(whoamiCalls, 1);
+  assert.equal(logCalls, 1);
+
+  // Within 30s TTL: zero CLI calls
+  const hit = await cache.getOverview({ now: t0 + 15_000, colabQuota: { ok: true, rateHourly: 2 } });
+  assert.equal(hit.sessionsFromCache, true);
+  assert.equal(hit.whoamiFromCache, true);
+  assert.equal(sessionsCalls, 1);
+  assert.equal(whoamiCalls, 1);
+  assert.equal(logCalls, 1);
+
+  // forceRefresh within 10s burst guard: still cached
+  await cache.getOverview({ forceRefresh: true, now: t0 + 5_000, colabQuota: { ok: true, rateHourly: 2 } });
+  assert.equal(sessionsCalls, 1);
+
+  // forceRefresh after 10s burst guard (or bypassBurstGuard): refreshes sessions, keeps whoami & cli_log meta cached
+  await cache.getOverview({ forceRefresh: true, now: t0 + 12_000, colabQuota: { ok: true, rateHourly: 2 } });
+  assert.equal(sessionsCalls, 2);
+  assert.equal(whoamiCalls, 1);
+  assert.equal(logCalls, 1);
+
+  // Hydrated snapshot from persisted payload preserves cli_log start time with zero calls
+  const lastSnap = persisted[persisted.length - 1];
+  assert.ok(lastSnap && typeof lastSnap === 'object');
+  const hydrated = new ColabOverviewCache({
+    listSessions: async () => {
+      sessionsCalls++;
+      return { ok: true, sessions: lastSnap.sessions };
+    },
+    getWhoami: async () => {
+      whoamiCalls++;
+      return lastSnap.whoami;
+    },
+    getSessionCreatedAt: async () => {
+      logCalls++;
+      return { ok: false, startedAtMs: null };
+    },
+    initialSnapshot: lastSnap,
+  });
+  const disp = hydrated.getDisplaySnapshot({ colabQuota: { ok: true, rateHourly: 2 }, now: t0 + 60_000 });
+  assert.equal(disp.ok, true);
+  assert.equal(disp.sessions[0].startedAtSource, 'cli_log');
+  assert.equal(disp.sessions[0].uptimeSec, 1860);
+  assert.equal(logCalls, 1);
+
+  // Negative caching on missing session_created event
+  logResult = { ok: false, startedAtMs: null };
+  let negLogCalls = 0;
+  const negCache = new ColabOverviewCache({
+    listSessions: async () => ({
+      ok: true,
+      sessions: [{ name: 'ext', endpoint: 'ep-ext', hardware: 'L4', shape: 'Standard', variant: 'GPU', isOrphan: false }],
+    }),
+    getWhoami: async () => ({ ok: true, email: 'user@example.com', provider: 'oauth2' }),
+    getSessionCreatedAt: async () => {
+      negLogCalls++;
+      return { ok: false, startedAtMs: null };
+    },
+  });
+  await negCache.getOverview({ now: t0 });
+  assert.equal(negLogCalls, 1);
+  negCache.invalidateSessions();
+  await negCache.getOverview({ forceRefresh: true, bypassBurstGuard: true, now: t0 + 20_000 });
+  assert.equal(negLogCalls, 1); // negative cached within 60s
+  negCache.invalidateSessions();
+  await negCache.getOverview({ forceRefresh: true, bypassBurstGuard: true, now: t0 + 65_000 });
+  assert.equal(negLogCalls, 2); // retried after 60s
+
+  // clearAll wipes cache and notifies null
+  cache.clearAll();
+  assert.equal(persisted[persisted.length - 1], null);
+  assert.equal(cache.getDisplaySnapshot().sessions.length, 0);
 });
 
 test('conditional Colab tab markup/navigation and app-only tool isolation', async () => {

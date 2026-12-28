@@ -1,0 +1,16 @@
+{
+  "foCache": "额度缓存 (秒)",
+  "subChannelsTab": "Codex",
+  "subChannelsMultiTab": "订阅通道",
+  "updaterSummary": "版本与更新检查",
+  "updaterApply": "检查更新",
+  "updaterManualHint": "请在终端运行以下命令更新插件：",
+  "timeoutHint": "流式 CLI（Codex / Antigravity / Claude / OpenCode / DeepSeek Harness）按无输出空闲时长计时，持续产出时自动延长（规划最高 2× / 实施最高 3×，封顶 1800s）。",
+  "triggerModeKeywordsHint": "只有消息里包含下方已启用的触发词时才启动本插件；日常对话保持 Codex 原生回复。",
+  "errBuiltinProviderProtected": "内置 Codex 渠道不可删除",
+  "errAgyBuiltinSingle": "Codex 为内置唯一渠道，无需重复添加",
+  "errCustomCannotBindAgy": "自定义渠道不可绑定官方 Antigravity CLI",
+  "errCustomOpencodeDisallowed": "自定义按量渠道不可绑定官方 OpenCode 订阅 CLI",
+  "errCustomCannotBindCodex": "自定义渠道不可绑定内置 Codex CLI",
+  "errCustomCannotBindDsh": "自定义渠道不可绑定官方 DeepSeek Harness CLI"
+}

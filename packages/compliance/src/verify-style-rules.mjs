@@ -7,13 +7,16 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isSameEntryPath } from '#core/runners/base.mjs';
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export async function verifyStyleRules({
-  cssPath = join(repoRoot, 'adapters', 'dsh', 'src', 'client', 'styles', 'console.css'),
-  clientDir = join(repoRoot, 'adapters', 'dsh', 'src', 'client'),
+  cssPath = join(repoRoot, 'packages', 'ui', 'src', 'styles', 'base.css'),
+  clientDir = join(repoRoot, 'packages', 'ui', 'src'),
   cssPaths = null,
   clientDirs = null,
+  allowColorLiterals = false,
 } = {}) {
   const targetCssPaths = Array.isArray(cssPaths) && cssPaths.length > 0 ? cssPaths : [cssPath];
   const targetClientDirs = Array.isArray(clientDirs) && clientDirs.length > 0 ? clientDirs : [clientDir];
@@ -24,15 +27,35 @@ export async function verifyStyleRules({
     const label = filePath;
     const stripped = css.replace(/\/\*[\s\S]*?\*\//gu, '');
 
-    // 1. Disallow color literals (hex, rgb/rgba/hsl/hsla, literal white/black)
-    if (/#[0-9a-fA-F]{3,8}\b/u.test(stripped)) {
-      violations.push(`${label} contains hex color literal`);
-    }
-    if (/\b(?:rgba?|hsla?)\s*\(/iu.test(stripped)) {
-      violations.push(`${label} contains rgb()/hsl() color function literal`);
-    }
-    if (/:\s*(?:white|black)\b/iu.test(stripped)) {
-      violations.push(`${label} contains literal white/black color`);
+    // 1. Disallow color literals inside declaration bodies (hex, rgb/rgba/hsl/hsla, white/black)
+    const blocks = stripped.split('}');
+    for (const rawBlock of blocks) {
+      if (!rawBlock.includes('{')) continue;
+      const parts = rawBlock.split('{');
+      const sel = (parts[parts.length - 2] || '').trim();
+      const body = parts[parts.length - 1] || '';
+
+      if (!allowColorLiterals) {
+        if (/(?:[:(,\s])#[0-9a-fA-F]{3,8}\b/u.test(body)) {
+          violations.push(`${label}: selector "${sel}" contains hex color literal`);
+        }
+        if (/\b(?:rgba?|hsla?)\s*\(/iu.test(body)) {
+          violations.push(`${label}: selector "${sel}" contains rgb()/hsl() color function literal`);
+        }
+        if (/:[^;{}]*\b(?:white|black)\b/iu.test(body)) {
+          violations.push(`${label}: selector "${sel}" contains literal white/black color`);
+        }
+      }
+
+      // 4. Ensure circular/pill border-radius declarations pair with corner-shape: round
+      if (
+        /border-radius\s*:\s*(?:50%|100%|999px)/iu.test(body) &&
+        !/corner-shape\s*:\s*round/iu.test(body)
+      ) {
+        violations.push(
+          `${label}: selector "${sel}" uses circular/pill border-radius without corner-shape: round`,
+        );
+      }
     }
 
     // 3. Ensure every `:hover` block lives inside `@media (hover: hover)`
@@ -62,21 +85,6 @@ export async function verifyStyleRules({
     );
     if (hoverOutside) {
       violations.push(`${label} has :hover rule outside @media (hover: hover)`);
-    }
-
-    // 4. Ensure circular/pill border-radius declarations pair with corner-shape: round
-    const blocks = stripped.split('}');
-    for (const rawBlock of blocks) {
-      if (!rawBlock.includes('{')) continue;
-      const [sel, body] = rawBlock.split('{');
-      if (
-        /border-radius\s*:\s*(?:50%|100%|999px)/iu.test(body || '') &&
-        !/corner-shape\s*:\s*round/iu.test(body || '')
-      ) {
-        violations.push(
-          `${label}: selector "${(sel || '').trim()}" uses circular/pill border-radius without corner-shape: round`,
-        );
-      }
     }
 
     // 5. Rightmost selector must not end with unkeyed :not(...) / :empty / :has(...)
@@ -113,17 +121,25 @@ export async function verifyStyleRules({
   }
 
   if (violations.length > 0) {
-    throw new Error(`DSH style verification failed:\n  - ${violations.join('\n  - ')}`);
+    throw new Error(`Style verification failed:\n  - ${violations.join('\n  - ')}`);
   }
   return { ok: true, fileCount: targetCssPaths.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const cliCss = process.argv[2] ? resolve(process.argv[2]) : undefined;
-  const cliDir = process.argv[3] ? resolve(process.argv[3]) : undefined;
+if (isSameEntryPath(import.meta.url, process.argv[1])) {
+  const rawArgs = process.argv.slice(2);
+  const allowColorLiterals = rawArgs.includes('--allow-color-literals');
+  const paths = rawArgs.filter((a) => !a.startsWith('--'));
+  const cssPaths = [];
+  const clientDirs = [];
+  for (const p of paths) {
+    if (p.toLowerCase().endsWith('.css')) cssPaths.push(resolve(p));
+    else clientDirs.push(resolve(p));
+  }
   await verifyStyleRules({
-    ...(cliCss ? { cssPath: cliCss } : {}),
-    ...(cliDir ? { clientDir: cliDir } : {}),
+    ...(cssPaths.length > 0 ? { cssPaths } : {}),
+    ...(clientDirs.length > 0 ? { clientDirs } : {}),
+    allowColorLiterals,
   });
-  console.log('DSH style rules OK');
+  console.log('Style rules OK');
 }

@@ -1,0 +1,15 @@
+{
+  "foCache": "Кэш квоты (сек)",
+  "subChannelsTab": "Подписка",
+  "subChannelsMultiTab": "Подписки",
+  "updaterSummary": "Версия и проверка обновлений",
+  "updaterApply": "Проверить обновления",
+  "updaterManualHint": "Выполните в терминале следующую команду для обновления:",
+  "timeoutHint": "Потоковые CLI (OpenCode / Antigravity / Claude / Codex / DeepSeek Harness) используют это время как тайм-аут простоя и продлевают его при активном выводе (до 2× для планирования / до 3× для реализации, максимум 1800 с).",
+  "triggerModeKeywordsHint": "Model Scheduler запускается только при наличии включённой фразы-триггера в сообщении; обычные диалоги остаются в стандартном режиме OpenCode.",
+  "errBuiltinProviderProtected": "Встроенный канал OpenCode Go нельзя удалить",
+  "errAgyBuiltinSingle": "OpenCode Go уже встроен и не может быть добавлен повторно",
+  "errCustomCannotBindAgy": "Пользовательские каналы не могут использовать официальный CLI Antigravity",
+  "errCustomOpencodeDisallowed": "Пользовательские каналы не могут использовать встроенный подписочный CLI OpenCode",
+  "errCustomCannotBindDsh": "Пользовательские каналы не могут использовать официальный CLI DeepSeek Harness"
+}

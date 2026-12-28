@@ -8,6 +8,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isSameEntryPath } from '#core/runners/base.mjs';
+
 const dshRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rootDir = resolve(dshRoot, '..', '..');
 
@@ -276,40 +278,63 @@ function normalizeRepoWebUrl(repoField) {
 }
 
 function resolveGitVersions(pkgName, repoUrl, sourceType) {
-  const versions = [];
+  const manifestPkgRaw = execFileSync('git', ['show', 'HEAD:adapters/dsh/manifest/package.json'], {
+    cwd: rootDir,
+    encoding: 'utf8',
+  });
+  const manifestPkg = JSON.parse(manifestPkgRaw);
+  const expectedVersion = String(manifestPkg.version || '').trim();
 
-  // Prefer the clean orphan `dist/dsh` distribution branch when present locally,
+  // Prefer the clean orphan `dist/dsh` distribution branch (local or origin remote),
   // so market index entries point straight to the standalone publishable package tree.
-  try {
-    const refSha = execFileSync('git', ['rev-parse', '--verify', 'refs/heads/dist/dsh'], {
+  const candidates = ['refs/heads/dist/dsh', 'refs/remotes/origin/dist/dsh'];
+  for (const ref of candidates) {
+    let refSha = '';
+    try {
+      refSha = execFileSync('git', ['rev-parse', '--verify', ref], {
+        cwd: rootDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      continue;
+    }
+    if (!COMMIT_RE.test(refSha)) continue;
+    const distPkgRaw = execFileSync('git', ['show', `${ref}:package.json`], {
       cwd: rootDir,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const distPkg = JSON.parse(distPkgRaw);
+    const tsLine = execFileSync('git', ['show', '-s', '--format=%ct', refSha], {
+      cwd: rootDir,
+      encoding: 'utf8',
     }).trim();
-    if (COMMIT_RE.test(refSha)) {
-      const distPkgRaw = execFileSync('git', ['show', 'refs/heads/dist/dsh:package.json'], {
-        cwd: rootDir,
-        encoding: 'utf8',
-      });
-      const distPkg = JSON.parse(distPkgRaw);
-      const tsLine = execFileSync('git', ['show', '-s', '--format=%ct', refSha], {
-        cwd: rootDir,
-        encoding: 'utf8',
-      }).trim();
-      const publishTimestamp = Number.parseInt(tsLine, 10);
-      if (distPkg.name === pkgName && SEMVER_RE.test(distPkg.version) && Number.isInteger(publishTimestamp)) {
-        versions.push({
-          version: distPkg.version,
-          publishTimestamp,
-          source: sourceType === 'npm' ? { type: 'npm' } : { type: 'git', url: repoUrl, commit: refSha },
-          ...(distPkg.engines?.dsh ? { engines: { dsh: String(distPkg.engines.dsh).trim() } } : {}),
-        });
-        return versions;
-      }
+    const publishTimestamp = Number.parseInt(tsLine, 10);
+    if (distPkg.name !== pkgName || !SEMVER_RE.test(distPkg.version) || !Number.isInteger(publishTimestamp)) {
+      throw new Error(`Invalid package metadata on ${ref}: name=${distPkg.name}, version=${distPkg.version}`);
     }
-  } catch {
-    // Fall back to tag/HEAD discovery when `dist/dsh` branch has not been exported yet.
+    if (sourceType === 'git' && distPkg.version !== expectedVersion) {
+      throw new Error(
+        `Stale ${ref} branch (v${distPkg.version} !== manifest v${expectedVersion}). Run "npm run pack:all && node scripts/export-dist-branches.mjs --target dsh --commit" first.`,
+      );
+    }
+    return [
+      {
+        version: distPkg.version,
+        publishTimestamp,
+        source: sourceType === 'npm' ? { type: 'npm' } : { type: 'git', url: repoUrl, commit: refSha },
+        ...(distPkg.engines?.dsh ? { engines: { dsh: String(distPkg.engines.dsh).trim() } } : {}),
+      },
+    ];
   }
+
+  if (sourceType === 'git') {
+    throw new Error(
+      'Missing dist/dsh branch (checked refs/heads/dist/dsh and refs/remotes/origin/dist/dsh). Run "npm run pack:all && node scripts/export-dist-branches.mjs --target dsh --commit" before generating a git market index.',
+    );
+  }
+
+  const versions = [];
 
   const rawTags = execFileSync('git', ['tag', '-l', 'v*'], { cwd: rootDir, encoding: 'utf8' })
     .split(/\r?\n/u)
@@ -472,7 +497,7 @@ export async function buildMarketIndex({
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isSameEntryPath(import.meta.url, process.argv[1])) {
   const sourceFlagIdx = process.argv.indexOf('--source');
   const sourceType = sourceFlagIdx !== -1 && process.argv[sourceFlagIdx + 1] === 'npm' ? 'npm' : 'git';
   const result = await buildMarketIndex({ sourceType });

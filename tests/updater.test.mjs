@@ -773,6 +773,49 @@ test('Round 8 updater: parseGithubRepo .git/, readonly non-latch, stale lastChec
     const noAgyChannel = await noAgyUpdater.resolveInstallChannel();
     assert.equal(noAgyChannel.resolvedVia, 'no-agy-cli');
     assert.equal(noAgyUpdater._channelResolved, false);
+
+    // Transient listPluginsImpl failure fails closed BEFORE network/download AND does NOT lock out retries
+    const retryRoot = join(work, 'retry-root');
+    await mkdir(retryRoot, { recursive: true });
+    let listCalls = 0;
+    let fetchCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return new Response('{}', { status: 404 });
+    };
+    try {
+      const retryUpdater = new PluginUpdater({
+        pluginRoot: retryRoot,
+        currentVersion: '1.3.13',
+        store: {
+          dataDir: join(work, 'retry-data'),
+          config: { updater: { defaultRepo: 'EncoTime/Model_Scheduler', repo: '', channel: 'stable' } },
+        },
+        listPluginsImpl: async () => {
+          listCalls += 1;
+          if (listCalls <= 2) throw new Error('agy temporarily unavailable');
+          return [{ name: 'model-scheduler', source: 'marketplace', path: retryRoot }];
+        },
+      });
+      const probe1 = await retryUpdater.resolveInstallChannel();
+      assert.equal(probe1.listProbeFailed, true);
+      retryUpdater.startUpdate();
+      await retryUpdater.waitForIdle();
+      assert.equal(retryUpdater.job.state, 'failed');
+      assert.equal(listCalls, 2);
+      assert.equal(fetchCalls, 0, 'listProbeFailed must abort before hitting GitHub API');
+
+      // Once agy recovers, retry succeeds without permanent lock-out and honors Marketplace托管 (A4)
+      retryUpdater.startUpdate();
+      await retryUpdater.waitForIdle();
+      assert.equal(listCalls, 3);
+      assert.equal(retryUpdater.installChannel.managed, true);
+      assert.equal(retryUpdater.job.state, 'succeeded');
+      assert.equal(fetchCalls, 0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   } finally {
     await rm(work, { recursive: true, force: true });
   }

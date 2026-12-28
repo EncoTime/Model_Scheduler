@@ -20,5 +20,5 @@ runColabDriveCli({
   process.stdout.write(
     `${JSON.stringify({ ok: false, errorCode: 'upload_failed', error: err?.message || String(err) })}\n`,
   );
-  process.exit(1);
+  process.exitCode = 1;
 });

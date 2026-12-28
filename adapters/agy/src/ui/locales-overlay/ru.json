@@ -30,5 +30,5 @@
   "triggerYieldOrchGlobalOn": "Включено: приостанавливает Model Scheduler в режиме Orchestrator Antigravity и автоматически возобновляет работу при переключении на другую модель.",
   "triggerYieldOrchGlobalOff": "Выключено: Model Scheduler продолжает автоматически брать на себя задачи программирования и анализа даже в режиме Orchestrator Antigravity.",
   "toastOrchestratorYieldSaved": "Настройка автоуступки Orchestrator сохранена",
-  "errCustomOpencodeDisallowed": "Пользовательские провайдеры не могут использовать встроенный CLI подписки OpenCode"
+  "errCustomOpencodeDisallowed": "Пользовательские каналы не могут использовать официальный подписочный CLI OpenCode"
 }

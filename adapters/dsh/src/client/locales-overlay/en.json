@@ -56,5 +56,6 @@
   "toastWorkflowEnabled": "Detail Planning & Implementation workflow enabled",
   "toastWorkflowDisabled": "Planning & Implementation disabled; Failover only",
   "triggersWorkflowDisabledNotice": "Detail Planning & Implementation is currently off, so trigger rules are inactive. Re-enable it to resume.",
-  "gotoRouting": "Go to Routing →"
+  "gotoRouting": "Go to Routing →",
+  "errCustomCannotBindDsh": "Custom providers cannot bind the built-in DeepSeek Harness CLI"
 }

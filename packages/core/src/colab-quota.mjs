@@ -254,11 +254,16 @@ export class ColabQuotaCache {
         return this.snapshot;
       }
     }
-    return this._startRefresh(ttlSec);
+    return this._startRefresh(ttlSec, { bypassBurstGuard });
   }
 
-  _startRefresh(ttlSec) {
-    if (this.inFlight) return this.inFlight;
+  _startRefresh(ttlSec, { bypassBurstGuard = false } = {}) {
+    if (bypassBurstGuard) {
+      this._generation++;
+      this.inFlight = null;
+    } else if (this.inFlight) {
+      return this.inFlight;
+    }
     const gen = this._generation;
     const promise = (async () => {
       try {

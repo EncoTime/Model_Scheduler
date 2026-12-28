@@ -1,0 +1,9 @@
+contract = "1.22"
+id = "model-scheduler"
+name = "Model Scheduler"
+version = "3.0.2"
+description = "Multi-model orchestration console with quota-aware failover, custom triggers, and Google Colab management."
+author = "CoffeeOwl"
+license = "Apache-2.0"
+entry = "init.js"
+capabilities = ["server-rpc", "embeds"]

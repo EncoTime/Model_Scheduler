@@ -13,6 +13,7 @@ import { fetchWithRetry, formatNetworkError, isRetryableHttpStatus } from '#core
 import { safeShortMessage } from '#core/redactor.mjs';
 
 export const DEFAULT_DSH_QUOTA_TTL_SEC = 120;
+export const DEFAULT_PLUGIN_VERSION = '3.0.2';
 export const DSH_QUOTA_ERROR_RETRY_TTL_SEC = 30;
 export const MANUAL_DSH_BURST_GUARD_SEC = 10;
 export const DSH_QUOTA_TIMEOUT_MS = 12_000;
@@ -133,9 +134,9 @@ function normalizeBalanceInfosWallets(balanceInfos = []) {
   return sortWallets([...byCurrency.values()]);
 }
 
-function buildClientMeta({ uiLanguage = 'zh', pluginVersion = '3.0.1' } = {}) {
+function buildClientMeta({ uiLanguage = 'zh', pluginVersion = DEFAULT_PLUGIN_VERSION } = {}) {
   return {
-    version: String(pluginVersion || '3.0.1'),
+    version: String(pluginVersion || DEFAULT_PLUGIN_VERSION),
     locale: uiLanguage === 'zh' ? 'zh-CN' : 'en-US',
     timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
   };
@@ -162,7 +163,7 @@ export async function fetchDshAccountQuota({
   deepseekAccount = null,
   deepseekAuth = null,
   uiLanguage = 'zh',
-  pluginVersion = '3.0.1',
+  pluginVersion = DEFAULT_PLUGIN_VERSION,
   fetchImpl = fetch,
   timeoutMs = DSH_QUOTA_TIMEOUT_MS,
 } = {}) {

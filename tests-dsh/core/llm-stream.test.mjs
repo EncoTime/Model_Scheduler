@@ -297,3 +297,43 @@ test('buildChatStreamRequest and buildResponsesStreamRequest project tool result
   assert.equal(respReq.body.input[0].type, 'function_call');
   assert.equal(respReq.body.input[1].type, 'function_call_output');
 });
+
+test('llm-stream avoids double /v1beta, enforces redirect:error, and propagates SSE abort error', async () => {
+  const gReq = buildGeminiStreamRequest({
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/',
+    apiKey: 'gk-test',
+    model: 'gemini-2.5-pro',
+    options: { messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(gReq.url.includes('/v1beta/v1beta'), false);
+  assert.match(gReq.url, /\/v1beta\/models\/gemini-2\.5-pro:streamGenerateContent\?alt=sse$/);
+
+  let seenRedirect = '';
+  const fetchAborted = async (_url, init) => {
+    seenRedirect = init?.redirect || '';
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+        controller.error(new DOMException('stream aborted', 'AbortError'));
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+
+  await assert.rejects(
+    async () => {
+      await collectChunks(
+        streamWireProvider({
+          provider: { wireApi: 'chat' },
+          baseUrl: 'https://example.com',
+          apiKey: 'sk-test',
+          model: 'gpt-4o',
+          options: { messages: [{ role: 'user', content: 'hi' }] },
+          fetchImpl: fetchAborted,
+        }),
+      );
+    },
+    (err) => err?.name === 'AbortError' || /abort/iu.test(err?.message || ''),
+  );
+  assert.equal(seenRedirect, 'error');
+});

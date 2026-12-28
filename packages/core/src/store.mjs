@@ -618,13 +618,20 @@ export function countEligibleStageModels(
     if (preferCliOnly && provider.wireApi === 'gemini') continue;
     if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
     if (provider.kind === 'subscription') {
-      const subCli = provider.cli === 'dsh' ? 'dsh' : provider.cli === 'opencode' ? 'opencode' : 'agy';
+      const subCli =
+        provider.cli === 'dsh'
+          ? 'dsh'
+          : provider.cli === 'opencode'
+            ? 'opencode'
+            : provider.cli === 'codex'
+              ? 'codex'
+              : 'agy';
       if (slot.runner && slot.runner !== 'auto' && slot.runner !== subCli && !(subCli === 'opencode' && slot.runner === 'http')) {
         continue;
       }
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
-    if ((slot.runner === 'http' || slot.runner === 'codex') && effectiveModel === '') continue;
+    if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
     if (provider.wireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
     if (isPackyCodeProvider(provider)) {
       const grp = String(provider.tokenGroup || '').trim().toLowerCase();
@@ -908,7 +915,7 @@ export function createStoreModule(profile = {}) {
     defaultHostSurface = 'app',
     defaultPluginVersion = '0.0.0',
     defaultUpdaterRepo = 'EncoTime/Model_Scheduler',
-    defaultUpdaterAssetName = 'model-scheduler-plugin.zip',
+    defaultUpdaterAssetName = '',
     resolveHostDataSurface,
     extraRoutingStages = [],
     routingExtension = null,
@@ -1069,7 +1076,6 @@ function sanitizeProviderRecord(id, incoming) {
   const rawCli = isBuiltin ? BUILTIN_CLI : normalizeCli(incoming?.cli, tpl?.cli || 'auto');
   const isAgySub = rawCli === 'agy' || tpl?.cli === 'agy';
   const isSubscription = isBuiltin || isAgySub || OPTIONAL_SUB_CLI_SET.has(rawCli) || tpl?.kind === 'subscription';
-  const isNoUrlSub = isBuiltin || isAgySub;
   const cli = isBuiltin
     ? BUILTIN_CLI
     : isAgySub
@@ -1077,6 +1083,7 @@ function sanitizeProviderRecord(id, incoming) {
       : isSubscription
         ? (OPTIONAL_SUB_CLI_SET.has(tpl?.cli) ? tpl.cli : OPTIONAL_SUB_CLI_SET.has(rawCli) ? rawCli : 'opencode')
         : 'auto';
+  const isNoUrlSub = isSubscription && cli !== 'opencode';
   const fallbackWire = tpl?.wireApi || (rawCli === 'claude' ? 'anthropic' : 'chat');
   const wireApi = normalizeWireApi(incoming?.wireApi, fallbackWire);
   const templateDefaultBaseUrl = resolveTemplateDefaultBaseUrl(tpl, wireApi);
@@ -1695,9 +1702,11 @@ class SchedulerStore {
     const token = `${process.pid}:${Date.now()}:${randomUUID()}`;
     let acquired = false;
     let lockInode = 0;
+    let lastTransientErr = null;
     while (Date.now() < deadline) {
       try {
         const lockHandle = await open(this.lockPath, 'wx', 0o600);
+        lastTransientErr = null;
         let handleStat = null;
         let writeErr = null;
         try {
@@ -1720,6 +1729,14 @@ class SchedulerStore {
         lockInode = pathSt.ino;
         break;
       } catch (err) {
+        if (
+          process.platform === 'win32' &&
+          (err?.code === 'EPERM' || err?.code === 'EACCES' || err?.code === 'EBUSY')
+        ) {
+          lastTransientErr = err;
+          await new Promise((r) => setTimeout(r, 25));
+          continue;
+        }
         if (err?.code !== 'EEXIST') throw err;
         // Evict dead-owner locks immediately and stale locks by age, but only if the exact
         // same token/inode/mtime snapshot is still present right before unlink so two
@@ -1754,6 +1771,7 @@ class SchedulerStore {
       }
     }
     if (!acquired) {
+      if (lastTransientErr) throw lastTransientErr;
       const err = new Error(`Timed out acquiring cross-process store lock after ${timeoutMs}ms`);
       err.code = 'ELOCKTIMEOUT';
       throw err;
@@ -2091,7 +2109,7 @@ class SchedulerStore {
       const expectedKind = ALL_SUB_CLI_SET.has(p.cli) ? 'subscription' : 'payg';
       if (p.kind !== expectedKind) throw paramErr();
 
-      if (id === BUILTIN_ID || p.cli === 'agy') {
+      if (ALL_SUB_CLI_SET.has(p.cli) && p.cli !== 'opencode') {
         if ((p.baseUrl !== undefined && p.baseUrl !== '') || (p.defaultBaseUrl !== undefined && p.defaultBaseUrl !== '') || (p.consoleUrl !== undefined && p.consoleUrl !== '')) {
           throw paramErr();
         }
@@ -2183,7 +2201,10 @@ class SchedulerStore {
         throw paramErr();
       }
     }
-    for (const stage of ['plan', 'implement']) {
+    for (const stage of ['plan', 'implement', ...extraRoutingStages]) {
+      if (stage !== 'plan' && stage !== 'implement' && cfg.routing[stage] === undefined) {
+        continue;
+      }
       if (!Array.isArray(cfg.routing[stage])) throw paramErr();
       for (const slot of cfg.routing[stage]) {
         if (!slot || typeof slot !== 'object' || Array.isArray(slot)) throw paramErr();
@@ -2642,6 +2663,12 @@ class SchedulerStore {
       if (current.kind === 'subscription' || ALL_SUB_CLI_SET.has(current.cli)) {
         delete clean.cli;
         delete clean.kind;
+        if (current.cli !== 'opencode') {
+          delete clean.baseUrl;
+          delete clean.consoleUrl;
+          delete clean.tokenGroup;
+          delete clean.balanceUserId;
+        }
       } else if ('cli' in clean) {
         const nextCli = normalizeCli(clean.cli, current.cli);
         if (nextCli === BUILTIN_CLI) throw new Error(ERR_BIND_BUILTIN);
@@ -3181,7 +3208,7 @@ class SchedulerStore {
     if (!provider) {
       throw new Error(`Unknown provider: ${providerId}`);
     }
-    if (provider.cli === BUILTIN_CLI) {
+    if (provider.cli === BUILTIN_CLI && provider.cli !== 'opencode') {
       throw new Error(ERR_NO_KEYS_BUILTIN(providerId));
     }
     if (provider.kind !== 'payg' && provider.cli !== 'opencode') {

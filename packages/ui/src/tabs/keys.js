@@ -51,7 +51,9 @@ export function createKeysTab(ctx) {
       : tr('subChannelsTab');
     const pools = [
       ...keyCapableProviders.map((p) => ({ id: p.id, label: p.name })),
-      { id: '__subscriptions__', label: subLabel },
+      ...(subProviders.length > 0 || keyCapableProviders.length === 0
+        ? [{ id: '__subscriptions__', label: subLabel }]
+        : []),
     ];
 
     if (!pools.some((p) => p.id === uiState.selectedKeyPool)) {

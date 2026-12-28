@@ -944,3 +944,102 @@ test('importSafeConfig preserves local Colab settings when importing legacy or e
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('buildColabVmResumableUploadPython recovers from HTTP 308 without Range without skipping chunks', async () => {
+  const pyCode = buildColabVmResumableUploadPython({
+    remotePath: '/content/sample.bin',
+    uploadUrl: 'http://127.0.0.1:9999/upload',
+    mimeType: 'application/octet-stream',
+    chunkBytes: 256 * 1024,
+  });
+  assert.ok(pyCode.includes('_query_offset'), 'python uploader must query offset when 308 omits Range');
+
+  // Execute end-to-end against a local loopback server when python3 is available
+  let hasPython3 = false;
+  try {
+    await execFileAsync('python3', ['--version'], { timeout: 3000 });
+    hasPython3 = true;
+  } catch {
+    hasPython3 = false;
+  }
+  if (!hasPython3) return;
+
+  const dir = await mkdtemp(join(tmpdir(), 'ms-drive-py308-'));
+  const payload = Buffer.alloc(600 * 1024, 0x42);
+  const filePath = join(dir, 'sample.bin');
+  await writeFile(filePath, payload);
+
+  let received = Buffer.alloc(0);
+  let injectedNoRange308 = false;
+  let queryCount = 0;
+  let putCount = 0;
+  const srv = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const cr = String(req.headers['content-range'] || '');
+      if (cr.startsWith('bytes */')) {
+        queryCount += 1;
+        if (received.length === 0) {
+          res.writeHead(308);
+          res.end();
+        } else {
+          res.writeHead(308, { Range: `bytes=0-${received.length - 1}` });
+          res.end();
+        }
+        return;
+      }
+      putCount += 1;
+      const m = cr.match(/^bytes (\d+)-(\d+)\/(\d+)$/u);
+      if (!m) {
+        res.writeHead(400);
+        res.end('bad range');
+        return;
+      }
+      const start = Number(m[1]);
+      const end = Number(m[2]);
+      const total = Number(m[3]);
+      if (!injectedNoRange308) {
+        injectedNoRange308 = true;
+        res.writeHead(308);
+        res.end();
+        return;
+      }
+      if (start !== received.length) {
+        res.writeHead(409);
+        res.end(`offset mismatch ${start} != ${received.length}`);
+        return;
+      }
+      received = Buffer.concat([received, body]);
+      if (end + 1 < total) {
+        res.writeHead(308, { Range: `bytes=0-${end}` });
+        res.end();
+      } else {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'file_308', name: 'sample.bin', size: String(total) }));
+      }
+    });
+  });
+
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = srv.address().port;
+    const py = buildColabVmResumableUploadPython({
+      remotePath: filePath,
+      uploadUrl: `http://127.0.0.1:${port}/upload`,
+      mimeType: 'application/octet-stream',
+      chunkBytes: 256 * 1024,
+    });
+    const pyPath = join(dir, 'upload.py');
+    await writeFile(pyPath, py, 'utf8');
+    await execFileAsync('python3', [pyPath], { timeout: 10000 });
+    assert.equal(received.length, payload.length);
+    assert.equal(received.equals(payload), true);
+    assert.equal(queryCount, 1);
+    assert.equal(putCount, 4);
+  } finally {
+    srv.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -271,12 +271,20 @@ const FAILED_RECORD_STATUSES = new Set([
 ]);
 const CONTROL_CHAR_OR_LINE_SEP_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
 
+function stripWinExtendedPrefix(p) {
+  const s = String(p ?? '');
+  if (/^\\\\\?\\UNC\\/iu.test(s)) return `//${s.slice(8)}`;
+  if (/^\/\/\?\/UNC\//iu.test(s)) return `//${s.slice(8)}`;
+  if (/^\\\\\?\\/u.test(s) || /^\/\/\?\//u.test(s)) return s.slice(4);
+  return s;
+}
+
 function resolveCanonicalPluginData(rawPluginData, env = process.env, home = homedir()) {
   const explicitOverride = String(env.MODEL_SCHEDULER_DATA_DIR || '').trim();
   if (explicitOverride) return explicitOverride;
   const trimmed = String(rawPluginData || '').trim();
   if (!trimmed) return '';
-  const abs = resolve(trimmed);
+  const abs = resolve(stripWinExtendedPrefix(trimmed));
   const normAbs = abs.replace(/\\/gu, '/');
   const normHome = resolve(home).replace(/\\/gu, '/').replace(/\/+$/u, '');
   const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
@@ -424,10 +432,10 @@ function isSubagentPayload(payload) {
 }
 
 function resolveRealPathDetailed(p, _hops = 0, _seen = new Set()) {
-  const abs = resolve(String(p));
+  const abs = resolve(stripWinExtendedPrefix(String(p)));
   if (_hops > 64) return { path: null, reason: 'too_many_hops', seen: _seen };
   try {
-    return { path: realpathSync(abs), reason: 'ok', seen: _seen };
+    return { path: stripWinExtendedPrefix(realpathSync(abs)), reason: 'ok', seen: _seen };
   } catch {
     // Follow dangling symlinks and walk up to the nearest existing ancestor
     // (e.g. write_file target does not exist yet or points through a dangling symlink).
@@ -489,7 +497,7 @@ function resolveRealPathWithFallback(p) {
 }
 
 function normalizePathForCompare(p) {
-  let normalized = resolveRealPathWithFallback(p).replace(/\\/gu, '/');
+  let normalized = stripWinExtendedPrefix(resolveRealPathWithFallback(p)).replace(/\\/gu, '/');
   const isRoot = normalized === '/' || /^[A-Za-z]:\/$/u.test(normalized);
   if (!isRoot) {
     normalized = normalized.replace(/\/+$/u, '');

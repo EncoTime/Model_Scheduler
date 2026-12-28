@@ -497,6 +497,7 @@ test('collectEligibleQuotaTasks skips cooling cards on forceRefresh only', async
   const invoked = [];
   const collectEligibleQuotaTasks = new Function(
     'uiState',
+    'extensions',
     'getRefreshCooldownMs',
     'fetchAgyQuota',
     'fetchOpencodeQuota',
@@ -504,6 +505,7 @@ test('collectEligibleQuotaTasks skips cooling cards on forceRefresh only', async
     `${fnSrc}; return collectEligibleQuotaTasks;`,
   )(
     uiState,
+    {},
     (k) => cooldowns[k] || 0,
     () => invoked.push('agy'),
     () => invoked.push('opencode'),
@@ -992,6 +994,7 @@ test('fetchProviderQuotas, fetchAgyQuota, and fetchOpencodeQuota abort on stateE
 
 test('countEligibleStageModelsUi excludes http and gemini slots in implement stage only', async () => {
   const app = await readUiAppSource();
+  const subSrc = extractFunctionSource(app, 'function resolveSubscriptionCliUi(');
   const fnSrc = extractFunctionSource(app, 'function countEligibleStageModelsUi(');
   const uiState = {
     data: {
@@ -1019,7 +1022,7 @@ test('countEligibleStageModelsUi excludes http and gemini slots in implement sta
   const countFn = new Function(
     'uiState',
     'FORBIDDEN_UI_OBJECT_KEYS',
-    `${fnSrc}; return countEligibleStageModelsUi;`,
+    `${subSrc}\n${fnSrc}; return countEligibleStageModelsUi;`,
   )(uiState, new Set(['__proto__', 'constructor', 'prototype', 'toString']));
 
   assert.equal(countFn('plan', 'parallel'), 3);
@@ -1244,6 +1247,7 @@ test('saveRoutingLocked clears routingSaving before render and mode/concurrency 
 
 test('countEligibleStageModelsUi skips model-less explicit http and codex slots', async () => {
   const app = await readUiAppSource();
+  const subSrc = extractFunctionSource(app, 'function resolveSubscriptionCliUi(');
   const fnSrc = extractFunctionSource(app, 'function countEligibleStageModelsUi(');
   const uiState = {
     data: {
@@ -1273,7 +1277,7 @@ test('countEligibleStageModelsUi skips model-less explicit http and codex slots'
   const countFn = new Function(
     'uiState',
     'FORBIDDEN_UI_OBJECT_KEYS',
-    `${fnSrc}; return countEligibleStageModelsUi;`,
+    `${subSrc}\n${fnSrc}; return countEligibleStageModelsUi;`,
   )(uiState, new Set(['__proto__', 'constructor', 'prototype', 'toString']));
 
   assert.equal(countFn('plan', 'parallel'), 2, 'only fallbackProv (defaultModel) and auto claude qualify');
@@ -1537,6 +1541,7 @@ test('cooldown tick optimization skips SVG markup generation unless transitionin
   };
   let renderIconCalls = 0;
   const patchFn = new Function(
+    'disposed',
     'qsa',
     'REFRESH_BTN_CONFIG',
     'getRefreshButtonView',
@@ -1544,6 +1549,7 @@ test('cooldown tick optimization skips SVG markup generation unless transitionin
     'esc',
     `${patchSrc}; return patchRefreshButtons;`,
   )(
+    false,
     () => [btn],
     { 'btn-refresh-all': { key: 'all' } },
     ({ includeIconHtml }) =>
@@ -1820,12 +1826,13 @@ test('ensureActiveRunPolling polls on locked config tabs, auto-unlocks when drai
 
   const LOCKED_CONFIG_TABS = new Set(['routing', 'providers', 'keys', 'backup']);
   const harness = new Function(
-    'uiState', 'LOCKED_CONFIG_TABS', 'document', 'setInterval', 'clearInterval',
+    'disposed', 'uiState', 'LOCKED_CONFIG_TABS', 'document', 'setInterval', 'clearInterval',
     'callTool', 'syncHeaderHealth', 'render', 'panelRoot', 'isEditingFormInput',
     'sameActiveRunBranches', 'hasSameObjectKeys', 'formatDuration', 'tr',
     `${getActiveSrc}\n${pollSrc}\n${lockErrSrc}\n${syncSrc}
      return { ensureActiveRunPolling, isConfigLockedError, syncActiveRunsAfterLockError };`,
   )(
+    false,
     uiState,
     LOCKED_CONFIG_TABS,
     { hidden: false },
@@ -1912,6 +1919,7 @@ test('getSlotStatusBadge returns ok/err state for rank-num pills and omits inlin
   assert.match(cssSrc, /\.rank-num\.rank-err\s*\{/u);
 
   const isKeySrc = extractFunctionSource(appSrc, 'function isKeyUsableUi(');
+  const subSrc = extractFunctionSource(appSrc, 'function resolveSubscriptionCliUi(');
   const badgeSrc = extractFunctionSource(appSrc, 'function getSlotStatusBadge(');
   const candSrc = extractFunctionSource(appSrc, 'function getPreferredCliCandidatesUi(');
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1956,7 +1964,7 @@ test('getSlotStatusBadge returns ok/err state for rank-num pills and omits inlin
   };
   const getSlotStatusBadge = new Function(
     'uiState', 'tr', 'esc', 'cliDisplayName', 'isPackyRestrictedGroupUi', 'getPackyRequiredCliUi',
-    `${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
+    `${subSrc}\n${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
   )(uiState, tr, esc, (id) => id, () => false, () => '');
 
   const okSub = getSlotStatusBadge({ providerId: 'agy', model: 'gemini-4-carbon', enabled: true, runner: 'auto' }, 'plan');
@@ -2164,11 +2172,12 @@ test('progressive cooldown: fast card starts countdown immediately while slow ca
     },
   };
   const { collectEligibleQuotaTasks } = new Function(
-    'uiState', 'callTool', 'showToast', 'tr', 'render', 'patchRefreshButtons',
+    'uiState', 'extensions', 'callTool', 'showToast', 'tr', 'render', 'patchRefreshButtons',
     'canSafeBackgroundRender', 'startRefreshCooldown', 'getRefreshCooldownMs', 'fetchOpencodeQuota',
     `${pqSrc}\n${agySrc}\n${collectSrc}\nreturn { collectEligibleQuotaTasks };`,
   )(
     uiState,
+    {},
     (tool) => {
       if (tool === 'app_refresh_provider_quotas') {
         return Promise.resolve({ providerQuotas: { openai: { ok: true } } });
@@ -2243,6 +2252,7 @@ function extractObjectLiteralSource(source, marker) {
 test('getSlotStatusBadge keeps Stage 3 Auto ready via dsh fallback and rejects PAYG opencode runner', async () => {
   const appSrc = await readUiAppSource();
   const isKeySrc = extractFunctionSource(appSrc, 'function isKeyUsableUi(');
+  const subSrc = extractFunctionSource(appSrc, 'function resolveSubscriptionCliUi(');
   const badgeSrc = extractFunctionSource(appSrc, 'function getSlotStatusBadge(');
   const candSrc = extractFunctionSource(appSrc, 'function getPreferredCliCandidatesUi(');
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2283,7 +2293,7 @@ test('getSlotStatusBadge keeps Stage 3 Auto ready via dsh fallback and rejects P
   };
   const getSlotStatusBadge = new Function(
     'uiState', 'tr', 'esc', 'cliDisplayName', 'isPackyRestrictedGroupUi', 'getPackyRequiredCliUi',
-    `${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
+    `${subSrc}\n${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
   )(uiState, tr, esc, (id) => cliNames[id] || id, () => false, () => '');
 
   // Stage 3 Auto + wireApi 'chat' + non-OpenAI model + only dsh installed → Ready (mirrors router.mjs resolveRuntimeRunner)
@@ -2322,6 +2332,7 @@ test('getSlotStatusBadge keeps Stage 3 Auto ready via dsh fallback and rejects P
 
 test('countEligibleStageModelsUi skips opencode runner slots on non-subscription providers', async () => {
   const app = await readUiAppSource();
+  const subSrc = extractFunctionSource(app, 'function resolveSubscriptionCliUi(');
   const fnSrc = extractFunctionSource(app, 'function countEligibleStageModelsUi(');
   const uiState = {
     data: {
@@ -2349,7 +2360,7 @@ test('countEligibleStageModelsUi skips opencode runner slots on non-subscription
   const countFn = new Function(
     'uiState',
     'FORBIDDEN_UI_OBJECT_KEYS',
-    `${fnSrc}; return countEligibleStageModelsUi;`,
+    `${subSrc}\n${fnSrc}; return countEligibleStageModelsUi;`,
   )(uiState, new Set(['__proto__', 'constructor', 'prototype', 'toString']));
 
   assert.equal(countFn('plan', 'parallel'), 2, 'PAYG opencode slot is skipped; subscription opencode & auto slots count');
@@ -2545,6 +2556,7 @@ test('Round 1 UI helpers: Packy hostname precedence, agy opencode disabled, form
     extractFunctionSource(appSrc, 'function formatBytes('),
     extractFunctionSource(appSrc, 'function formatDuration('),
     extractFunctionSource(appSrc, 'function escapeAttrSelectorValue('),
+    extractFunctionSource(appSrc, 'function resolveSubscriptionCliUi('),
     extractFunctionSource(appSrc, 'function countEligibleStageModelsUi('),
   ];
   const uiState = {

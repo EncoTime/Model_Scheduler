@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "Пресет Colab сохранён",
   "toastColabPresetDeleted": "Пресет Colab удалён",
   "colabIdleBadge": "Простой {min}m",
+  "colabSessionUptimeLabel": "Время работы",
+  "colabSessionObservedUptimeLabel": "Наблюдается",
+  "colabSessionConsumedLabel": "Расход (оц.)",
+  "colabSessionSharedBilling": "Общий тариф",
+  "colabSessionStartedAtTip": "Создано: {time} (официальный журнал colab)",
+  "colabSessionObservedTip": "Наблюдается онлайн с {time}",
+  "colabSessionConsumedEstTip": "Оценка по официальной ставке {rate} CU/hr",
+  "colabSessionConsumedSharedTip": "Общая ставка {rate} CU/hr для нескольких ВМ",
   "colabStopInspecting": "Проверка временного диска...",
   "colabStopLargeWeightWarn": "На временном диске ~{gb} ГБ весов — при остановке они будут удалены.",
   "colabStopRecentOutputsWarn": "Найдено недавних файлов: {count}. Убедитесь, что они сохранены.",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "Импортировано: добавлено {added}, обновлено {updated}",
   "colabDriveAccountLabel": "Аккаунт Google Drive",
   "colabDriveSeparateAccountHint": "Можно использовать другой аккаунт Google отдельно от Colab (оставьте Colab в режиме «OAuth2 (по умолчанию)»).",
-  "colabDriveQuotaProjectDetected": "Проект квоты: {project}"
+  "colabDriveQuotaProjectDetected": "Проект квоты: {project}",
+  "errSubChannelDuplicate": "{name} — единый официальный подписочный канал, его нельзя добавить повторно"
 }

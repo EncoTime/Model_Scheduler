@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "多模型调度、额度监控与可视化控制台",
+  "open_console": "打开 Model Scheduler 控制台",
+  "refresh": "刷新",
+  "open_browser": "在浏览器中打开",
+  "opened_browser": "已在浏览器中打开控制台",
+  "mode_label": "触发模式",
+  "offline": "服务离线",
+  "load_failed": "无法连接 Model Scheduler 服务"
+}

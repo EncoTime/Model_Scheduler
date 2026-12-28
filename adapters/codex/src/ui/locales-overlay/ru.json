@@ -1,0 +1,16 @@
+{
+  "foCache": "Кэш квоты (сек)",
+  "subChannelsTab": "Codex",
+  "subChannelsMultiTab": "Подписки",
+  "updaterSummary": "Версия и проверка обновлений",
+  "updaterApply": "Проверить обновления",
+  "updaterManualHint": "Выполните в терминале следующую команду для обновления:",
+  "timeoutHint": "Потоковые CLI (Codex / Antigravity / Claude / OpenCode / DeepSeek Harness) используют это время как тайм-аут простоя и продлевают его при активном выводе (до 2× для планирования / до 3× для реализации, максимум 1800 с).",
+  "triggerModeKeywordsHint": "Model Scheduler запускается только при наличии включённой фразы-триггера в сообщении; обычные диалоги остаются в стандартном режиме Codex.",
+  "errBuiltinProviderProtected": "Встроенный канал Codex нельзя удалить",
+  "errAgyBuiltinSingle": "Codex уже встроен и не может быть добавлен повторно",
+  "errCustomCannotBindAgy": "Пользовательские каналы не могут использовать официальный CLI Antigravity",
+  "errCustomOpencodeDisallowed": "Пользовательские каналы не могут использовать официальный подписочный CLI OpenCode",
+  "errCustomCannotBindCodex": "Пользовательские каналы не могут использовать встроенный CLI Codex",
+  "errCustomCannotBindDsh": "Пользовательские каналы не могут использовать официальный CLI DeepSeek Harness"
+}

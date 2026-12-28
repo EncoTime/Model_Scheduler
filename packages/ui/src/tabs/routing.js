@@ -721,12 +721,6 @@ export function createRoutingTab(ctx) {
   // ---- TAB 1 EVENTS ----
   const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
   const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, showToast, openExternalUrl, getRefreshCooldownMs, panelRoot };
-  panelRoot.querySelectorAll('[data-open-ext]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const url = btn.dataset.openExt;
-      if (url && typeof openExternalUrl === 'function') openExternalUrl(url);
-    });
-  });
   const refreshQuotaBtn = byId('btn-refresh-quota');
   if (refreshQuotaBtn) {
     refreshQuotaBtn.addEventListener('click', () => {

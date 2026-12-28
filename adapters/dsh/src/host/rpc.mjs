@@ -3,6 +3,8 @@
  * Strictly rejects non-owner peers; never exposed to `ctx.tools`.
  */
 
+import { safeShortMessage } from '#core/redactor.mjs';
+
 export const RPC_CHANNEL = '/model-scheduler';
 
 export function createRpcHandler(service) {
@@ -26,11 +28,12 @@ export function createRpcHandler(service) {
       if (Array.isArray(err?.activeRuns)) {
         details.activeRuns = err.activeRuns;
       }
+      const secrets = service.store?.getAllSecretValues?.() || [];
       return {
         ok: false,
         error: {
           code: String(code),
-          message: err instanceof Error ? err.message : String(err),
+          message: safeShortMessage(err instanceof Error ? err.message : String(err), secrets, 400),
           details,
         },
       };

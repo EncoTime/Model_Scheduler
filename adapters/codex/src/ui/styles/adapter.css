@@ -1,0 +1,33 @@
+/* Codex console layout overrides — zero color literals (tokens only). */
+#app,
+.ms-cx-root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ms-cx-root .shell {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ms-cx-root .workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ms-cx-root .workspace > * {
+  flex-shrink: 0;
+}
+
+.ms-cx-update-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

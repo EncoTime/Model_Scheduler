@@ -56,5 +56,6 @@
   "toastWorkflowEnabled": "Cursus operis activatus est",
   "toastWorkflowDisabled": "Consilium et exsecutio exstincta; subsidium tantum activum",
   "triggersWorkflowDisabledNotice": "Consilium et Exsecutio exstincta sunt; incitamenta nunc quiescent.",
-  "gotoRouting": "Ad Iter →"
+  "gotoRouting": "Ad Iter →",
+  "errCustomCannotBindDsh": "Canales proprii CLI insito DeepSeek Harness coniungi non possunt"
 }

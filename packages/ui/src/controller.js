@@ -72,10 +72,10 @@ export function mountConsole(rootEl, options = {}) {
     rootEl.classList.add(...platformProfile.rootClasses);
   }
   const hasNativeSwitch = typeof HTMLInputElement !== "undefined" && "switch" in HTMLInputElement.prototype;
+  const switchRoot = rootEl.closest?.('.ms-root') || rootEl;
+  switchRoot.dataset.nativeSwitch = String(hasNativeSwitch);
   if (platformProfile.langTarget === 'document' && typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.dataset.nativeSwitch = String(hasNativeSwitch);
-  } else {
-    rootEl.dataset.nativeSwitch = String(hasNativeSwitch);
   }
   if (platformProfile.renderShell) {
     rootEl.innerHTML = `
@@ -207,6 +207,7 @@ const uiState = {
   colabSessionsError: '',
   colabSessionsErrorCode: '',
   colabWhoami: hostBridge.initialColabOverview?.whoami || null,
+  colabTelemetryTimer: null,
   colabCreating: false,
   colabActionBusy: null,
   confirmStopColabTarget: null,
@@ -359,7 +360,7 @@ function stopRefreshCooldownTicker() {
 }
 
 function ensureRefreshCooldownTicker() {
-  if (uiState.refreshCooldownTimer) return;
+  if (disposed || uiState.refreshCooldownTimer) return;
   if (document.hidden || !hasActiveRefreshCooldown()) {
     patchRefreshButtons();
     return;
@@ -375,6 +376,7 @@ function ensureRefreshCooldownTicker() {
 }
 
 function startRefreshCooldown(keys, durationMs = REFRESH_COOLDOWN_MS) {
+  if (disposed) return;
   const list = Array.isArray(keys) ? keys : [keys];
   const now = Date.now();
   const untilMs = now + Math.max(0, Number(durationMs) || 0);
@@ -448,6 +450,7 @@ function renderRefreshButtonMarkup({ id, key, className = '', unavailable = fals
 }
 
 function patchRefreshButtons(now = Date.now()) {
+  if (disposed) return;
   qsa('[data-refresh-key]').forEach((btn) => {
     const id = btn.dataset.id || btn.id || '';
     const cfg = (typeof extensions !== 'undefined' && extensions?.extraRefreshButtons?.[id]) || REFRESH_BTN_CONFIG[id] || {};
@@ -489,6 +492,7 @@ const topRefreshBtn = byId('btn-refresh-all');
 
 let toastTimer = null;
 function showToast(msg) {
+  if (disposed) return;
   toastEl.textContent = translateServerMessage(uiState.lang, msg);
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
@@ -991,6 +995,179 @@ const COLAB_AUTH_POLL_INTERVAL_MS = 3000;
 const COLAB_LIVE_SYNC_INTERVAL_MS = 10_000;
 const COLAB_AUTH_WATCH_WINDOW_MS = 3 * 60 * 1000;
 const COLAB_FOCUS_REFRESH_MIN_GAP_MS = 1500;
+const COLAB_TELEMETRY_TICK_MS = 15_000;
+
+function formatColabDurationUi(uptimeSec) {
+  const totalSec = Math.max(0, Math.floor(Number(uptimeSec) || 0));
+  if (totalSec < 60) return '<1m';
+  const totalMin = Math.floor(totalSec / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const totalHours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHours < 24) return remMin > 0 ? `${totalHours}h ${remMin}m` : `${totalHours}h`;
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+function computeLiveColabSessionTelemetry(session, colabQuota, activeCount, nowMs = Date.now()) {
+  const startedAtMsRaw = Number(session?.startedAtMs);
+  const hasStart = Number.isFinite(startedAtMsRaw) && startedAtMsRaw > 0;
+  const startedAtMs = hasStart ? Math.min(startedAtMsRaw, nowMs) : null;
+  const startedAtSource = session?.startedAtSource === 'cli_log' ? 'cli_log' : 'observed';
+  const uptimeSec =
+    startedAtMs !== null
+      ? Math.max(0, Math.floor((nowMs - startedAtMs) / 1000))
+      : Math.max(0, Math.floor(Number(session?.uptimeSec) || 0));
+  const uptimeText = startedAtMs !== null || session?.uptimeSec !== undefined ? formatColabDurationUi(uptimeSec) : '--';
+  const startedTimeStr = startedAtMs !== null ? formatLocalTimestamp(new Date(startedAtMs).toISOString()) : '';
+  const uptimeTip = startedTimeStr
+    ? tr(startedAtSource === 'cli_log' ? 'colabSessionStartedAtTip' : 'colabSessionObservedTip', { time: startedTimeStr })
+    : '';
+
+  const liveRate =
+    colabQuota?.ok && typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly)
+      ? Math.max(0, colabQuota.rateHourly)
+      : null;
+
+  let usedText = '--';
+  let usedCls = 'is-muted';
+  let usedTip = '';
+  let consumedCuMode = session?.consumedCuMode || 'unavailable';
+
+  if (liveRate === 0) {
+    consumedCuMode = 'exact_zero';
+    usedText = '0.00 CU';
+    usedCls = 'is-zero';
+    usedTip = tr('colabSessionConsumedEstTip', { rate: '0.00' });
+  } else if (activeCount === 1 && liveRate !== null && liveRate > 0) {
+    consumedCuMode = startedAtSource === 'cli_log' ? 'estimated' : 'observed';
+    const cu = Math.round(((uptimeSec / 3600) * liveRate) * 100) / 100;
+    usedText = `≈ ${cu.toFixed(2)} CU`;
+    usedCls = 'is-est';
+    usedTip = tr('colabSessionConsumedEstTip', { rate: liveRate.toFixed(2) });
+  } else if (activeCount > 1 && liveRate !== null && liveRate > 0) {
+    consumedCuMode = 'multi_instance_shared';
+    usedText = tr('colabSessionSharedBilling');
+    usedCls = 'is-muted';
+    usedTip = tr('colabSessionConsumedSharedTip', { rate: liveRate.toFixed(2) });
+  } else if (session?.consumedCuMode === 'exact_zero') {
+    usedText = '0.00 CU';
+    usedCls = 'is-zero';
+  } else if (
+    (session?.consumedCuMode === 'estimated' || session?.consumedCuMode === 'observed') &&
+    typeof session?.consumedCu === 'number' &&
+    Number.isFinite(session.consumedCu)
+  ) {
+    usedText = `≈ ${session.consumedCu.toFixed(2)} CU`;
+    usedCls = 'is-est';
+  } else if (session?.consumedCuMode === 'multi_instance_shared') {
+    usedText = tr('colabSessionSharedBilling');
+    usedCls = 'is-muted';
+  }
+
+  return {
+    startedAtMs,
+    startedAtSource,
+    uptimeSec,
+    uptimeText,
+    uptimeTip,
+    usedText,
+    usedCls,
+    usedTip,
+    consumedCuMode,
+  };
+}
+
+function stopColabTelemetryTick() {
+  if (uiState.colabTelemetryTimer) {
+    clearInterval(uiState.colabTelemetryTimer);
+    uiState.colabTelemetryTimer = null;
+  }
+}
+
+function patchColabSessionTelemetryDom() {
+  if (!panelRoot || uiState.tab !== 'colab' || uiState.colabSubTab !== 'runtime') return;
+  const sessions = Array.isArray(uiState.colabSessions) ? uiState.colabSessions : [];
+  if (sessions.length === 0) return;
+  const activeCount = sessions.length;
+  const colabQuota = uiState.data?.colabQuota || null;
+  const nowMs = Date.now();
+  const byKey = new Map();
+  for (const s of sessions) {
+    const key = String(s?.endpoint || s?.name || '').trim();
+    if (key) byKey.set(key, s);
+  }
+  panelRoot.querySelectorAll('[data-colab-uptime]').forEach((el) => {
+    const s = byKey.get(el.dataset.colabUptime);
+    if (!s) return;
+    const t = computeLiveColabSessionTelemetry(s, colabQuota, activeCount, nowMs);
+    el.textContent = t.uptimeText;
+    if (t.uptimeTip) el.title = t.uptimeTip;
+  });
+  panelRoot.querySelectorAll('[data-colab-used-cu]').forEach((el) => {
+    const s = byKey.get(el.dataset.colabUsedCu);
+    if (!s) return;
+    const t = computeLiveColabSessionTelemetry(s, colabQuota, activeCount, nowMs);
+    el.textContent = t.usedText;
+    el.classList.remove('is-est', 'is-zero', 'is-muted');
+    el.classList.add(t.usedCls);
+    if (t.usedTip) el.title = t.usedTip;
+    else el.removeAttribute('title');
+  });
+}
+
+function ensureColabTelemetryTick() {
+  if (disposed) {
+    stopColabTelemetryTick();
+    return;
+  }
+  const canTick = Boolean(
+    !document.hidden &&
+      uiState.data &&
+      uiState.tab === 'colab' &&
+      uiState.colabSubTab === 'runtime' &&
+      Array.isArray(uiState.colabSessions) &&
+      uiState.colabSessions.length > 0,
+  );
+  if (!canTick) {
+    stopColabTelemetryTick();
+    return;
+  }
+  if (!uiState.colabTelemetryTimer) {
+    uiState.colabTelemetryTimer = setInterval(() => {
+      if (
+        document.hidden ||
+        !uiState.data ||
+        uiState.tab !== 'colab' ||
+        uiState.colabSubTab !== 'runtime' ||
+        !Array.isArray(uiState.colabSessions) ||
+        uiState.colabSessions.length === 0
+      ) {
+        stopColabTelemetryTick();
+        return;
+      }
+      patchColabSessionTelemetryDom();
+    }, COLAB_TELEMETRY_TICK_MS);
+  }
+}
+
+function hydrateColabOverviewFromState(fresh) {
+  const cached = fresh?.colabOverview;
+  if (!cached || typeof cached !== 'object') return;
+  if (Array.isArray(cached.sessions) && (cached.sessions.length > 0 || cached.ok) && !uiState.colabSessionsOk && uiState.colabSessions.length === 0) {
+    uiState.colabSessions = cached.sessions;
+    uiState.colabSessionsOk = Boolean(cached.ok);
+    const named = uiState.colabSessions.filter((s) => s && !s.isOrphan && s.name);
+    if (named.length > 0) {
+      if (!named.some((s) => s.name === uiState.colabExecSession)) uiState.colabExecSession = named[0].name;
+      if (!named.some((s) => s.name === uiState.colabFilesSession)) uiState.colabFilesSession = named[0].name;
+    }
+  }
+  if (cached.whoami && !uiState.colabWhoami) {
+    uiState.colabWhoami = cached.whoami;
+  }
+}
 
 function isColabAwaitingAuth(data = uiState.data) {
   if (!data?.config?.colabMonitor?.enabled || !data?.clis?.colab?.installed) return false;
@@ -1022,6 +1199,7 @@ function clearColabSignedInState({ error = '', errorCode = '' } = {}) {
   uiState.colabSessionsOk = false;
   uiState.colabSessionsError = error;
   uiState.colabSessionsErrorCode = errorCode;
+  stopColabTelemetryTick();
   uiState.colabExecSession = '';
   uiState.colabExecResult = null;
   uiState.colabFilesSession = '';
@@ -1132,6 +1310,10 @@ async function probeColabAuthReady() {
 }
 
 function ensureColabAuthPolling() {
+  if (disposed) {
+    stopColabAuthPolling();
+    return;
+  }
   const canPoll = Boolean(
     !document.hidden &&
       uiState.data &&
@@ -1214,6 +1396,10 @@ function stopColabDriveAuthPolling({ resetWindow = false } = {}) {
 }
 
 function ensureColabDriveAuthPolling() {
+  if (disposed) {
+    stopColabDriveAuthPolling({ resetWindow: false });
+    return;
+  }
   const enabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
   if (!enabled || !uiState.data || uiState.tab !== 'colab') {
     stopColabDriveAuthPolling({ resetWindow: true });
@@ -1389,7 +1575,7 @@ function handleColabReturnFocus() {
   }
 }
 
-// DeepSeek Harness host RPC concurrency budget.
+// Host RPC concurrency budget.
 // Keep in-flight requests conservatively <= 3 and prioritize interactive actions over background sync/polling.
 const MAX_CONCURRENT_TOOL_CALLS = 3;
 const BACKGROUND_TOOL_NAMES = new Set([
@@ -1657,6 +1843,7 @@ async function refreshStateAfterUpdate() {
     if (epoch !== uiState.stateEpoch) return { ok: false, stale: true };
     uiState.selectedModelsDraft = {};
     uiState.data = normalizeStatePayload(fresh);
+    hydrateColabOverviewFromState(uiState.data);
     syncLangFromConfig(uiState.data?.config);
     if (uiState.dragging) {
       uiState.pendingRenderAfterDrag = true;
@@ -1737,6 +1924,7 @@ function hasCliStructureMatch(prevClis, nextClis) {
 }
 
 function ensureUpdatePolling() {
+  if (disposed) return;
   const running = uiState.data?.updaterStatus?.job?.state === 'running';
   if (running && !document.hidden && !uiState.updatePollTimer) {
     uiState.updatePollErrors = 0;
@@ -1820,6 +2008,7 @@ function ensureUpdatePolling() {
 }
 
 function ensureCliJobPolling() {
+  if (disposed) return;
   const clis = Object.values(uiState.data?.clis || {});
   const running = clis.some((c) => c?.installJob?.state === 'running');
   if (running && !document.hidden && !uiState.cliPollTimer) {
@@ -2077,6 +2266,7 @@ function getRunModeBadgeLabel(mode) {
 }
 
 function ensureActiveRunPolling() {
+  if (disposed) return;
   const activeList = getActiveRunsList();
   const shouldPollTab = uiState.tab === 'runs' || LOCKED_CONFIG_TABS.has(uiState.tab);
   const active = activeList.length > 0 && shouldPollTab && !document.hidden && !uiState.cancellingRun;
@@ -2302,6 +2492,7 @@ async function fetchColabFiles(session, path = '/content', { silent = false } = 
   try {
     const res = await callTool('app_colab_ls', { session: targetSession, path: targetPath });
     if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabFilesReqSeq) return false;
+    if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
     uiState.colabFilesPath = res.path || targetPath;
     uiState.colabFilesEntries = Array.isArray(res.entries) ? res.entries : [];
     return true;
@@ -2506,10 +2697,17 @@ function getValidPackyGroups(catalog) {
     : [];
 }
 
+function resolveSubscriptionCliUi(provider) {
+  if (provider?.cli === 'opencode') return 'opencode';
+  if (provider?.cli === 'dsh') return 'dsh';
+  if (provider?.cli === 'codex') return 'codex';
+  return 'agy';
+}
+
 function getPreferredCliCandidatesUi(provider, model = '') {
   if (!provider) return ['codex'];
   if (provider.kind === 'subscription') {
-    return [provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : 'agy'];
+    return [resolveSubscriptionCliUi(provider)];
   }
   if (provider.wireApi === 'anthropic') return ['claude'];
   if (provider.wireApi === 'gemini') return [];
@@ -2564,7 +2762,7 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   // Subscription provider: Antigravity always uses agy CLI;
   // OpenCode Go uses opencode CLI, or direct HTTP in plan stage if personal API key is configured.
   if (provider.kind === 'subscription') {
-    const cliId = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : 'agy';
+    const cliId = resolveSubscriptionCliUi(provider);
     const requested = slot.runner || 'auto';
     if (requested !== 'auto' && requested !== cliId && !(cliId === 'opencode' && stage === 'plan' && requested === 'http')) {
       const label = `${cliDisplayName(cliId)} · ${tr('badgeSubCli')}`;
@@ -2830,6 +3028,7 @@ function isRunnerOptionDisabledUi(provider, optValue) {
   const isSub = provider.kind === 'subscription';
   if (optValue === 'opencode') return !(isSub && provider.cli === 'opencode');
   if (optValue === 'dsh' && isSub && provider.cli === 'dsh') return false;
+  if (optValue === 'codex' && isSub && provider.cli === 'codex') return false;
   if (optValue === 'http' && isSub && provider.cli === 'opencode') return false;
   if (isSub) return true;
   const wire = String(provider.wireApi || 'chat').trim().toLowerCase();
@@ -2896,7 +3095,7 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
     if (!provider || typeof provider !== 'object' || provider.enabled === false) continue;
     if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
     if (provider.kind === 'subscription') {
-      const subCli = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : 'agy';
+      const subCli = resolveSubscriptionCliUi(provider);
       if (
         slot.runner &&
         slot.runner !== 'auto' &&
@@ -2907,7 +3106,7 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
       }
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
-    if ((slot.runner === 'http' || slot.runner === 'codex') && effectiveModel === '') continue;
+    if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
     if (provider.wireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
     if (typeof isPackyRestrictedGroupUi === 'function' && isPackyRestrictedGroupUi(provider)) {
       const reqCli = typeof getPackyRequiredCliUi === 'function' ? getPackyRequiredCliUi(provider) : '';
@@ -3000,6 +3199,8 @@ const tabCtx = {
   armColabDriveAuthWatch,
   ensureColabDriveAuthPolling,
   stopColabDriveAuthPolling,
+  ensureColabTelemetryTick,
+  computeLiveColabSessionTelemetry,
   fetchColabDriveStatus,
   bumpStateEpoch,
   callTool,
@@ -3399,6 +3600,7 @@ function cleanupActivePointerDrag() {
 }
 
 function render({ preserveView = false } = {}) {
+  if (disposed) return;
   syncStaticChrome();
   patchRefreshButtons();
   if (!uiState.data) {
@@ -3527,6 +3729,7 @@ function render({ preserveView = false } = {}) {
     }
   }
   patchRefreshButtons();
+  ensureColabTelemetryTick();
 }
 
 function populateAddSlotDatalist(stage, providerId) {
@@ -3808,6 +4011,29 @@ function bindPanelEvents() {
     });
   });
 
+  panelRoot.querySelectorAll('[data-open-ext]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = btn.dataset.openExt;
+      if (url && typeof openExternalUrl === 'function') void openExternalUrl(url);
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-copy-cli-cmd]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const cmd = btn.dataset.copyCliCmd || '';
+      if (!cmd) return;
+      if (btn.dataset.colabLoginCmd === '1') {
+        armColabAuthWatch();
+      }
+      if (btn.dataset.colabDriveLoginCmd === '1') {
+        armColabDriveAuthWatch();
+      }
+      const toastKey = btn.dataset.copyToastKey === 'toastColabSshCopied' ? 'toastColabSshCopied' : 'toastCommandCopied';
+      const ok = await copyTextToClipboard(cmd);
+      showToast(ok ? tr(toastKey) : selectCopyShortcutToast());
+    });
+  });
+
   languageTab.bindLanguageTabEvents();
   routingTab.bindRoutingTabEvents();
   colabTab.bindColabTabEvents();
@@ -3913,7 +4139,10 @@ function collectEligibleQuotaTasks({ forceRefresh = false, onTaskDone = null } =
     if (Array.isArray(extra?.tasks)) tasks.push(...extra.tasks);
     if (Array.isArray(extra?.keys)) keys.push(...extra.keys);
   }
-  if (uiState.data?.clis?.agy?.installed && (!forceRefresh || getRefreshCooldownMs('agy') <= 0)) {
+  const agyVisible = extensions?.routing?.isAgyQuotaVisible
+    ? extensions.routing.isAgyQuotaVisible(uiState.data)
+    : true;
+  if (agyVisible && uiState.data?.clis?.agy?.installed && (!forceRefresh || getRefreshCooldownMs('agy') <= 0)) {
     tasks.push(fetchAgyQuota(taskOpts));
     keys.push('agy');
   }
@@ -4080,6 +4309,7 @@ const cleanupTimers = () => {
   if (uiState.activeRunTimer) clearInterval(uiState.activeRunTimer);
   stopColabAuthPolling();
   stopColabDriveAuthPolling();
+  stopColabTelemetryTick();
   stopRefreshCooldownTicker();
   clearTimeout(toastTimer);
   uiState.cliPollTimer = null;
@@ -4109,6 +4339,7 @@ addDocListener("visibilitychange", () => {
       ensureActiveRunPolling();
       ensureColabAuthPolling();
       ensureColabDriveAuthPolling();
+      ensureColabTelemetryTick();
       handleColabReturnFocus();
       applyLiveHostLocaleIfFollowing();
     }
@@ -4187,6 +4418,7 @@ async function boot() {
       const fresh = await callTool("app_get_state", { refreshClis: false });
       if (disposed || epoch !== uiState.stateEpoch) return;
       uiState.data = normalizeStatePayload(fresh);
+      hydrateColabOverviewFromState(uiState.data);
       if (hostBridge.initialLang && VALID_LANGUAGE_SET.has(hostBridge.initialLang)) {
         uiState.lang = hostBridge.initialLang;
       } else {
@@ -4201,6 +4433,9 @@ async function boot() {
           uiState.colabPresetEditingId = found.id;
           uiState.colabPresetDraft = {
             ...found,
+            fallbackChain: Array.isArray(found.fallbackChain)
+              ? found.fallbackChain.map((tier) => (tier && typeof tier === "object" ? { ...tier } : tier))
+              : [],
             keywordsText: Array.isArray(found.keywords) ? found.keywords.join(", ") : "",
           };
         }
@@ -4228,8 +4463,11 @@ async function boot() {
             }
             uiState.data.clis = det.clis;
             deferOrRenderForTabs(["routing", "providers", "keys", "clis", "colab"]);
+            const agyVisible = extensions?.routing?.isAgyQuotaVisible
+              ? extensions.routing.isAgyQuotaVisible(uiState.data)
+              : true;
             if (
-              (!prevAgyInstalled && Boolean(det.clis?.agy?.installed)) ||
+              (agyVisible && !prevAgyInstalled && Boolean(det.clis?.agy?.installed)) ||
               (!prevColabInstalled &&
                 Boolean(det.clis?.colab?.installed) &&
                 Boolean(uiState.data?.config?.colabMonitor?.enabled))
@@ -4318,6 +4556,7 @@ return {
   dispose() {
     if (disposed) return;
     disposed = true;
+    bumpStateEpoch();
     cleanupPageResources();
     for (const fn of globalCleanupFns) {
       try { fn(); } catch { /* ignore */ }

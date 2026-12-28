@@ -56,5 +56,6 @@
   "toastWorkflowEnabled": "詳細設計と具体実装ワークフローを有効にしました",
   "toastWorkflowDisabled": "詳細設計と具体実装をオフにし、フェイルオーバーのみ有効にしました",
   "triggersWorkflowDisabledNotice": "「詳細設計と具体実装」がオフのため、トリガー設定は現在無効です。再び有効にすると再開されます。",
-  "gotoRouting": "ルーティングへ →"
+  "gotoRouting": "ルーティングへ →",
+  "errCustomCannotBindDsh": "カスタムチャネルには組み込み DeepSeek Harness CLI を紐づけできません"
 }

@@ -116,13 +116,23 @@ function buildDriveHeaders(accessToken, quotaProject = '', extra = {}) {
   return headers;
 }
 
+function getEnvValueCaseInsensitive(env, targetKey) {
+  if (!env || typeof env !== 'object') return '';
+  if (Object.hasOwn(env, targetKey) && env[targetKey]) return String(env[targetKey]);
+  const upper = targetKey.toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === upper && v) return String(v);
+  }
+  return '';
+}
+
 export async function resolveGcloudExecutable({ env = process.env, platform = process.platform } = {}) {
   const isWin = platform === 'win32';
   const binNames = isWin ? ['gcloud.cmd', 'gcloud.exe'] : ['gcloud'];
-  const pathRaw = String(env.PATH || env.Path || '');
+  const pathRaw = isWin ? getEnvValueCaseInsensitive(env, 'PATH') : String(env.PATH || '');
   const sep = isWin ? ';' : ':';
   for (const dir of pathRaw.split(sep)) {
-    const trimmed = dir.trim();
+    const trimmed = dir.trim().replace(/^"(.*)"$/u, '$1').trim();
     if (!trimmed) continue;
     for (const name of binNames) {
       const candidate = join(trimmed, name);
@@ -130,16 +140,27 @@ export async function resolveGcloudExecutable({ env = process.env, platform = pr
     }
   }
   const home = homedir();
-  const scoopDir = env.SCOOP || env.scoop || '';
+  const scoopDir = isWin ? getEnvValueCaseInsensitive(env, 'SCOOP') : env.SCOOP || env.scoop || '';
+  const localAppData = isWin
+    ? getEnvValueCaseInsensitive(env, 'LOCALAPPDATA') || (home ? join(home, 'AppData', 'Local') : '')
+    : '';
+  const programFiles = isWin ? getEnvValueCaseInsensitive(env, 'ProgramFiles') || 'C:\\Program Files' : '';
+  const programFilesX86 = isWin
+    ? getEnvValueCaseInsensitive(env, 'ProgramFiles(x86)') || 'C:\\Program Files (x86)'
+    : '';
   const fallbacks = isWin
     ? [
-        join(env.LOCALAPPDATA || '', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
-        join(env.ProgramFiles || 'C:\\Program Files', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
-        join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
+        ...(localAppData ? [join(localAppData, 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd')] : []),
+        ...(programFiles ? [join(programFiles, 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd')] : []),
+        ...(programFilesX86 ? [join(programFilesX86, 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd')] : []),
         ...(scoopDir ? [join(scoopDir, 'shims', 'gcloud.cmd'), join(scoopDir, 'shims', 'gcloud.exe')] : []),
-        join(home, 'scoop', 'shims', 'gcloud.cmd'),
-        join(home, 'scoop', 'shims', 'gcloud.exe'),
-        join(home, 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
+        ...(home
+          ? [
+              join(home, 'scoop', 'shims', 'gcloud.cmd'),
+              join(home, 'scoop', 'shims', 'gcloud.exe'),
+              join(home, 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
+            ]
+          : []),
       ]
     : [
         '/opt/homebrew/bin/gcloud',
@@ -278,6 +299,7 @@ export async function getAdcDriveStatus({ quotaProject = '', fetchImpl = fetch, 
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      redirect: 'error',
       ...(timeoutSignal ? { signal: timeoutSignal } : {}),
     });
     if (!res.ok) {
@@ -359,6 +381,8 @@ export async function ensureDriveOutputFolder({
     const listRes = await fetchImpl(listUrl, {
       method: 'GET',
       headers: buildDriveHeaders(token, quotaProject),
+      redirect: 'error',
+      signal: AbortSignal.timeout?.(15_000),
     });
     if (!listRes.ok) {
       const errText = await listRes.text().catch(() => '');
@@ -393,6 +417,8 @@ export async function ensureDriveOutputFolder({
         name: safeFolderName,
         mimeType: 'application/vnd.google-apps.folder',
       }),
+      redirect: 'error',
+      signal: AbortSignal.timeout?.(15_000),
     });
     if (!createRes.ok) {
       const errText = await createRes.text().catch(() => '');
@@ -474,6 +500,8 @@ export async function initiateDriveResumableUpload({
         method: 'POST',
         headers,
         body,
+        redirect: 'error',
+        signal: AbortSignal.timeout?.(15_000),
       },
     );
     if (!res.ok) {
@@ -538,6 +566,7 @@ export function buildColabVmResumableUploadPython({
     '            return ("resume", int(m.group(1)) + 1 if m else 0)',
     '        raise',
     'offset = 0',
+    'attempts = 0',
     'result_body = ""',
     'with open(path, "rb") as f:',
     '    while offset < total:',
@@ -546,47 +575,67 @@ export function buildColabVmResumableUploadPython({
     '        if not data:',
     '            break',
     '        end = offset + len(data) - 1',
-    '        attempts = 0',
-    '        while True:',
-    '            attempts += 1',
-    '            req = urllib.request.Request(url, data=data, method="PUT")',
-    '            req.add_header("Content-Length", str(len(data)))',
-    '            req.add_header("Content-Range", f"bytes {offset}-{end}/{total}")',
-    '            try:',
-    '                with urllib.request.urlopen(req, timeout=180) as resp:',
-    '                    if resp.status in (200, 201):',
-    '                        result_body = resp.read().decode("utf-8", "replace")',
-    '                        offset = total',
-    '                        break',
-    '                    offset = end + 1',
+    '        attempts += 1',
+    '        req = urllib.request.Request(url, data=data, method="PUT")',
+    '        req.add_header("Content-Length", str(len(data)))',
+    '        req.add_header("Content-Range", f"bytes {offset}-{end}/{total}")',
+    '        try:',
+    '            with urllib.request.urlopen(req, timeout=180) as resp:',
+    '                if resp.status in (200, 201):',
+    '                    result_body = resp.read().decode("utf-8", "replace")',
+    '                    offset = total',
+    '                    attempts = 0',
     '                    break',
-    '            except urllib.error.HTTPError as e:',
-    '                if e.code == 308:',
-    '                    rng = e.headers.get("Range") or e.headers.get("range") or ""',
-    '                    m = re.search(r"bytes=\\d+-(\\d+)", rng)',
-    '                    offset = int(m.group(1)) + 1 if m else end + 1',
-    '                    break',
-    '                if e.code in (429, 500, 502, 503, 504) and attempts < 4:',
+    '                offset = end + 1',
+    '                attempts = 0',
+    '        except urllib.error.HTTPError as e:',
+    '            if e.code == 308:',
+    '                rng = e.headers.get("Range") or e.headers.get("range") or ""',
+    '                m = re.search(r"bytes=\\d+-(\\d+)", rng)',
+    '                next_offset = int(m.group(1)) + 1 if m else 0',
+    '                if next_offset > offset:',
+    '                    offset = next_offset',
+    '                    attempts = 0',
+    '                elif attempts < 4:',
     '                    time.sleep(min(8, 2 ** (attempts - 1)))',
     '                    st, val = _query_offset()',
     '                    if st == "done":',
     '                        result_body = val',
     '                        offset = total',
     '                        break',
-    '                    offset = val',
+    '                    if val > offset:',
+    '                        offset = val',
+    '                        attempts = 0',
+    '                    else:',
+    '                        offset = val',
+    '                else:',
+    '                    raise',
+    '                continue',
+    '            if e.code in (429, 500, 502, 503, 504) and attempts < 4:',
+    '                time.sleep(min(8, 2 ** (attempts - 1)))',
+    '                st, val = _query_offset()',
+    '                if st == "done":',
+    '                    result_body = val',
+    '                    offset = total',
     '                    break',
-    '                raise',
-    '            except Exception:',
-    '                if attempts < 4:',
-    '                    time.sleep(min(8, 2 ** (attempts - 1)))',
-    '                    st, val = _query_offset()',
-    '                    if st == "done":',
-    '                        result_body = val',
-    '                        offset = total',
-    '                        break',
-    '                    offset = val',
+    '                if val > offset:',
+    '                    attempts = 0',
+    '                offset = val',
+    '                continue',
+    '            raise',
+    '        except Exception:',
+    '            if attempts < 4:',
+    '                time.sleep(min(8, 2 ** (attempts - 1)))',
+    '                st, val = _query_offset()',
+    '                if st == "done":',
+    '                    result_body = val',
+    '                    offset = total',
     '                    break',
-    '                raise',
+    '                if val > offset:',
+    '                    attempts = 0',
+    '                offset = val',
+    '                continue',
+    '            raise',
     'parsed = {}',
     'if result_body.strip():',
     '    try:',
@@ -704,6 +753,7 @@ export async function uploadColabFileDirectToDrive(
       return { ok: false, errorCode: initRes.errorCode, error: initRes.error };
     }
     uploadUrl = initRes.uploadUrl;
+    if (uploadUrl) safeSecrets.push(uploadUrl);
   } finally {
     // Drop short-lived access token immediately before invoking the Colab VM
     accessToken = '';

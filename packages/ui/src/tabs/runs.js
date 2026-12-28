@@ -866,14 +866,6 @@ export function createRunsTab(ctx) {
 
   const runsExt = typeof extensions !== 'undefined' ? extensions?.runs : null;
   const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation, isConfigLockedByActiveRun, isEditingFormInput, formatLocalTimestamp, openExternalUrl, copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog, syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast, writeDismissedUpdateVersion, topUpdateBtn, FALLBACK_VERSION, panelRoot };
-  panelRoot.querySelectorAll('[data-copy-cli-cmd]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const cmd = btn.dataset.copyCliCmd || '';
-      if (!cmd) return;
-      const ok = await copyTextToClipboard(cmd);
-      showToast(ok ? tr('toastCommandCopied') : selectCopyShortcutToast());
-    });
-  });
   runsExt?.bindUpdaterEvents?.(extCtx);
   byId('btn-open-github')?.addEventListener('click', () => {
     const repo = runsExt?.getRepoSlug

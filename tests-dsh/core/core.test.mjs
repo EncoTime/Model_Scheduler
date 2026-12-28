@@ -798,3 +798,30 @@ test('DSH defaults to host language, falls back to English, and excludes uiLangu
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('DSH i18n translates built-in DSH bind error and dist/dsh/README.md is DSH-standalone', async () => {
+  const { translateServerMessage } = await import('#dsh/client/i18n.js');
+  assert.equal(
+    translateServerMessage('zh', 'Custom providers cannot bind the built-in dsh CLI.'),
+    '自定义渠道不可绑定内置 DeepSeek Harness CLI',
+  );
+  assert.equal(
+    translateServerMessage('en', 'Custom providers cannot bind the built-in dsh CLI.'),
+    'Custom providers cannot bind the built-in DeepSeek Harness CLI',
+  );
+  assert.equal(
+    translateServerMessage('zh', 'Custom providers cannot bind the official OpenCode subscription CLI.'),
+    '自定义按量渠道不可绑定官方 OpenCode 订阅 CLI',
+  );
+
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const pkg = JSON.parse(await readFile(join(repoRoot, 'adapters', 'dsh', 'manifest', 'package.json'), 'utf8'));
+  const dshReadme = await readFile(join(repoRoot, 'dist', 'dsh', 'README.md'), 'utf8');
+  assert.match(dshReadme, /Model Scheduler for DeepSeek Harness/u);
+  assert.ok(dshReadme.includes(`dsh-model-scheduler-${pkg.version}.tgz`));
+  assert.doesNotMatch(dshReadme, /Antigravity\s+(?:Orchestrator|Marketplace|App|IDE)/iu);
+
+  const { verifyDshBoundary } = await import('#compliance/verify-dsh-boundary.mjs');
+  const bRes = await verifyDshBoundary({ distDshDir: join(repoRoot, 'dist', 'dsh') });
+  assert.equal(bRes.ok, true);
+});

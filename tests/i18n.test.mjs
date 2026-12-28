@@ -225,7 +225,7 @@ test('all 6 locales have 466 keys and translateServerMessage maps config-locked 
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
     const dict = await readAgyLocaleDict(lang);
-    assert.equal(Object.keys(dict).length, 639, `${lang}.json must have exactly 639 keys`);
+    assert.equal(Object.keys(dict).length, 648, `${lang}.json must have exactly 648 keys`);
     if (lang === 'zh') {
       const hostWordHits = Object.entries(dict).filter(([, v]) => String(v).includes('宿主'));
       assert.deepEqual(hostWordHits, [], `zh.json must not contain 宿主 wording: ${JSON.stringify(hostWordHits)}`);
@@ -286,7 +286,19 @@ test('Round 2 i18n: zh English-origin errors, hijacking order, update prefix pre
   assert.equal(translateServerMessage('zh', 'Path must be an absolute path.'), '自定义路径必须为绝对路径');
   assert.equal(
     translateServerMessage('zh', 'Custom providers cannot bind the built-in opencode subscription CLI.'),
-    '自定义按量渠道不可绑定内置 OpenCode 订阅 CLI',
+    '自定义按量渠道不可绑定官方 OpenCode 订阅 CLI',
+  );
+  assert.equal(
+    translateServerMessage('zh', 'Custom providers cannot bind the official opencode subscription CLI.'),
+    '自定义按量渠道不可绑定官方 OpenCode 订阅 CLI',
+  );
+  assert.equal(
+    translateServerMessage('zh', 'Antigravity is a single official subscription channel and cannot be added more than once.'),
+    'Antigravity 为单一官方订阅渠道，不可重复添加',
+  );
+  assert.equal(
+    translateServerMessage('en', 'DeepSeek Harness is a single official subscription channel and cannot be added more than once.'),
+    'DeepSeek Harness is a single official subscription channel and cannot be added more than once',
   );
   assert.equal(
     translateServerMessage('zh', 'This API Key already exists (MainKey).'),

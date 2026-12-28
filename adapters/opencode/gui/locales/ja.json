@@ -1,0 +1,11 @@
+{
+  "title": "Model Scheduler",
+  "description": "マルチモデルルーティング、クォータ監視、コンソール",
+  "open_console": "Model Scheduler コンソールを開く",
+  "refresh": "更新",
+  "open_browser": "ブラウザで開く",
+  "opened_browser": "ブラウザでコンソールを開きました",
+  "mode_label": "トリガーモード",
+  "offline": "サーバーオフライン",
+  "load_failed": "Model Scheduler サービスに接続できません"
+}

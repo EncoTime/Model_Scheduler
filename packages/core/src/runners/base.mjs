@@ -7,9 +7,10 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { createDeltaRedactor, redactSecrets } from '../redactor.mjs';
@@ -112,6 +113,38 @@ export const STRIPPED_THIRD_PARTY_ENV_KEYS = new Set([
   'KIMI_BASE_URL',
   'ZAI_API_KEY',
 ]);
+
+/**
+ * Safely check whether a module URL matches the Node process entry script path
+ * across POSIX/Windows (drive-letter casing, `%20`/spaces, and symlinks).
+ */
+export function isSameEntryPath(moduleUrl, argv1, platform = process.platform) {
+  if (!argv1) return false;
+  const normalize = (p) => {
+    if (platform === 'win32') {
+      const cleaned = p.replace(/^\/([a-zA-Z]:)/u, '$1');
+      const abs = win32.resolve(cleaned);
+      let real = abs;
+      if (process.platform === 'win32') {
+        try {
+          real = realpathSync(abs);
+        } catch {
+          // keep resolved path
+        }
+      }
+      return real.replace(/\//gu, '\\').toLowerCase();
+    }
+    const abs = resolve(p);
+    let real = abs;
+    try {
+      real = realpathSync(abs);
+    } catch {
+      // keep resolved path
+    }
+    return real;
+  };
+  return normalize(fileURLToPath(moduleUrl)) === normalize(argv1);
+}
 
 /**
  * Safely compute the next `MODEL_SCHEDULER_DEPTH` value, treating malformed or negative values as 0.

@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "プリセットを保存しました",
   "toastColabPresetDeleted": "プリセットを削除しました",
   "colabIdleBadge": "待機 {min}m",
+  "colabSessionUptimeLabel": "稼働時間",
+  "colabSessionObservedUptimeLabel": "観測時間",
+  "colabSessionConsumedLabel": "推定消費",
+  "colabSessionSharedBilling": "合算レート",
+  "colabSessionStartedAtTip": "作成時刻 {time}（公式 colab ログより）",
+  "colabSessionObservedTip": "{time} より稼働を確認",
+  "colabSessionConsumedEstTip": "公式レート {rate} CU/hr からの推定値",
+  "colabSessionConsumedSharedTip": "複数インスタンス間で公式合計レート {rate} CU/hr を共有中",
   "colabStopInspecting": "一時ディスクを確認中...",
   "colabStopLargeWeightWarn": "一時ディスク上の約 {gb} GB の重みは停止時に消去されます。",
   "colabStopRecentOutputsWarn": "最近の生成ファイルが {count} 件あります。保存済みか確認してください。",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "取込完了：追加 {added} 件・更新 {updated} 件",
   "colabDriveAccountLabel": "Google Drive アカウント",
   "colabDriveSeparateAccountHint": "Colab 課金アカウントとは別の Google アカウントを利用できます（Colab は「OAuth2（デフォルト）」のままにしてください）。",
-  "colabDriveQuotaProjectDetected": "検出されたプロジェクト：{project}"
+  "colabDriveQuotaProjectDetected": "検出されたプロジェクト：{project}",
+  "errSubChannelDuplicate": "{name} は単一の公式サブスクリプションチャネルのため、重複追加できません"
 }

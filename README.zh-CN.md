@@ -16,7 +16,7 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity** 与 **DeepSeek Harness**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode** 与 **OpenAI Codex**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
   <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
@@ -71,7 +71,7 @@ Model Scheduler 同样原生支持 **DeepSeek Harness**，在 DeepSeek Harness �
 - **分档快捷配置，按需覆盖不同层次的生图与视频需求**：你可以为每个创作阶段预先配好对应的算力档位——例如用轻快档位快速出草稿看构图（L1 图片快出），再用高配显卡做高清精修（L2 图片精修）与分镜预览（L3 视频预览），最后把旗舰显卡留给高清成片渲染（L4 视频成片）。聊天时只需说出对应的口令，就会自动匹配最合适的显卡与保存位置，草稿省额度、成片保画质。
 - **一键复用、高峰自动补位与 AI 辅助配置**：每个配置都能记住常用云端环境，免去反复重装大模型；高峰期首选显卡紧张时可自动顺延到备选档位。不知道怎么填参数时，点一下 **复制 AI 模板** 就能让 AI 帮你生成现成方案直接导入，也支持导出分享并在导入时自动避开重复口令。
 - **云端直传 Google Drive，不占本地流量**：生成的图片、视频等大文件直接从云端存进你的 Google Drive，无需绕道本机网络；支持为 Drive 单独绑定另一个 Google 账号（与 Colab 计费账号互不干扰），在终端完成授权后界面会自动刷新就绪状态。
-- **额度实时掌握与防误删保护**：顶部随时展示剩余计算单元、当前消耗速率与运行中的云端环境，终端登录或退出后自动同步；支持低余额提醒、空闲提醒与自动关机，并在关机前自动提醒尚未保存的成品文件与已缓存的大模型，避免误删。
+- **额度实时掌握与防误删保护**：顶部随时展示剩余计算单元、当前消耗速率与运行中的云端环境（并直观显示每个活跃实例的运行时间与预计已消耗积分），终端登录或退出后自动同步；支持低余额提醒、空闲提醒与自动关机，并在关机前自动提醒尚未保存的成品文件与已缓存的大模型，避免误删。
 
 <p align="center">
   <img src="./docs/images/console-colab-presets-zh.png" alt="Google Colab 工作台 — 分档生图与视频快捷配置组" width="100%" />
@@ -135,10 +135,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.0.0.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.0.2.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.0.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.0.2.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -158,8 +158,44 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.2.tgz
 ```
+
+### OpenCode
+
+**环境要求：** Node.js `>= 20.0.0`，OpenCode v2（`>= 2.0.0`）。
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform opencode
+```
+
+Windows（PowerShell）：
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform opencode
+```
+
+安装完成后按终端提示将该目录加入 `opencode.jsonc` 的 `plugins` 列表，然后在 OpenCode 中输入 `/ms`（或在桌面端点击顶部栏 **Model Scheduler**）即可打开控制台。
+
+### OpenAI Codex
+
+**环境要求：** Node.js `>= 20.0.0`，OpenAI Codex CLI（`codex`）或 ChatGPT 桌面端。
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform codex
+```
+
+Windows（PowerShell）：
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
+```
+
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.0.2.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ## 快速上手
 

@@ -564,6 +564,14 @@
   "toastColabPresetSaved": "프리셋이 저장되었습니다",
   "toastColabPresetDeleted": "프리셋이 삭제되었습니다",
   "colabIdleBadge": "유휴 {min}m",
+  "colabSessionUptimeLabel": "실행 시간",
+  "colabSessionObservedUptimeLabel": "관측 시간",
+  "colabSessionConsumedLabel": "추정 소모",
+  "colabSessionSharedBilling": "합산 과금",
+  "colabSessionStartedAtTip": "생성 시각 {time} (공식 colab 로그 기준)",
+  "colabSessionObservedTip": "{time}부터 실행 관측됨",
+  "colabSessionConsumedEstTip": "공식 실시간 요율 {rate} CU/hr 기준 추정",
+  "colabSessionConsumedSharedTip": "다중 인스턴스가 공식 총 요율 {rate} CU/hr를 공유합니다",
   "colabStopInspecting": "임시 디스크 확인 중...",
   "colabStopLargeWeightWarn": "임시 디스크의 약 {gb} GB 모델 파일이 중지 시 삭제됩니다.",
   "colabStopRecentOutputsWarn": "최근 생성 파일 {count}개가 감지되었습니다. 저장 여부를 확인하세요.",
@@ -605,5 +613,6 @@
   "toastColabPresetsImported": "가져오기 완료: 추가 {added}개, 업데이트 {updated}개",
   "colabDriveAccountLabel": "직접 업로드 계정",
   "colabDriveSeparateAccountHint": "Colab 결제 계정과 다른 Google 계정을 사용할 수 있습니다 (Colab을 'OAuth2(기본)'로 유지하세요).",
-  "colabDriveQuotaProjectDetected": "감지된 할당량 프로젝트: {project}"
+  "colabDriveQuotaProjectDetected": "감지된 할당량 프로젝트: {project}",
+  "errSubChannelDuplicate": "{name}은(는) 단일 공식 구독 채널이므로 중복 추가할 수 없습니다"
 }

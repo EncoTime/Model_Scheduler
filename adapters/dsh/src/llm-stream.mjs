@@ -12,6 +12,7 @@
 import { normalizeBaseUrl } from '#core/catalog.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
 import { applyThinkingParams, resolveGeminiFallbackBaseUrl } from '#core/runners/http-runner.mjs';
+import { parseSafeHttpUrl } from '#core/store.mjs';
 
 const RFC_PRODUCT_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\/[!#$%&'*+.^_`|~0-9A-Za-z-]+)?$/u;
 const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
@@ -139,6 +140,15 @@ export async function* parseSseLines(stream, signal) {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
   let dataLines = [];
+  let streamDone = false;
+
+  const throwAbort = () => {
+    const reason = signal?.reason;
+    if (reason instanceof Error) throw reason;
+    const err = new Error(typeof reason === 'string' && reason ? reason : 'Stream aborted');
+    err.name = 'AbortError';
+    throw err;
+  };
 
   const flushEvent = () => {
     if (dataLines.length === 0) return null;
@@ -153,16 +163,20 @@ export async function* parseSseLines(stream, signal) {
   if (signal) {
     if (signal.aborted) {
       await reader.cancel().catch(() => {});
-      return;
+      throwAbort();
     }
     signal.addEventListener('abort', onAbort, { once: true });
   }
 
   try {
     while (true) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) throwAbort();
       const { done, value } = await reader.read();
-      if (done) break;
+      if (signal?.aborted) throwAbort();
+      if (done) {
+        streamDone = true;
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       while (true) {
         const nl = buffer.indexOf('\n');
@@ -192,6 +206,13 @@ export async function* parseSseLines(stream, signal) {
     if (tail !== null && tail.trim() !== '[DONE]') yield tail;
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
+    if (!streamDone) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore cancel failures
+      }
+    }
     try {
       reader.releaseLock();
     } catch {
@@ -250,7 +271,13 @@ function projectChatMessages(options) {
 
 export function buildChatStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
   const normalized = normalizeBaseUrl(baseUrl, 'chat');
+  if (!normalized || !parseSafeHttpUrl(normalized)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const url = appendEndpointPath(normalized, '/chat/completions');
+  if (!parseSafeHttpUrl(url)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const body = {
     model,
     messages: projectChatMessages(options),
@@ -332,7 +359,13 @@ function projectResponsesInput(options) {
 
 export function buildResponsesStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
   const normalized = normalizeBaseUrl(baseUrl, 'responses');
+  if (!normalized || !parseSafeHttpUrl(normalized)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const url = appendEndpointPath(normalized, '/responses');
+  if (!parseSafeHttpUrl(url)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const { instructions, input } = projectResponsesInput(options);
   const body = {
     model,
@@ -419,8 +452,15 @@ function projectAnthropicMessages(options) {
 }
 
 export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
-  const cleanRoot = stripTrailingV1(normalizeBaseUrl(baseUrl, 'anthropic'));
+  const rawNormalized = normalizeBaseUrl(baseUrl, 'anthropic');
+  if (!rawNormalized || !parseSafeHttpUrl(rawNormalized)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
+  const cleanRoot = stripTrailingV1(rawNormalized);
   const url = appendEndpointPath(cleanRoot, '/v1/messages');
+  if (!parseSafeHttpUrl(url)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const { system, messages } = projectAnthropicMessages(options);
   const body = {
     model,
@@ -512,9 +552,25 @@ function projectGeminiContents(options) {
 }
 
 export function buildGeminiStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
-  const normalized = resolveGeminiFallbackBaseUrl(normalizeBaseUrl(baseUrl, 'gemini'));
+  const rawNormalized = normalizeBaseUrl(baseUrl, 'gemini');
+  if (!rawNormalized || !parseSafeHttpUrl(rawNormalized)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
+  const normalized = resolveGeminiFallbackBaseUrl(rawNormalized);
   const cleanModel = String(model || '').replace(/^models\//iu, '');
-  const baseEndpoint = appendEndpointPath(normalized, `/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent`);
+  let hasVersionPrefix = false;
+  try {
+    hasVersionPrefix = /\/v\d+(?:alpha|beta)?$/iu.test(new URL(normalized).pathname.replace(/\/+$/u, ''));
+  } catch {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
+  const geminiSuffix = hasVersionPrefix
+    ? `/models/${encodeURIComponent(cleanModel)}:streamGenerateContent`
+    : `/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent`;
+  const baseEndpoint = appendEndpointPath(normalized, geminiSuffix);
+  if (!parseSafeHttpUrl(baseEndpoint)) {
+    throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
+  }
   const parsedUrl = new URL(baseEndpoint);
   parsedUrl.searchParams.set('alt', 'sse');
   const { systemText, contents } = projectGeminiContents(options);
@@ -1050,10 +1106,50 @@ async function* translateGeminiSse(sseStream, { secrets = [], maxTokens } = {}) 
   yield { type: 'finish', reason };
 }
 
-async function readBoundedText(response, maxBytes = MAX_ERROR_BODY_BYTES) {
+async function readBoundedText(response, maxBytes = MAX_ERROR_BODY_BYTES, signal = undefined) {
   try {
-    const raw = await response.text();
-    return raw.length > maxBytes ? raw.slice(0, maxBytes) : raw;
+    if (!response?.body || typeof response.body.getReader !== 'function') {
+      const raw = await response.text();
+      return raw.length > maxBytes ? raw.slice(0, maxBytes) : raw;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const chunks = [];
+    let total = 0;
+    const onAbort = () => {
+      reader.cancel().catch(() => {});
+    };
+    if (signal) {
+      if (signal.aborted) {
+        await reader.cancel().catch(() => {});
+        return '';
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    try {
+      while (total < maxBytes) {
+        if (signal?.aborted) break;
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        const remaining = maxBytes - total;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(decoder.decode(slice, { stream: true }));
+        total += slice.byteLength;
+        if (value.byteLength >= remaining) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+      chunks.push(decoder.decode());
+      return chunks.join('');
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore release failures
+      }
+    }
   } catch {
     return '';
   }
@@ -1076,6 +1172,7 @@ export async function* streamWireProvider({
   secrets = [],
   idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
 }) {
+  const effectiveSecrets = apiKey ? [...(Array.isArray(secrets) ? secrets : []), apiKey] : (Array.isArray(secrets) ? secrets : []);
   const wireApi = String(provider?.wireApi || 'chat').trim().toLowerCase();
   const builderArgs = { baseUrl, apiKey, model, options, effort, attributionHeaders };
   let req;
@@ -1105,21 +1202,26 @@ export async function* streamWireProvider({
       method: 'POST',
       headers: req.headers,
       body: JSON.stringify(req.body),
+      redirect: 'error',
       signal: combinedSignal,
     });
   } catch (err) {
     if (idleTimer) clearTimeout(idleTimer);
     const isAborted = Boolean(signal?.aborted);
     throw createWireStreamError(err?.message || 'Network request failed', {
-      code: isAborted ? 'ABORTED' : 'NETWORK_ERROR',
+      code: isAborted ? 'ABORTED' : timeoutController.signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
       afterOutput: false,
-      secrets,
+      secrets: effectiveSecrets,
     });
   }
 
   if (!res.ok) {
-    if (idleTimer) clearTimeout(idleTimer);
-    const bodyText = await readBoundedText(res);
+    let bodyText = '';
+    try {
+      bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+    }
     const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
     const msg = extractUpstreamErrorMessage(bodyText, res.status);
     const code =
@@ -1135,7 +1237,7 @@ export async function* streamWireProvider({
       code,
       providerRetryAfterMs: retryAfterMs,
       afterOutput: false,
-      secrets,
+      secrets: effectiveSecrets,
     });
   }
 
@@ -1146,7 +1248,7 @@ export async function* streamWireProvider({
     }
   })();
 
-  const translatorOpts = { secrets, maxTokens: options.maxTokens };
+  const translatorOpts = { secrets: effectiveSecrets, maxTokens: options.maxTokens };
   let yieldedAny = false;
   try {
     let gen;
@@ -1156,18 +1258,38 @@ export async function* streamWireProvider({
     else gen = translateChatSse(sse, translatorOpts);
 
     for await (const chunk of gen) {
+      if (combinedSignal.aborted) {
+        throw createWireStreamError(
+          signal?.aborted ? 'Stream aborted' : 'Stream idle timeout',
+          {
+            code: signal?.aborted ? 'ABORTED' : 'TIMEOUT',
+            afterOutput: yieldedAny,
+            secrets: effectiveSecrets,
+          },
+        );
+      }
       resetIdle();
       if (chunk.type === 'block-start' || chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta') {
         yieldedAny = true;
       }
       yield chunk;
     }
+    if (combinedSignal.aborted) {
+      throw createWireStreamError(
+        signal?.aborted ? 'Stream aborted' : 'Stream idle timeout',
+        {
+          code: signal?.aborted ? 'ABORTED' : 'TIMEOUT',
+          afterOutput: yieldedAny,
+          secrets: effectiveSecrets,
+        },
+      );
+    }
   } catch (err) {
     if (err?.name === 'WireStreamError') throw err;
     throw createWireStreamError(err?.message || 'Stream interrupted', {
-      code: signal?.aborted ? 'ABORTED' : 'STREAM_ERROR',
+      code: signal?.aborted ? 'ABORTED' : timeoutController.signal.aborted ? 'TIMEOUT' : 'STREAM_ERROR',
       afterOutput: yieldedAny,
-      secrets,
+      secrets: effectiveSecrets,
     });
   } finally {
     if (idleTimer) clearTimeout(idleTimer);

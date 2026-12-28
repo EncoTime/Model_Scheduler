@@ -16,7 +16,7 @@
 
 ## What Is Model Scheduler?
 
-**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START --> and **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, Claude Code, OpenCode, DeepSeek) into one priority queue and visual console.
+**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, and **OpenAI Codex**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, Claude Code, OpenCode, DeepSeek) into one priority queue and visual console.
 
 <p align="center">
   <img src="./docs/images/console-routing-en.png" alt="Model Scheduler Console — Google Antigravity" width="100%" />
@@ -73,7 +73,7 @@ Need cloud GPU or TPU power for heavy creative or compute work? Enable the optio
 - **Tiered Quick Presets for Image & Video Creation**: Set up dedicated tiers for every stage of your creative workflow—use a fast, economical GPU for quick image drafts (L1 Draft), step up for high-resolution image polishing (L2 HD) and video storyboard previews (L3 Storyboard), and reserve flagship GPUs for final video rendering (L4 Flagship). Just say the matching phrase in chat to launch the right hardware tier automatically—saving compute balance on drafts while delivering top quality for finals.
 - **Reusable Cloud Environments, Auto-Fallback & AI-Assisted Setup**: Each preset can reuse an existing cloud environment so large models stay cached and ready, and automatically fall back to backup GPU tiers during peak hours. Click **Copy AI Template** to have AI generate a ready-to-import preset for you, or export and share setups with built-in duplicate-phrase checks.
 - **Direct Save to Google Drive (Zero Local Bandwidth)**: Send generated images, videos, and large outputs straight from Colab to your Google Drive without using your local internet bandwidth. You can connect a **separate Google account** for Drive (independent of your Colab billing account), and the console refreshes authorization status automatically.
-- **Live Balance Tracking & Safety Guards**: Check remaining compute units, hourly burn rate, and active cloud sessions at a glance with automatic sign-in/sign-out sync. Turn on low-balance alerts, idle warnings, or auto-stop timers—and let Model Scheduler scan for unsaved outputs and cached large models before shutting down so nothing important is lost by accident.
+- **Live Balance Tracking & Safety Guards**: Check remaining compute units, hourly burn rate, and active cloud sessions—along with each session's runtime duration and estimated compute units consumed—at a glance with automatic sign-in/sign-out sync. Turn on low-balance alerts, idle warnings, or auto-stop timers—and let Model Scheduler scan for unsaved outputs and cached large models before shutting down so nothing important is lost by accident.
 
 <p align="center">
   <img src="./docs/images/console-colab-presets-en.png" alt="Google Colab Workbench — Tiered Image & Video Quick Presets" width="100%" />
@@ -138,10 +138,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.0.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.0.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.0.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.0.2.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -161,10 +161,48 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.2.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
+<!-- GITHUB-ONLY-START -->
+### For OpenCode
+
+**Requirements:** Node.js `>= 20.0.0`, OpenCode v2 (`>= 2.0.0`).
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform opencode
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform opencode
+```
+
+Then add the printed folder path to your `opencode.jsonc` `plugins` list, and run `/ms` in OpenCode (or click **Model Scheduler** in OpenCode Desktop).
+
+### For OpenAI Codex
+
+**Requirements:** Node.js `>= 20.0.0`, OpenAI Codex CLI (`codex`) or ChatGPT Desktop app.
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform codex
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
+```
+
+Alternatively, download `codex-model-scheduler-3.0.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+
+<!-- GITHUB-ONLY-END -->
 ## Quick Start
 
 1. Open the console from **Plugins → Model Scheduler** in the **Antigravity App** sidebar<!-- GITHUB-DSH-ONLY-START --> (or from the **DeepSeek Harness** left sidebar / right companion tab)<!-- GITHUB-DSH-ONLY-END -->, or say `Open Model Scheduler console` in chat.

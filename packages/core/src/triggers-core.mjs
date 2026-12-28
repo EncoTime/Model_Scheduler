@@ -3,6 +3,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { containsSecretFragment } from './redactor.mjs';
 
 export const DEFAULT_TRIGGER_ID = 'builtin-default';
@@ -111,4 +113,128 @@ export function formatSkillDescriptionFromPhrases(phrases) {
 
 export function measureSkillDescriptionLength(triggers) {
   return formatSkillDescriptionFromPhrases(getActiveTriggerPhrases(triggers)).length;
+}
+
+const OPT_OUT_ZH_RE = /(?:不用|不要用|别用|无需使用|禁用|跳过)\s*(?:model\s*scheduler|多模型调度|\bms\b)/iu;
+const OPT_OUT_EN_RE = /\b(?:don'?t|do\s+not|skip|without|disable|bypass)\s+(?:use\s+|using\s+)?(?:model\s*scheduler|ms)\b/iu;
+
+/**
+ * Strip fenced code blocks, inline code, and quoted string literals before checking
+ * for explicit user opt-out phrases so meta-discussion / bug reports do not false-positive.
+ */
+function stripQuotedAndCodeSegments(text) {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/gu, ' ')
+    .replace(/~~~[\s\S]*?~~~/gu, ' ')
+    .replace(/`[^`]*`/gu, ' ')
+    .replace(/"(?:\\.|[^"\\])*"/gu, ' ')
+    .replace(/(?<![A-Za-z0-9])'(?:\\.|[^'\\])*'(?![A-Za-z0-9])/gu, ' ')
+    .replace(/“[^”]*”/gu, ' ')
+    .replace(/‘[^’]*’/gu, ' ')
+    .replace(/「[^」]*」/gu, ' ');
+}
+
+export function detectUserOptOut(text) {
+  const cleaned = stripQuotedAndCodeSegments(text);
+  if (!cleaned.trim()) return false;
+  return OPT_OUT_ZH_RE.test(cleaned) || OPT_OUT_EN_RE.test(cleaned);
+}
+
+/**
+ * Canonical accessor for enabled Google Colab quick presets.
+ * Presets are only active when `config.colabMonitor.enabled === true`.
+ */
+export function getEnabledColabPresets(config = {}) {
+  const monitor = config?.colabMonitor;
+  if (monitor?.enabled !== true || !Array.isArray(monitor.presets)) {
+    return [];
+  }
+  return monitor.presets.filter((p) => p && typeof p === 'object' && p.enabled !== false);
+}
+
+const PROSE_DOC_EXT_RE = /\.(?:md|mdx|txt)$/iu;
+
+export function stripWinExtendedPrefix(p) {
+  const s = String(p ?? '');
+  if (/^\\\\\?\\UNC\\/iu.test(s)) return `//${s.slice(8)}`;
+  if (/^\/\/\?\/UNC\//iu.test(s)) return `//${s.slice(8)}`;
+  if (/^\\\\\?\\/u.test(s) || /^\/\/\?\//u.test(s)) return s.slice(4);
+  return s;
+}
+
+function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
+  const cleaned = stripWinExtendedPrefix(String(rawPath || '').trim());
+  let current = isAbsolute(cleaned) ? cleaned : resolve(cwd, cleaned);
+  const visited = new Set();
+  for (let hops = 0; hops < 16; hops++) {
+    const key = process.platform === 'win32' ? current.toLowerCase() : current;
+    if (visited.has(key)) return null; // symlink cycle -> fail closed
+    visited.add(key);
+    let st;
+    try {
+      st = lstatSync(current);
+    } catch (err) {
+      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
+        // Walk up to deepest existing ancestor to catch symlinked parent directories
+        let anc = dirname(current);
+        const tail = [];
+        let leaf = current;
+        while (anc && anc !== leaf) {
+          tail.unshift(leaf.slice(anc.length).replace(/^[\\/]+/u, ''));
+          try {
+            const realAnc = stripWinExtendedPrefix(realpathSync(anc));
+            return resolve(realAnc, ...tail);
+          } catch {
+            leaf = anc;
+            anc = dirname(leaf);
+          }
+        }
+        return current;
+      }
+      return null;
+    }
+    if (!st.isSymbolicLink()) {
+      try {
+        return stripWinExtendedPrefix(realpathSync(current));
+      } catch {
+        return current;
+      }
+    }
+    let linkTarget;
+    try {
+      linkTarget = stripWinExtendedPrefix(readlinkSync(current));
+    } catch {
+      return null;
+    }
+    current = isAbsolute(linkTarget) ? linkTarget : resolve(dirname(current), linkTarget);
+  }
+  return null; // excessive symlink hops -> fail closed
+}
+
+/**
+ * Dangling-symlink-aware prose doc check (`.md` / `.mdx` / `.txt`).
+ * Fails closed on symlink cycles, excessive hops, or any resolved target that is not a prose doc.
+ */
+export function isProseDocPath(filePath, cwd = process.cwd()) {
+  const raw = stripWinExtendedPrefix(String(filePath || '').trim());
+  if (!raw || !PROSE_DOC_EXT_RE.test(raw)) return false;
+  const resolved = resolveRealPathBestEffort(raw, cwd);
+  if (!resolved) return false;
+  return PROSE_DOC_EXT_RE.test(resolved);
+}
+
+/**
+ * Fail-closed prose check for hosts that strip `isError` / `structuredContent` / `meta`
+ * from `run_code_implement` tool results. Detects detached running, failed, busy,
+ * concurrency-limit, and recursive-guard rejection messages.
+ */
+export function isStrippedRunResultFailureText(rawText) {
+  const text = String(rawText ?? '').trim();
+  if (!text) return false;
+  return (
+    /\bis (?:still|already) running\b/iu.test(text) ||
+    /^Run\s+\S+\s+failed:/iu.test(text) ||
+    /\bstatus=(?:failed|error|running|not_found|busy)\b/iu.test(text) ||
+    /^(?:Reached max concurrent|Parallel Stage 3 runs |Concurrent Stage 3 runs |Recursive scheduling blocked|Failed to start |targetFiles contains )/iu.test(text)
+  );
 }

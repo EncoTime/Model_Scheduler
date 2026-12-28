@@ -56,5 +56,6 @@
   "toastWorkflowEnabled": "已开启细节规划与具体实施工作流",
   "toastWorkflowDisabled": "已关闭细节规划与具体实施，仅启用故障转移",
   "triggersWorkflowDisabledNotice": "当前已关闭「细节规划与具体实施」，触发词规则暂不生效。重新开启后将自动恢复。",
-  "gotoRouting": "前往路由与额度 →"
+  "gotoRouting": "前往路由与额度 →",
+  "errCustomCannotBindDsh": "自定义渠道不可绑定内置 DeepSeek Harness CLI"
 }

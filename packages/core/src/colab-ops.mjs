@@ -853,3 +853,472 @@ export class ColabIdleTracker {
     this._state.clear();
   }
 }
+
+export const COLAB_SESSIONS_TTL_SEC = 30;
+export const COLAB_WHOAMI_TTL_SEC = 300;
+export const COLAB_OVERVIEW_BURST_GUARD_SEC = 10;
+export const COLAB_LOG_NEG_CACHE_SEC = 60;
+export const COLAB_SESSION_META_MAX_AGE_MS = 48 * 3600 * 1000;
+
+const SESSION_CREATED_EVENT_RE = /\[(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\]\s+EVENT:\s*session_created\b/giu;
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+const MAX_PARALLEL_LOG_LOOKUPS = 5;
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function getSessionMetaKey(session) {
+  return String(session?.endpoint || session?.name || '').trim();
+}
+
+export function parseColabSessionCreatedOutput(stdout = '', { now = Date.now() } = {}) {
+  const cleanOut = stripAnsi(stdout);
+  let lastTs = null;
+  SESSION_CREATED_EVENT_RE.lastIndex = 0;
+  for (const m of cleanOut.matchAll(SESSION_CREATED_EVENT_RE)) {
+    const ts = Date.parse(`${m[1]}T${m[2]}Z`);
+    if (Number.isFinite(ts)) lastTs = ts;
+  }
+  if (lastTs === null) return { ok: false, startedAtMs: null };
+  if (lastTs > now + MAX_CLOCK_SKEW_MS || now - lastTs > COLAB_SESSION_META_MAX_AGE_MS) {
+    return { ok: false, startedAtMs: null };
+  }
+  return { ok: true, startedAtMs: lastTs };
+}
+
+export async function getColabSessionCreatedAt(
+  cliManager,
+  { session = '', authMode = 'oauth2', timeoutMs = 8_000, secrets = [] } = {},
+) {
+  const check = validateColabSessionName(session);
+  if (!check.ok) return { ok: false, startedAtMs: null };
+  const res = await runColabCliCommand(cliManager, {
+    subArgs: ['log', '-s', check.value, '-t', 'session_created', '-n', '1'],
+    authMode,
+    timeoutMs,
+    secrets,
+  });
+  if (!res.ok) return { ok: false, startedAtMs: null };
+  return parseColabSessionCreatedOutput(res.stdout);
+}
+
+export function enrichColabSessionsWithTelemetry(
+  sessions = [],
+  { colabQuota = null, sessionMeta = {}, now = Date.now() } = {},
+) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  const activeCount = list.length;
+  const liveRate =
+    colabQuota?.ok && typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly)
+      ? Math.max(0, colabQuota.rateHourly)
+      : null;
+
+  return list.map((s) => {
+    if (!s || typeof s !== 'object') return s;
+    const key = getSessionMetaKey(s);
+    const meta = key && sessionMeta && Object.hasOwn(sessionMeta, key) ? sessionMeta[key] : null;
+    const rawStart = Number(meta?.startedAtMs);
+    const startedAtMs = Number.isFinite(rawStart) && rawStart > 0 ? Math.min(rawStart, now) : now;
+    const startedAtSource = meta?.startedAtSource === 'cli_log' ? 'cli_log' : 'observed';
+    const uptimeSec = Math.max(0, Math.floor((now - startedAtMs) / 1000));
+
+    let rateHourly = null;
+    let sharedRateHourly = liveRate;
+    let consumedCu = null;
+    let consumedCuMode = 'unavailable';
+
+    if (liveRate === 0) {
+      rateHourly = 0;
+      sharedRateHourly = 0;
+      consumedCu = 0;
+      consumedCuMode = 'exact_zero';
+    } else if (activeCount === 1 && liveRate !== null && liveRate > 0) {
+      const elapsedHours = Math.max(0, (now - startedAtMs) / 3_600_000);
+      rateHourly = liveRate;
+      sharedRateHourly = liveRate;
+      consumedCu = round2(elapsedHours * liveRate);
+      consumedCuMode = startedAtSource === 'cli_log' ? 'estimated' : 'observed';
+    } else if (activeCount > 1 && liveRate !== null && liveRate > 0) {
+      rateHourly = null;
+      sharedRateHourly = liveRate;
+      consumedCu = null;
+      consumedCuMode = 'multi_instance_shared';
+    }
+
+    return {
+      ...s,
+      startedAtMs,
+      startedAtSource,
+      uptimeSec,
+      rateHourly,
+      sharedRateHourly,
+      consumedCu,
+      consumedCuMode,
+    };
+  });
+}
+
+export class ColabOverviewCache {
+  constructor({
+    listSessions,
+    getWhoami,
+    getSessionCreatedAt,
+    initialSnapshot = null,
+    onUpdate = null,
+  } = {}) {
+    this._listSessions = listSessions;
+    this._getWhoami = getWhoami;
+    this._getSessionCreatedAt = getSessionCreatedAt;
+    this._onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
+    this._sessions = [];
+    this._sessionsOk = false;
+    this._sessionsError = '';
+    this._sessionsErrorCode = '';
+    this._sessionsFetchedAtMs = 0;
+    this._whoami = null;
+    this._whoamiFetchedAtMs = 0;
+    this._sessionMeta = new Map();
+    this._generation = 0;
+    this._inFlight = null;
+
+    if (initialSnapshot && typeof initialSnapshot === 'object') {
+      const now = Date.now();
+      const fetchedMs =
+        Number(initialSnapshot.sessionsFetchedAtMs) ||
+        (initialSnapshot.fetchedAt ? Date.parse(initialSnapshot.fetchedAt) : 0) ||
+        0;
+      if (Array.isArray(initialSnapshot.sessions)) {
+        this._sessions = initialSnapshot.sessions.filter((s) => s && typeof s === 'object');
+      }
+      this._sessionsOk = Boolean(initialSnapshot.sessionsOk);
+      this._sessionsFetchedAtMs = fetchedMs > 0 ? fetchedMs : 0;
+      if (initialSnapshot.whoami && typeof initialSnapshot.whoami === 'object') {
+        this._whoami = initialSnapshot.whoami;
+        const wMs = Number(initialSnapshot.whoamiFetchedAtMs) || fetchedMs || 0;
+        this._whoamiFetchedAtMs = wMs > 0 ? wMs : 0;
+      }
+      if (initialSnapshot.sessionMeta && typeof initialSnapshot.sessionMeta === 'object') {
+        for (const [k, v] of Object.entries(initialSnapshot.sessionMeta)) {
+          if (!k || !v || typeof v !== 'object') continue;
+          const startedAtMs = Number(v.startedAtMs);
+          if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) continue;
+          if (now - startedAtMs > COLAB_SESSION_META_MAX_AGE_MS) continue;
+          this._sessionMeta.set(k, {
+            startedAtMs,
+            startedAtSource: v.startedAtSource === 'cli_log' ? 'cli_log' : 'observed',
+            lastLogAttemptMs: Math.max(0, Number(v.lastLogAttemptMs) || 0),
+          });
+        }
+      }
+    }
+  }
+
+  _metaObject() {
+    const out = {};
+    for (const [k, v] of this._sessionMeta.entries()) {
+      out[k] = {
+        startedAtMs: v.startedAtMs,
+        startedAtSource: v.startedAtSource,
+        lastLogAttemptMs: v.lastLogAttemptMs,
+      };
+    }
+    return out;
+  }
+
+  _notifyPersist(now = Date.now()) {
+    if (!this._onUpdate) return;
+    try {
+      const payload = {
+        fetchedAt: new Date(this._sessionsFetchedAtMs || now).toISOString(),
+        sessionsFetchedAtMs: this._sessionsFetchedAtMs,
+        sessions: this._sessions,
+        sessionsOk: this._sessionsOk,
+        whoami: this._whoami,
+        whoamiFetchedAtMs: this._whoamiFetchedAtMs,
+        sessionMeta: this._metaObject(),
+      };
+      Promise.resolve(this._onUpdate(payload)).catch(() => {});
+    } catch {
+      // Never let a persistence error break overview refreshes
+    }
+  }
+
+  _notifyClear() {
+    if (!this._onUpdate) return;
+    try {
+      Promise.resolve(this._onUpdate(null)).catch(() => {});
+    } catch {
+      // ignore
+    }
+  }
+
+  getDisplaySnapshot({ colabQuota = null, now = Date.now() } = {}) {
+    return {
+      ok: this._sessionsOk,
+      fetchedAt: this._sessionsFetchedAtMs > 0 ? new Date(this._sessionsFetchedAtMs).toISOString() : '',
+      sessions: enrichColabSessionsWithTelemetry(this._sessions, {
+        colabQuota,
+        sessionMeta: this._metaObject(),
+        now,
+      }),
+      whoami: this._whoami,
+    };
+  }
+
+  recomputeWithQuota(sessions, colabQuota, now = Date.now()) {
+    const list = Array.isArray(sessions) ? sessions : this._sessions;
+    const enriched = enrichColabSessionsWithTelemetry(list, {
+      colabQuota,
+      sessionMeta: this._metaObject(),
+      now,
+    });
+    this._sessions = enriched;
+    this._notifyPersist(now);
+    return enriched;
+  }
+
+  invalidateSessions() {
+    this._generation++;
+    this._inFlight = null;
+    this._sessionsFetchedAtMs = 0;
+  }
+
+  clearAll() {
+    this._generation++;
+    this._inFlight = null;
+    this._sessions = [];
+    this._sessionsOk = false;
+    this._sessionsError = '';
+    this._sessionsErrorCode = '';
+    this._sessionsFetchedAtMs = 0;
+    this._whoami = null;
+    this._whoamiFetchedAtMs = 0;
+    this._sessionMeta.clear();
+    this._notifyClear();
+  }
+
+  async getOverview({ forceRefresh = false, bypassBurstGuard = false, colabQuota = null, now = Date.now() } = {}) {
+    const sessionsAgeMs = this._sessionsFetchedAtMs > 0 ? now - this._sessionsFetchedAtMs : Infinity;
+    const whoamiAgeMs = this._whoamiFetchedAtMs > 0 ? now - this._whoamiFetchedAtMs : Infinity;
+    const sessionsValid = this._sessionsOk && this._sessionsFetchedAtMs > 0;
+    const reuseSessions =
+      sessionsValid &&
+      ((!forceRefresh && sessionsAgeMs >= 0 && sessionsAgeMs < COLAB_SESSIONS_TTL_SEC * 1000) ||
+        (forceRefresh && !bypassBurstGuard && sessionsAgeMs >= 0 && sessionsAgeMs < COLAB_OVERVIEW_BURST_GUARD_SEC * 1000));
+    const reuseWhoami =
+      Boolean(this._whoami?.ok) &&
+      whoamiAgeMs >= 0 &&
+      whoamiAgeMs < COLAB_WHOAMI_TTL_SEC * 1000 &&
+      !(forceRefresh && bypassBurstGuard);
+
+    if (reuseSessions && reuseWhoami) {
+      const enriched = enrichColabSessionsWithTelemetry(this._sessions, {
+        colabQuota,
+        sessionMeta: this._metaObject(),
+        now,
+      });
+      this._sessions = enriched;
+      return {
+        sessions: enriched,
+        sessionsOk: true,
+        sessionsError: '',
+        sessionsErrorCode: '',
+        whoami: this._whoami,
+        sessionsFromCache: true,
+        whoamiFromCache: true,
+      };
+    }
+
+    if (forceRefresh && bypassBurstGuard) {
+      this._generation++;
+      this._inFlight = null;
+    } else if (this._inFlight) {
+      return this._inFlight;
+    }
+
+    const gen = this._generation;
+    const promise = (async () => {
+      try {
+        const [sessionsRes, whoamiRes] = await Promise.all([
+          reuseSessions
+            ? Promise.resolve({ ok: true, sessions: this._sessions, error: '', errorCode: '' })
+            : Promise.resolve().then(() => this._listSessions()),
+          reuseWhoami
+            ? Promise.resolve(this._whoami)
+            : Promise.resolve().then(() => this._getWhoami()),
+        ]);
+
+        if (gen !== this._generation) {
+          return {
+            sessions: [],
+            sessionsOk: false,
+            sessionsError: '',
+            sessionsErrorCode: '',
+            whoami: null,
+            sessionsFromCache: false,
+            whoamiFromCache: false,
+          };
+        }
+
+        const isAuthFailure = (code) => code === 'not_logged_in' || code === 'auth_failed';
+        if (isAuthFailure(sessionsRes?.errorCode) || isAuthFailure(whoamiRes?.errorCode)) {
+          this._sessions = [];
+          this._sessionsOk = false;
+          this._sessionsError = sessionsRes?.error || whoamiRes?.error || '';
+          this._sessionsErrorCode = sessionsRes?.errorCode || whoamiRes?.errorCode || '';
+          this._sessionsFetchedAtMs = 0;
+          this._whoami = null;
+          this._whoamiFetchedAtMs = 0;
+          this._sessionMeta.clear();
+          this._notifyClear();
+          return {
+            sessions: [],
+            sessionsOk: false,
+            sessionsError: this._sessionsError,
+            sessionsErrorCode: this._sessionsErrorCode,
+            whoami: whoamiRes?.errorCode ? whoamiRes : null,
+            sessionsFromCache: false,
+            whoamiFromCache: false,
+          };
+        }
+
+        if (!reuseWhoami && whoamiRes) {
+          this._whoami = whoamiRes;
+          if (whoamiRes.ok) this._whoamiFetchedAtMs = now;
+        }
+
+        if (!reuseSessions) {
+          if (sessionsRes?.ok) {
+            this._sessionsOk = true;
+            this._sessionsError = '';
+            this._sessionsErrorCode = '';
+            this._sessionsFetchedAtMs = now;
+            const list = Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions : [];
+            const activeKeys = new Set();
+            const pendingLookups = [];
+
+            for (const s of list) {
+              if (!s || typeof s !== 'object') continue;
+              const key = getSessionMetaKey(s);
+              if (!key) continue;
+              activeKeys.add(key);
+              const existing = this._sessionMeta.get(key) || null;
+              if (s.isOrphan || !s.name) {
+                if (!existing) {
+                  this._sessionMeta.set(key, {
+                    startedAtMs: now,
+                    startedAtSource: 'observed',
+                    lastLogAttemptMs: 0,
+                  });
+                }
+                continue;
+              }
+              if (existing?.startedAtSource === 'cli_log') continue;
+              if (!existing) {
+                this._sessionMeta.set(key, {
+                  startedAtMs: now,
+                  startedAtSource: 'observed',
+                  lastLogAttemptMs: 0,
+                });
+              }
+              const lastTry = existing?.lastLogAttemptMs || 0;
+              if (this._getSessionCreatedAt && now - lastTry >= COLAB_LOG_NEG_CACHE_SEC * 1000) {
+                pendingLookups.push({ key, name: s.name });
+              }
+            }
+
+            // Prune dead endpoints only after an authoritative fresh session list.
+            for (const key of [...this._sessionMeta.keys()]) {
+              if (!activeKeys.has(key)) this._sessionMeta.delete(key);
+            }
+
+            if (pendingLookups.length > 0) {
+              const batch = pendingLookups.slice(0, MAX_PARALLEL_LOG_LOOKUPS);
+              const results = await Promise.allSettled(
+                batch.map((item) => Promise.resolve().then(() => this._getSessionCreatedAt(item.name))),
+              );
+              if (gen !== this._generation) {
+                return {
+                  sessions: [],
+                  sessionsOk: false,
+                  sessionsError: '',
+                  sessionsErrorCode: '',
+                  whoami: null,
+                  sessionsFromCache: false,
+                  whoamiFromCache: false,
+                };
+              }
+              for (let i = 0; i < batch.length; i++) {
+                const { key } = batch[i];
+                const cur = this._sessionMeta.get(key) || {
+                  startedAtMs: now,
+                  startedAtSource: 'observed',
+                  lastLogAttemptMs: 0,
+                };
+                const r = results[i];
+                if (r.status === 'fulfilled' && r.value?.ok && Number.isFinite(r.value.startedAtMs)) {
+                  this._sessionMeta.set(key, {
+                    startedAtMs: r.value.startedAtMs,
+                    startedAtSource: 'cli_log',
+                    lastLogAttemptMs: now,
+                  });
+                } else {
+                  this._sessionMeta.set(key, {
+                    ...cur,
+                    lastLogAttemptMs: now,
+                  });
+                }
+              }
+            }
+
+            this._sessions = enrichColabSessionsWithTelemetry(list, {
+              colabQuota,
+              sessionMeta: this._metaObject(),
+              now,
+            });
+            this._notifyPersist(now);
+          } else {
+            this._sessionsError = sessionsRes?.error || '';
+            this._sessionsErrorCode = sessionsRes?.errorCode || '';
+            if (!this._sessionsOk) {
+              this._sessions = [];
+            } else {
+              this._sessions = enrichColabSessionsWithTelemetry(this._sessions, {
+                colabQuota,
+                sessionMeta: this._metaObject(),
+                now,
+              });
+            }
+          }
+        } else {
+          this._sessions = enrichColabSessionsWithTelemetry(this._sessions, {
+            colabQuota,
+            sessionMeta: this._metaObject(),
+            now,
+          });
+          if (!reuseWhoami && this._whoami?.ok) {
+            this._notifyPersist(now);
+          }
+        }
+
+        return {
+          sessions: this._sessions,
+          sessionsOk: reuseSessions ? true : Boolean(sessionsRes?.ok),
+          sessionsError: reuseSessions ? '' : sessionsRes?.error || '',
+          sessionsErrorCode: reuseSessions ? '' : sessionsRes?.errorCode || '',
+          whoami: this._whoami,
+          sessionsFromCache: reuseSessions,
+          whoamiFromCache: reuseWhoami,
+        };
+      } finally {
+        if (this._inFlight === promise) {
+          this._inFlight = null;
+        }
+      }
+    })();
+
+    this._inFlight = promise;
+    return promise;
+  }
+}

@@ -436,6 +436,7 @@ export function extractWorkspaceName(workspacePath, secrets = [], maxChars = 64)
 export function resolveSubscriptionCliId(provider) {
   if (provider?.cli === 'dsh') return 'dsh';
   if (provider?.cli === 'opencode') return 'opencode';
+  if (provider?.cli === 'codex') return 'codex';
   return 'agy';
 }
 
@@ -1985,6 +1986,9 @@ export class ModelRouter {
               stage,
               ...(resolved.runnerId === 'codex' || resolved.runnerId === 'dsh'
                 ? { sandbox: stage === 'plan' ? provider.planSandbox : provider.implementSandbox }
+                : {}),
+              ...(resolved.runnerId === 'codex'
+                ? { nativeSubscription: provider.kind === 'subscription' && !keyEntry?.secret }
                 : {}),
               ...(resolved.runnerId === 'agy'
                 ? { agyExecMode: provider.agyExecMode === 'accept-edits' ? 'accept-edits' : 'auto' }

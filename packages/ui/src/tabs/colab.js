@@ -9,6 +9,8 @@ export function createColabTab(ctx) {
     armColabAuthWatch,
     armColabDriveAuthWatch,
     ensureColabDriveAuthPolling,
+    ensureColabTelemetryTick,
+    computeLiveColabSessionTelemetry,
     callTool,
     clearColabSignedInState,
     copyTextToClipboard,
@@ -20,6 +22,7 @@ export function createColabTab(ctx) {
     fetchColabQuota,
     formatQueryTime,
     getRefreshCooldownMs,
+    hostBridge,
     isColabAwaitingAuth,
     isConfigLockedByActiveRun,
     openExternalUrl,
@@ -418,8 +421,14 @@ export function createColabTab(ctx) {
                   const titleHtml = s.isOrphan
                     ? `<span class="badge badge-warn">${esc(tr('colabOrphanBadge'))}</span>`
                     : `<strong>${esc(s.name)}</strong>`;
+                  const metricKey = String(s.endpoint || s.name || '').trim();
+                  const telemetry = computeLiveColabSessionTelemetry(s, colabQuota, sessions.length);
+                  const uptimeLabel =
+                    telemetry.startedAtSource === 'observed'
+                      ? tr('colabSessionObservedUptimeLabel')
+                      : tr('colabSessionUptimeLabel');
                   return `
-                    <div class="slot-row">
+                    <div class="slot-row colab-session-row">
                       <div class="slot-main">
                         <div class="slot-info">
                           <div class="slot-title">
@@ -431,6 +440,16 @@ export function createColabTab(ctx) {
                           </div>
                           <div class="slot-meta mono"><span>${esc(s.endpoint)}</span></div>
                           ${inspectWarnHtml}
+                        </div>
+                      </div>
+                      <div class="colab-session-metrics">
+                        <div class="colab-session-metric">
+                          <span class="colab-session-metric-label">${esc(uptimeLabel)}</span>
+                          <span class="colab-session-metric-val" data-colab-uptime="${esc(metricKey)}"${telemetry.uptimeTip ? ` title="${esc(telemetry.uptimeTip)}"` : ''}>${esc(telemetry.uptimeText)}</span>
+                        </div>
+                        <div class="colab-session-metric">
+                          <span class="colab-session-metric-label">${esc(tr('colabSessionConsumedLabel'))}</span>
+                          <span class="colab-session-metric-val ${esc(telemetry.usedCls)}" data-colab-used-cu="${esc(metricKey)}"${telemetry.usedTip ? ` title="${esc(telemetry.usedTip)}"` : ''}>${esc(telemetry.usedText)}</span>
                         </div>
                       </div>
                       <div class="slot-actions">
@@ -1020,6 +1039,7 @@ export function createColabTab(ctx) {
     } else {
       ensureColabDriveAuthPolling();
     }
+    ensureColabTelemetryTick();
   };
   colabSubTabBtns.forEach((btn, idx) => {
     btn.addEventListener('click', () => {
@@ -1259,8 +1279,38 @@ export function createColabTab(ctx) {
     const ok = await copyTextToClipboard(uiState.colabPresetExportText);
     showToast(ok ? tr('toastCopied') : selectCopyShortcutToast());
   });
-  byId('btn-colab-preset-export-download')?.addEventListener('click', () => {
+  function reconcileColabActiveSessions(nextSessions) {
+    uiState.colabSessions = Array.isArray(nextSessions) ? nextSessions : [];
+    const named = uiState.colabSessions.filter((s) => s && !s.isOrphan && s.name);
+    if (named.length > 0) {
+      if (!named.some((s) => s.name === uiState.colabExecSession)) {
+        uiState.colabExecSession = named[0].name;
+      }
+      if (!named.some((s) => s.name === uiState.colabFilesSession)) {
+        uiState.colabFilesSession = named[0].name;
+        uiState.colabFilesEntries = [];
+        uiState.confirmDeleteColabPath = null;
+      }
+    } else {
+      uiState.colabExecSession = '';
+      uiState.colabFilesSession = '';
+      uiState.colabFilesEntries = [];
+      uiState.confirmDeleteColabPath = null;
+    }
+  }
+
+  byId('btn-colab-preset-export-download')?.addEventListener('click', async () => {
     if (!uiState.colabPresetExportText) return;
+    try {
+      const hostRes = await hostBridge?.downloadFile?.({
+        fileName: 'colab-presets.json',
+        mimeType: 'application/json;charset=utf-8',
+        text: uiState.colabPresetExportText,
+      });
+      if (hostRes) return;
+    } catch {
+      // fall through to browser anchor download
+    }
     try {
       const blob = new Blob([uiState.colabPresetExportText], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -1272,7 +1322,12 @@ export function createColabTab(ctx) {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      showToast(tr('actionFailed'));
+      const box = byId('colab-preset-export-box');
+      if (box) {
+        box.focus?.();
+        box.select?.();
+      }
+      showToast(selectCopyShortcutToast());
     }
   });
   byId('btn-colab-preset-export-close')?.addEventListener('click', () => {
@@ -1295,7 +1350,12 @@ export function createColabTab(ctx) {
     uiState.colabPresetImportText = ev.currentTarget.value;
   });
   byId('colab-preset-import-file')?.addEventListener('change', async (ev) => {
-    const file = ev.currentTarget?.files?.[0];
+    const inputEl = ev.currentTarget;
+    if (isConfigLockedByActiveRun()) {
+      if (inputEl) inputEl.value = '';
+      return;
+    }
+    const file = inputEl?.files?.[0];
     if (!file) return;
     try {
       uiState.colabPresetImportText = await file.text();
@@ -1303,7 +1363,7 @@ export function createColabTab(ctx) {
     } catch {
       showToast(tr('actionFailed'));
     } finally {
-      ev.currentTarget.value = '';
+      if (inputEl) inputEl.value = '';
     }
   });
   byId('btn-colab-preset-import-confirm')?.addEventListener('click', async (ev) => {
@@ -1387,6 +1447,9 @@ export function createColabTab(ctx) {
       uiState.colabPresetEditingId = found.id;
       uiState.colabPresetDraft = {
         ...found,
+        fallbackChain: Array.isArray(found.fallbackChain)
+          ? found.fallbackChain.map((tier) => (tier && typeof tier === 'object' ? { ...tier } : tier))
+          : [],
         keywordsText: Array.isArray(found.keywords) ? found.keywords.join(', ') : '',
       };
       render({ preserveView: true });
@@ -1400,17 +1463,23 @@ export function createColabTab(ctx) {
         ? uiState.data.config.colabMonitor.presets
         : [];
       const nextPresets = existing.map((p) => (p.id === id ? { ...p, enabled } : p));
-      await runMutation(
+      let applied = false;
+      const ok = await runMutation(
         chk,
         async (epoch) => {
           const res = await callTool('app_save_colab_monitor', { presets: nextPresets });
           if (epoch !== uiState.stateEpoch) return;
+          if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
+          applied = true;
           if (res.config) uiState.data.config = res.config;
           showToast(tr('toastColabPresetSaved'));
           deferOrRenderForTabs(['colab']);
         },
         { configLockedAction: true },
       );
+      if ((!ok || !applied) && chk.isConnected) {
+        chk.checked = !enabled;
+      }
     });
   });
   panelRoot.querySelectorAll('[data-colab-preset-del]').forEach((btn) => {
@@ -1448,6 +1517,7 @@ export function createColabTab(ctx) {
           session: uiState.colabFilesSession,
           remotePath,
         });
+        if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
         if (res.config) uiState.data.config = res.config;
         showToast(tr('toastColabDriveUploaded', { name: res.name || remotePath }));
       } catch (e) {
@@ -1481,6 +1551,7 @@ export function createColabTab(ctx) {
     render({ preserveView: true });
     try {
       const res = await callTool('app_colab_logout', {});
+      if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
       uiState.data.colabQuota = res?.colabQuota ?? null;
       clearColabSignedInState({
         error: res?.colabQuota?.error || '',
@@ -1527,7 +1598,8 @@ export function createColabTab(ctx) {
         autoFallback: Boolean(autoFallback),
         fallbackChain: autoFallback && Array.isArray(fallbackChain) ? fallbackChain : [],
       });
-      if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+      if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
+      if (Array.isArray(res.sessions)) reconcileColabActiveSessions(res.sessions);
       if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
       uiState.colabSessionsOk = Boolean(res.sessionsOk ?? true);
       uiState.colabCreateDraft.session = '';
@@ -1558,7 +1630,8 @@ export function createColabTab(ctx) {
     render({ preserveView: true });
     try {
       const res = await callTool('app_colab_stop_runtime', { all: true });
-      if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+      if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
+      if (Array.isArray(res.sessions)) reconcileColabActiveSessions(res.sessions);
       if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
       showToast(tr('toastColabRuntimeStopped'));
     } catch (e) {
@@ -1609,7 +1682,8 @@ export function createColabTab(ctx) {
       render({ preserveView: true });
       try {
         const res = await callTool('app_colab_stop_runtime', { target });
-        if (Array.isArray(res.sessions)) uiState.colabSessions = res.sessions;
+        if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
+        if (Array.isArray(res.sessions)) reconcileColabActiveSessions(res.sessions);
         if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
         showToast(tr('toastColabRuntimeStopped'));
       } catch (e) {
@@ -1627,7 +1701,8 @@ export function createColabTab(ctx) {
       uiState.colabActionBusy = `restart:${session}`;
       render({ preserveView: true });
       try {
-        await callTool('app_colab_restart_kernel', { session });
+        const res = await callTool('app_colab_restart_kernel', { session });
+        if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
         showToast(tr('toastColabKernelRestarted'));
       } catch (e) {
         showToast(e?.message || tr('actionFailed'));
@@ -1643,7 +1718,8 @@ export function createColabTab(ctx) {
       const endpoint = btn.dataset.colabEndpoint || '';
       try {
         const res = await callTool('app_colab_runtime_url', { session, endpoint });
-        if (res.url) void openExternalUrl(res.url);
+        if (res?.ok === false || !res?.url) throw new Error(res?.error || tr('actionFailed'));
+        void openExternalUrl(res.url);
       } catch (e) {
         showToast(e?.message || tr('actionFailed'));
       }
@@ -1737,7 +1813,8 @@ export function createColabTab(ctx) {
       uiState.colabActionBusy = `rm:${path}`;
       render({ preserveView: true });
       try {
-        await callTool('app_colab_rm', { session: uiState.colabFilesSession, path });
+        const res = await callTool('app_colab_rm', { session: uiState.colabFilesSession, path });
+        if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
         showToast(tr('toastColabFileDeleted'));
         void fetchColabFiles(uiState.colabFilesSession, uiState.colabFilesPath, { silent: true });
       } catch (e) {
@@ -1750,21 +1827,6 @@ export function createColabTab(ctx) {
   });
   byId('btn-open-colab-billing')?.addEventListener('click', () => {
     void openExternalUrl('https://colab.research.google.com/signup');
-  });
-  panelRoot.querySelectorAll('[data-copy-cli-cmd]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const cmd = btn.dataset.copyCliCmd || '';
-      if (!cmd) return;
-      if (btn.dataset.colabLoginCmd === '1') {
-        armColabAuthWatch();
-      }
-      if (btn.dataset.colabDriveLoginCmd === '1') {
-        armColabDriveAuthWatch();
-      }
-      const toastKey = btn.dataset.copyToastKey === 'toastColabSshCopied' ? 'toastColabSshCopied' : 'toastCommandCopied';
-      const ok = await copyTextToClipboard(cmd);
-      showToast(ok ? tr(toastKey) : selectCopyShortcutToast());
-    });
   });
   }
 

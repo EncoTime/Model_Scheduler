@@ -1,8 +1,10 @@
 /**
  * Clean orphan distribution branch exporter (Option A) for Model_Scheduler.
  * Stages completely isolated runtime trees for:
- *   - dist/agy  -> exact dist/plugin/ contents (validated with verifyAgyBoundary)
- *   - dist/dsh  -> exact standalone dist/dsh/ contents + market/index.json (zero workspace:* deps)
+ *   - dist/agy      -> exact dist/plugin/ contents (validated with verifyAgyBoundary)
+ *   - dist/dsh      -> exact standalone dist/dsh/ contents (validated with verifyDshBoundary, zero workspace:* deps)
+ *   - dist/opencode -> exact standalone dist/opencode/ contents (validated with verifyOpencodeBoundary)
+ *   - dist/codex    -> exact standalone dist/codex-marketplace/ contents (validated with verifyCodexBoundary)
  *
  * Defaults to --dry-run. Never pushes unless --push is explicitly passed.
  */
@@ -15,6 +17,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
+import { verifyCodexBoundary } from '#compliance/verify-codex-boundary.mjs';
+import { verifyDshBoundary } from '#compliance/verify-dsh-boundary.mjs';
+import { verifyOpencodeBoundary } from '#compliance/verify-opencode-boundary.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = join(rootDir, 'dist');
@@ -41,8 +46,8 @@ function parseArgs(argv) {
       push = false;
     }
   }
-  if (!['agy', 'dsh', 'all'].includes(target)) {
-    throw new Error(`Invalid --target "${target}". Expected agy, dsh, or all.`);
+  if (!['agy', 'dsh', 'opencode', 'codex', 'all'].includes(target)) {
+    throw new Error(`Invalid --target "${target}". Expected agy, dsh, opencode, codex, or all.`);
   }
   return { target, dryRun, commit, push };
 }
@@ -89,15 +94,40 @@ async function stageDshTree(stageDir) {
     throw new Error('dist/dsh/package.json not found. Run npm run pack:all first.');
   }
   await cp(srcDir, stageDir, { recursive: true, force: true });
-  const marketSrc = join(rootDir, 'adapters', 'dsh', 'market', 'index.json');
-  if (existsSync(marketSrc)) {
-    await mkdir(join(stageDir, 'market'), { recursive: true });
-    await cp(marketSrc, join(stageDir, 'market', 'index.json'), { force: true });
-  }
+  const boundary = await verifyDshBoundary({ distDshDir: stageDir });
   const pkg = JSON.parse(await readFile(join(stageDir, 'package.json'), 'utf8'));
   assertNoWorkspaceDeps(pkg);
   const fileCount = await countFiles(stageDir);
-  return { branch: 'dist/dsh', name: pkg.name, version: pkg.version, fileCount };
+  return { branch: 'dist/dsh', name: pkg.name, version: pkg.version, fileCount, boundaryScanned: boundary.scannedFiles };
+}
+
+async function stageOpencodeTree(stageDir) {
+  const srcDir = join(distDir, 'opencode');
+  if (!existsSync(join(srcDir, 'package.json'))) {
+    throw new Error('dist/opencode/package.json not found. Run npm run pack:all first.');
+  }
+  await cp(srcDir, stageDir, { recursive: true, force: true });
+  const boundary = await verifyOpencodeBoundary({ distOpencodeDir: stageDir });
+  const pkg = JSON.parse(await readFile(join(stageDir, 'package.json'), 'utf8'));
+  assertNoWorkspaceDeps(pkg);
+  const fileCount = await countFiles(stageDir);
+  return { branch: 'dist/opencode', name: pkg.name, version: pkg.version, fileCount, boundaryScanned: boundary.scannedFiles };
+}
+
+async function stageCodexTree(stageDir) {
+  const srcDir = join(distDir, 'codex-marketplace');
+  const pluginDir = join(srcDir, 'plugins', 'model-scheduler');
+  if (!existsSync(join(pluginDir, 'plugin.json'))) {
+    throw new Error('dist/codex-marketplace/plugins/model-scheduler/plugin.json not found. Run npm run pack:all first.');
+  }
+  await cp(srcDir, stageDir, { recursive: true, force: true });
+  const boundary = await verifyCodexBoundary({
+    distCodexDir: join(stageDir, 'plugins', 'model-scheduler'),
+    marketplaceDir: stageDir,
+  });
+  const pj = JSON.parse(await readFile(join(stageDir, 'plugins', 'model-scheduler', 'plugin.json'), 'utf8'));
+  const fileCount = await countFiles(stageDir);
+  return { branch: 'dist/codex', name: pj.name, version: pj.version, fileCount, boundaryScanned: boundary.scannedFiles };
 }
 
 function commitOrphanBranch(branch, stageDir, version, { push }) {
@@ -108,6 +138,15 @@ function commitOrphanBranch(branch, stageDir, version, { push }) {
   execFileSync('git', ['commit', '-m', `dist(${branch}): export v${version}`], { cwd: stageDir, env, stdio: 'inherit' });
   execFileSync('git', ['fetch', '--force', tmpGit, `+${branch}:refs/heads/${branch}`], { cwd: rootDir, env, stdio: 'inherit' });
   if (push) {
+    try {
+      execFileSync('git', ['fetch', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`], {
+        cwd: rootDir,
+        env,
+        stdio: 'ignore',
+      });
+    } catch {
+      // remote branch may not exist yet on first push
+    }
     execFileSync('git', ['push', '--force-with-lease', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], {
       cwd: rootDir,
       env,
@@ -118,18 +157,32 @@ function commitOrphanBranch(branch, stageDir, version, { push }) {
 
 async function main() {
   const { target, dryRun, commit, push } = parseArgs(process.argv.slice(2));
-  const targets = target === 'all' ? ['agy', 'dsh'] : [target];
+  const rootPkg = JSON.parse(await readFile(join(rootDir, 'package.json'), 'utf8'));
+  const rootVersion = String(rootPkg.version || '').trim();
+  const targets = target === 'all' ? ['agy', 'dsh', 'opencode', 'codex'] : [target];
   const scratchRoot = await mkdtemp(join(tmpdir(), 'ms-dist-export-'));
 
   try {
     for (const t of targets) {
       const stageDir = join(scratchRoot, t);
       await mkdir(stageDir, { recursive: true });
-      const info = t === 'agy' ? await stageAgyTree(stageDir) : await stageDshTree(stageDir);
+      const info =
+        t === 'agy'
+          ? await stageAgyTree(stageDir)
+          : t === 'dsh'
+            ? await stageDshTree(stageDir)
+            : t === 'opencode'
+              ? await stageOpencodeTree(stageDir)
+              : await stageCodexTree(stageDir);
+      if (info.version !== rootVersion) {
+        throw new Error(
+          `Version mismatch for ${info.branch}: staged v${info.version} !== root package.json v${rootVersion}. Run npm run pack:all first.`,
+        );
+      }
       if (dryRun) {
         console.log(
           `[dry-run] Validated ${info.branch} tree: v${info.version} (${info.fileCount} files` +
-            (info.boundaryScanned ? `, AGY boundary ${info.boundaryScanned} files OK` : ', zero workspace:* deps') +
+            (info.boundaryScanned ? `, boundary ${info.boundaryScanned} files OK` : ', zero workspace:* deps') +
             ')',
         );
       } else if (commit) {
