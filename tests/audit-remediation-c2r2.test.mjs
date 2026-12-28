@@ -17,8 +17,8 @@ import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
 import { PluginUpdater } from '#agy/updater.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 function streamChunks(chunks) {
   const r = createDeltaRedactor([]);
@@ -383,7 +383,7 @@ test('C2-R2 i18n P2-4, styles P2-5 & UI P1-7..P1-9 invariants', () => {
   assert.equal(formatQuotaWindowI18n('en', '5-hour'), '5-Hour Limit');
   assert.equal(formatQuotaWindowI18n('en', '5_hours'), '5-Hour Limit');
 
-  const css = readFileSync('src/ui/styles.css', 'utf8');
+  const css = readUiStylesSourceSync();
   assert.ok(css.includes('#606a7b'));
 
   const appJs = readUiAppSourceSync();

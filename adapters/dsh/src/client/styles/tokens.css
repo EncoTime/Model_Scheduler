@@ -1,0 +1,71 @@
+/* Model Scheduler DSH — Unified Antigravity-Parity Web Client Stylesheet
+ * Strictly follows DeepSeek Harness web-styling guidelines:
+ * - Semantic --dsw-alias-* tokens + color-mix() only (zero color literals)
+ * - Hairline neutral borders via var(--dsh-hairline-width, 0.5px)
+ * - corner-shape: round paired with every circular/pill border-radius
+ * - Every :hover rule wrapped inside @media (hover: hover)
+ * - Multi-instance safe: every rule scoped under .ms-root
+ */
+
+.ms-root {
+  color-scheme: light dark;
+  --bg-1: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  --bg-2: var(--dsw-alias-bg-layer-2, var(--dsw-alias-card-fill));
+  --bg-3: var(--dsw-alias-bg-layer-3, var(--dsw-alias-card-fill-hover));
+  --fg-1: var(--dsw-alias-label-primary);
+  --fg-2: var(--dsw-alias-label-secondary);
+  --fg-3: var(--dsw-alias-label-tertiary);
+  --on-accent: var(--dsw-alias-label-on-color);
+  --border-1: var(--dsw-alias-border-l1);
+  --border-2: var(--dsw-alias-border-l2);
+  --accent: var(--dsw-alias-state-business-primary);
+  --accent-ring: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  --accent-bg: color-mix(in srgb, var(--accent) 15%, transparent);
+  --accent-fg: var(--dsw-alias-state-business-primary);
+  --ok-fg: var(--dsw-alias-state-success-primary, var(--dsw-alias-state-done-primary));
+  --ok-bg: color-mix(in srgb, var(--ok-fg) 15%, transparent);
+  --warn-fg: var(--dsw-alias-state-warn-primary);
+  --warn-bg: color-mix(in srgb, var(--warn-fg) 16%, transparent);
+  --err-fg: var(--dsw-alias-state-error-primary);
+  --err-bg: color-mix(in srgb, var(--err-fg) 15%, transparent);
+  --status-dot-ok: var(--ok-fg);
+  --status-dot-warn: var(--warn-fg);
+  --status-dot-err: var(--err-fg);
+  --progress-ok: var(--ok-fg);
+  --progress-warn: var(--warn-fg);
+  --progress-err: var(--err-fg);
+  --scrollbar-thumb: var(--border-2);
+  --scrollbar-track: var(--bg-2);
+  --toast-bg: var(--dsw-alias-toast-bg, var(--fg-1));
+  --toast-fg: var(--dsw-alias-toast-label, var(--bg-1));
+  --shadow-menu: var(--dsw-elevation-prominent);
+  --hairline: var(--dsh-hairline-width, 0.5px);
+  --font: var(--dsw-font-family);
+  --mono: var(--ds-font-family-code);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ms-root .shell {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}

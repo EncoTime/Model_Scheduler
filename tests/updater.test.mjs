@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { syncDeployedTriggers } from '../scripts/build.mjs';
 import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 import { createZipBuffer } from '#agy/zip-util.mjs';
 import {
   checkGithubRelease,

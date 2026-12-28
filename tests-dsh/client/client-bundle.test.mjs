@@ -7,16 +7,26 @@ import test from 'node:test';
 
 import { verifyLocales } from '#compliance/verify-locales.mjs';
 import { verifyStyleRules } from '#compliance/verify-style-rules.mjs';
-import { groupRunsIntoTasks } from '#dsh/client/run-groups.js';
-import { getCooldownRemainingMs } from '#dsh/client/refresh-cooldown.js';
+import { groupRunsIntoTasks } from '#ui/run-groups.js';
+import { getCooldownRemainingMs } from '#ui/refresh-cooldown.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('6-locale dictionaries and DSH web-styling rules pass static checks', async () => {
-  const loc = await verifyLocales({ localesDir: join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales') });
+  const loc = await verifyLocales({
+    coreDir: join(rootDir, 'packages', 'ui', 'src', 'locales-core'),
+    overlayDir: join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay'),
+  });
   assert.equal(loc.langCount, 6);
   assert.ok(loc.keyCount > 500);
-  const style = await verifyStyleRules({ cssPath: join(rootDir, 'adapters', 'dsh', 'src', 'client', 'styles', 'console.css'), clientDir: join(rootDir, 'adapters', 'dsh', 'src', 'client') });
+  const style = await verifyStyleRules({
+    cssPaths: [
+      join(rootDir, 'adapters', 'dsh', 'src', 'client', 'styles', 'tokens.css'),
+      join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'),
+      join(rootDir, 'adapters', 'dsh', 'src', 'client', 'styles', 'adapter.css'),
+    ],
+    clientDirs: [join(rootDir, 'packages', 'ui', 'src'), join(rootDir, 'adapters', 'dsh', 'src', 'client')],
+  });
   assert.equal(style.ok, true);
 });
 
@@ -60,8 +70,8 @@ test('built lib/client.js conforms to DSH lazy-CJS ModuleLoader contract and reg
   assert.equal(registered.id, 'dsh-model-scheduler');
   const meta = registered.meta();
   const cssText = meta.stylesheets['console.css'].text();
-  assert.ok(cssText.includes('.ms-dsh-root'), 'compiled CSS must be exposed in meta.stylesheets');
-  assert.ok(cssText.includes('.ms-dsh-root .shell'), 'compiled CSS must include unified shell layout');
+  assert.ok(cssText.includes('.ms-root'), 'compiled CSS must be exposed in meta.stylesheets');
+  assert.ok(cssText.includes('.ms-root .shell'), 'compiled CSS must include unified shell layout');
 
   const mod = registered.factory((id) => {
     if (id === 'react') {

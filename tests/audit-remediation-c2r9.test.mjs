@@ -19,7 +19,7 @@ import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractOpencodeOutput, runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 import { parseSafeHttpUrl } from '#agy/store.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 test('C2-R9 core P0-1, P1-1 & P2-1..P2-2: redactor complete-secret hold, generator retry headers, Teredo SSRF', async () => {

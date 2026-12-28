@@ -16,7 +16,7 @@ import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { fetchHttpModels, parseAgyModelsOutput, parseOpencodeModelsOutput } from '#core/catalog.mjs';
 import { extractPackyCatalogSummary } from '#core/packycode.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

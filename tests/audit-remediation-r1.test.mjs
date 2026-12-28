@@ -17,7 +17,7 @@ import { ModelRouter } from '#core/router.mjs';
 import { runOpencodeTask, resolveOpencodeModelArg } from '#core/runners/opencode-runner.mjs';
 import { countEligibleStageModels, SchedulerStore } from '#agy/store.mjs';
 import { PluginUpdater, checkGithubRelease } from '#agy/updater.mjs';
-import { formatFailureKindI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatFailureKindI18n, translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');

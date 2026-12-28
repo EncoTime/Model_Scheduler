@@ -15,8 +15,8 @@ import {
   getCooldownRingState,
   renderCooldownRingSvg,
   renderRefreshIconSvg,
-} from '../src/ui/refresh-cooldown.js';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+} from '#ui/refresh-cooldown.js';
+import { readUiAppSource, readUiStylesSource, readAgyLocaleDict } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -156,7 +156,7 @@ test('app.js wires refresh-cooldown helpers, 6 refresh buttons, unified cooldown
 
   assert.match(
     app,
-    /import\s*\{[^}]*REFRESH_COOLDOWN_MS[^}]*REFRESH_COOLDOWN_TICK_MS[^}]*computeRefreshButtonView[^}]*getCooldownRemainingMs[^}]*\}\s*from\s*['"]\.\/refresh-cooldown\.js['"]/su,
+    /import\s*\{[^}]*REFRESH_COOLDOWN_MS[^}]*REFRESH_COOLDOWN_TICK_MS[^}]*computeRefreshButtonView[^}]*getCooldownRemainingMs[^}]*\}\s*from\s*['"]#ui\/refresh-cooldown\.js['"]/su,
   );
 
   assert.match(app, /allRefreshing:\s*false/u);
@@ -289,7 +289,7 @@ test('app.js wires refresh-cooldown helpers, 6 refresh buttons, unified cooldown
 });
 
 test('styles.css defines refresh and cooldown ring styles with reduced-motion support', async () => {
-  const css = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const css = await readUiStylesSource();
   for (const selector of [
     '.btn-refresh',
     '.btn.is-cooling',
@@ -341,13 +341,12 @@ test('all 6 locales maintain key parity with the 3 refresh cooldown additions', 
     },
   };
 
-  const localesDir = join(rootDir, 'src', 'ui', 'locales');
-  const base = JSON.parse(await readFile(join(localesDir, 'zh.json'), 'utf8'));
+    const base = await readAgyLocaleDict('zh');
   const baseKeys = Object.keys(base).sort();
   assert.ok(baseKeys.length >= 441, `zh.json must have at least 441 keys, got ${baseKeys.length}`);
 
   for (const [lang, additions] of Object.entries(expected)) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     const keys = Object.keys(dict).sort();
     assert.equal(keys.length, baseKeys.length, `${lang}.json key count must match zh.json`);
     assert.deepEqual(keys, baseKeys, `${lang}.json key parity mismatch`);
@@ -1561,7 +1560,7 @@ test('cooldown tick optimization skips SVG markup generation unless transitionin
 
 test('active-run config lock banner and disabled controls across routing, providers, keys, backup', async () => {
   const app = await readUiAppSource();
-  const css = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const css = await readUiStylesSource();
 
   assert.match(css, /\.running-lock-banner\s*\{/u);
   assert.match(css, /\.drag-handle:disabled\s*\{/u);
@@ -1894,7 +1893,7 @@ test('ensureActiveRunPolling polls on locked config tabs, auto-unlocks when drai
 
 test('getSlotStatusBadge returns ok/err state for rank-num pills and omits inline Ready badge', async () => {
   const appSrc = await readUiAppSource();
-  const cssSrc = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const cssSrc = await readUiStylesSource();
   assert.match(cssSrc, /\.rank-num\.rank-ok\s*\{/u);
   assert.match(cssSrc, /\.rank-num\.rank-err\s*\{/u);
 
@@ -2042,7 +2041,7 @@ test('openUpdaterEntry navigates to runs tab, expands updater-panel, scrolls int
   assert.deepEqual(scrolledArgs, { behavior: 'smooth', block: 'nearest' });
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
-    const dict = JSON.parse(await readFile(join(rootDir, 'src', 'ui', 'locales', `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.ok(typeof dict.topUpdateTo === 'string' && dict.topUpdateTo.trim().length > 0, `${lang} topUpdateTo empty`);
     assert.equal(dict.topUpdateTo.includes('{version}'), false, `${lang} topUpdateTo must not include {version}`);
     if (lang === 'zh') assert.equal(dict.topUpdateTo, '发现新版本');
@@ -2450,8 +2449,7 @@ test('REFRESH_BTN_CONFIG drops dead idleLabel/loadingLabel properties and derive
 });
 
 test('locales drop raw GEMINI_API_KEY from agyAuthGeminiApiKeyBadge and align session ID copy hint', async () => {
-  const localesDir = join(rootDir, 'src', 'ui', 'locales');
-  const expectedBadges = {
+    const expectedBadges = {
     zh: 'Gemini API Key 模式',
     en: 'Gemini API Key Mode',
     ja: 'Gemini API Key モード',
@@ -2460,11 +2458,11 @@ test('locales drop raw GEMINI_API_KEY from agyAuthGeminiApiKeyBadge and align se
     la: 'Modus Gemini API Key',
   };
   for (const [lang, badge] of Object.entries(expectedBadges)) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.equal(dict.agyAuthGeminiApiKeyBadge, badge, `${lang}.json agyAuthGeminiApiKeyBadge mismatch`);
     assert.ok(!/GEMINI_API_KEY/u.test(dict.agyAuthGeminiApiKeyBadge), `${lang}.json must not expose raw GEMINI_API_KEY`);
   }
-  const en = JSON.parse(await readFile(join(localesDir, 'en.json'), 'utf8'));
+  const en = await readAgyLocaleDict('en');
   assert.equal(en.runsCopyConvIdHint, 'Click to copy session ID');
   assert.equal(en.runsConvIdLabel, 'Session ID:');
 });

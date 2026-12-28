@@ -9,7 +9,7 @@ import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
 import { extractDeepErrorMessage, extractErrorArrayText } from '#core/runners/base.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

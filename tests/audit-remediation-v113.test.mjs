@@ -1,3 +1,4 @@
+import { readUiStylesSource } from './helpers/ui-source.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -34,7 +35,7 @@ import { runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 import { parseSafeHttpUrl, SchedulerStore } from '#agy/store.mjs';
 import { parseAgyPluginListJson, readBoundedBuffer } from '#agy/updater.mjs';
 import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 
 const execFileAsync = promisify(execFile);
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -715,6 +716,6 @@ test('v1.1.3 UI/i18n: translateServerMessage mappings & global CSS [hidden] rule
     'Failed to download the update package or checksum file',
   );
 
-  const css = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const css = await readUiStylesSource();
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/u, 'styles.css must enforce global [hidden] rule');
 });

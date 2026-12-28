@@ -35,7 +35,7 @@ function createConsoleComponent(ctx, surface) {
     React.useEffect(() => {
       const el = ref.current;
       if (!el) return undefined;
-      el.className = 'ms-dsh-root';
+      el.className = 'ms-root ms-dsh-root';
       el.dataset.surface = surface;
       const handle = mountConsole(el, {
         callRpc: (endpoint, payload) =>
@@ -50,7 +50,7 @@ function createConsoleComponent(ctx, surface) {
       });
       return () => handle.dispose();
     }, []);
-    return React.createElement('div', { ref, className: 'ms-dsh-root', 'data-surface': surface });
+    return React.createElement('div', { ref, className: 'ms-root ms-dsh-root', 'data-surface': surface });
   };
 }
 

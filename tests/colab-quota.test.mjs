@@ -23,7 +23,7 @@ import {
 import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
 import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
-import { t, translateServerMessage } from '../src/ui/i18n.js';
+import { t, translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 test('parseColabUsageOutput parses standard output with banners, active rate, zero rate, and zero balance', () => {

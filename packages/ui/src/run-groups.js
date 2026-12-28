@@ -40,7 +40,7 @@ function compareActivityAsc(a, b) {
 }
 
 function normalizeSurface(run) {
-  return String(run?.hostSurface || 'app').trim().toLowerCase() || 'app';
+  return String(run?.hostProfile || run?.hostSurface || 'app').trim().toLowerCase() || 'app';
 }
 
 function normalizeText(value) {
@@ -56,7 +56,7 @@ function normalizeSessionTitle(run) {
 }
 
 function normalizeConversationId(run) {
-  const raw = run?.conversationId;
+  const raw = run?.sessionId ?? run?.conversationId;
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\x00-\x1f\x7f-\x9f\s]+/gu, '').trim();
 }

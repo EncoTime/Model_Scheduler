@@ -723,7 +723,9 @@ test('DSH Colab Windows/Linux compatibility and clean language wording', async (
     await rm(tmp, { recursive: true, force: true });
   }
 
-  const zh = JSON.parse(await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../../adapters/dsh/src/client/locales/zh.json'), 'utf8'));
+  const zhCore = JSON.parse(await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../../packages/ui/src/locales-core/zh.json'), 'utf8'));
+  const zhOverlay = JSON.parse(await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../../adapters/dsh/src/client/locales-overlay/zh.json'), 'utf8'));
+  const zh = { ...zhCore, ...zhOverlay };
   const hostHits = Object.entries(zh).filter(([, v]) => String(v).includes('宿主'));
   assert.deepEqual(hostHits, [], `DSH zh.json must not contain 宿主 wording: ${JSON.stringify(hostHits)}`);
 });

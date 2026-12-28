@@ -19,8 +19,8 @@ import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { translateServerMessage } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -125,7 +125,7 @@ test('C2-R37 UI & i18n: O(N) translateUpdaterLog, whitespace rollback sep, sibli
   assert.match(brokenOut, /Update and rollback failed \(backup directory preserved: \/b\): e2 \| Rollback error: r2/u, brokenOut);
 
   // P2-1: CSS accent-ring tokens
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
+  const css = readUiStylesSourceSync();
   assert.match(css, /\.model-combo-dot\s*\{[^}]*background:\s*var\(--accent-ring,/u);
   assert.match(css, /\.runs-conv-copy-btn:hover\s*\{[^}]*border-color:\s*var\(--accent-ring,/u);
 });

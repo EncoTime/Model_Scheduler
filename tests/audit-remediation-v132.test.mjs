@@ -1084,9 +1084,9 @@ import {
   formatResetCountdownI18n,
   t as translateKey,
   translateServerMessage,
-} from '../src/ui/i18n.js';
-import { getCooldownRingState, renderCooldownRingSvg } from '../src/ui/refresh-cooldown.js';
-import { groupRunsIntoTasks } from '../src/ui/run-groups.js';
+} from '#agy/ui/i18n.js';
+import { getCooldownRingState, renderCooldownRingSvg } from '#ui/refresh-cooldown.js';
+import { groupRunsIntoTasks } from '#ui/run-groups.js';
 
 test('P2 (run-groups & refresh-cooldown): activity-ordered status, malformed date fallback, unique legacy keys, finite cooldown ring', () => {
   // Parallel sibling that starts earlier but finishes later with failed status wins group & task status
@@ -1185,7 +1185,7 @@ test('P2 (i18n): single-pass t(), prototype key guard, word-bounded quota window
 test('P2 (app.js & styles.css): active-run lock coverage, pointer-drag cleanup, H14 click-swallow guard, configWriteSkipped handling, CSS fixes', async () => {
   const [appSrc, cssSrc] = await Promise.all([
     readUiAppSource(),
-    readFile(new URL('../src/ui/styles.css', import.meta.url), 'utf8'),
+    readUiStylesSource(),
   ]);
 
   // Active-run lock covers CLI tab, uninstall, custom path, and hot-update apply
@@ -1217,7 +1217,7 @@ test('P2 (app.js & styles.css): active-run lock coverage, pointer-drag cleanup, 
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+import { readUiAppSource, readUiStylesSource } from './helpers/ui-source.mjs';
 
 test('M1 & M2: MODEL_SCHEDULER_DISABLE_HOOKS decouples hook bypass from MODEL_SCHEDULER_NO_SKILL_SYNC, and code-implementer.md enforces inheritMcp + minimal tools allowlist', async () => {
   const hookScript = fileURLToPath(new URL('../plugin/scripts/trigger-hook.mjs', import.meta.url));

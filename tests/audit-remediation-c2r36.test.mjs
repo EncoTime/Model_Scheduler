@@ -19,8 +19,8 @@ import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { translateServerMessage } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -116,14 +116,14 @@ test('C2-R36 UI & i18n: translateUpdaterLog ReDoS, indented/nested envelopes, CS
   assert.equal(nestedOut.includes('回滚错误：'), false, nestedOut);
 
   // P2-3 & P2-4: CSS tokens
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
+  const css = readUiStylesSourceSync();
   assert.match(css, /--status-dot-err:\s*#dc2626;/u);
   assert.match(css, /--status-dot-err:\s*#ef4444;/u);
-  assert.match(css, /\.runs-status-dot\.runs-status-err\s*\{\s*background:\s*var\(--status-dot-err,/u);
-  assert.match(css, /\.brand-dot\.ok\s*\{\s*background:\s*var\(--status-dot-ok,/u);
-  assert.match(css, /\.brand-dot\.warn\s*\{\s*background:\s*var\(--status-dot-warn,/u);
-  assert.match(css, /\.pill-btn\.active\s*\{[^}]*var\(--accent-ring,/u);
-  assert.match(css, /\.runs-task-tab\[aria-selected="true"\]\s*\{[^}]*var\(--accent-ring,/u);
+  assert.match(css, /\.runs-status-dot\.runs-status-err\s*\{\s*background:\s*var\(--status-dot-err\b/u);
+  assert.match(css, /\.brand-dot\.ok\s*\{\s*background:\s*var\(--status-dot-ok\b/u);
+  assert.match(css, /\.brand-dot\.warn\s*\{\s*background:\s*var\(--status-dot-warn\b/u);
+  assert.match(css, /\.pill-btn\.active\s*\{[^}]*var\(--accent-ring\b/u);
+  assert.match(css, /\.runs-task-tab\[aria-selected="true"\]\s*\{[^}]*var\(--accent-ring\b/u);
 });
 
 test('C2-R36 Core Server: redactor P1-1..P1-7 and P2-1..P2-2 across all chunk sizes', () => {

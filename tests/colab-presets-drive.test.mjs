@@ -26,14 +26,14 @@ import {
 } from '#core/colab-ops.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { UI_TAB_MODULE_FILES } from './helpers/ui-source.mjs';
+import { UI_TAB_MODULE_FILES, readUiStylesSource } from './helpers/ui-source.mjs';
 import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
 import {
   COLAB_PRESETS_EXPORT_FORMAT,
   findColabPresetKeywordConflict,
   SchedulerStore,
 } from '#agy/store.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -706,7 +706,7 @@ test('findColabPresetKeywordConflict and store validation reject cross-preset ke
 test('Option A Colab Sub-Tab Workbench and normalized CSS design system invariants', async () => {
   const [appSrc, cssSrc] = await Promise.all([
     readUiAppSource(),
-    readFile(resolve('src/ui/styles.css'), 'utf8'),
+    readUiStylesSource(),
   ]);
 
   // Option A sub-tab structure

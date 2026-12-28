@@ -21,7 +21,7 @@ import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractErrorArrayText } from '#core/runners/base.mjs';
-import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, translateServerMessage } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

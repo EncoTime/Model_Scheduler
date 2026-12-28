@@ -16,6 +16,7 @@
   "private": true,
   "imports": {
     "#core/*": "./packages/core/src/*",
+    "#ui/*": "./packages/ui/src/*",
     "#agy/*": "./adapters/agy/src/*",
     "#dsh/*": "./adapters/dsh/src/*",
     "#compliance/*": "./packages/compliance/src/*"
@@ -27,7 +28,8 @@
     "build:all": "npm run build:agy && npm run build:dsh",
     "deploy": "node scripts/build.mjs --deploy",
     "pack": "node scripts/build.mjs --pack",
-    "verify:style:dsh": "node packages/compliance/src/verify-style-rules.mjs adapters/dsh/src/client/styles/console.css adapters/dsh/src/client",
+    "verify:style:base": "node packages/compliance/src/verify-style-rules.mjs packages/ui/src/styles/base.css packages/ui/src",
+    "verify:style:dsh": "node packages/compliance/src/verify-style-rules.mjs adapters/dsh/src/client/styles/tokens.css packages/ui/src",
     "verify:agy-boundary": "node packages/compliance/src/verify-agy-boundary.mjs dist/plugin",
     "test": "node --test tests",
     "test:agy": "node --test tests",

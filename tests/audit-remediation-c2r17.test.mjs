@@ -11,7 +11,7 @@ import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
 import { clearPackyPricingCache, fetchPackyPricingCatalog } from '#core/packycode.mjs';
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
-import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

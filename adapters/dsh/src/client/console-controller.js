@@ -22,7 +22,7 @@ import {
   t,
   translateServerMessage,
 } from './i18n.js';
-import { groupRunsIntoTasks } from './run-groups.js';
+import { groupRunsIntoTasks } from '#ui/run-groups.js';
 import {
   REFRESH_COOLDOWN_MS,
   REFRESH_COOLDOWN_TICK_MS,
@@ -30,7 +30,7 @@ import {
   getCooldownRemainingMs,
   renderCooldownRingSvgFromState,
   renderRefreshIconSvg,
-} from './refresh-cooldown.js';
+} from '#ui/refresh-cooldown.js';
 import { createRoutingTab } from './tabs/routing.js';
 import { createProvidersTab } from './tabs/providers.js';
 import { createKeysTab } from './tabs/keys.js';
@@ -67,7 +67,7 @@ export function mountConsole(rootEl, hostBridge = {}) {
     globalCleanupFns.push(() => document.removeEventListener(type, fn, opts));
   };
 
-  rootEl.classList.add("ms-dsh-root");
+  rootEl.classList.add("ms-root", "ms-dsh-root");
   if (typeof HTMLInputElement !== "undefined") {
     rootEl.dataset.nativeSwitch = String("switch" in HTMLInputElement.prototype);
   }

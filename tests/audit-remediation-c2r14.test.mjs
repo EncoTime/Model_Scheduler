@@ -15,7 +15,7 @@ import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

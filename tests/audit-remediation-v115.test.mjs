@@ -27,7 +27,7 @@ import {
 } from '#agy/triggers.mjs';
 import { PluginUpdater } from '#agy/updater.mjs';
 import { createZipFromDirectory } from '#agy/zip-util.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hookPath = join(rootDir, 'plugin', 'scripts', 'trigger-hook.mjs');

@@ -1,0 +1,171 @@
+:root {
+  color-scheme: light dark;
+  --bg-1: var(--color-background-primary, #ffffff);
+  --bg-2: var(--color-background-secondary, #f6f7f9);
+  --bg-3: var(--color-background-tertiary, #eceff3);
+  --fg-1: var(--color-text-primary, #17191c);
+  --fg-2: var(--color-text-secondary, #5a6270);
+  --fg-3: var(--color-text-tertiary, #606a7b);
+  --border-1: var(--color-border-primary, #dfe3ea);
+  --border-2: var(--color-border-secondary, #cfd6e0);
+  --accent: var(--color-ring-primary, #2563eb);
+  --accent-bg: var(--color-background-info, rgba(37, 99, 235, 0.1));
+  --accent-fg: var(--color-text-info, #1d4ed8);
+  --ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.12));
+  --ok-fg: var(--color-text-success, #166534);
+  --warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.14));
+  --warn-fg: var(--color-text-warning, #9a3412);
+  --err-bg: var(--color-background-danger, rgba(220, 38, 38, 0.12));
+  --err-fg: var(--color-text-danger, #b91c1c);
+  --status-dot-ok: #15803d;
+  --status-dot-warn: #b45309;
+  --status-dot-err: #dc2626;
+  --scrollbar-thumb: #6b7280;
+  --scrollbar-track: #edf0f4;
+  --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --accent-ring: #2563eb;
+  --progress-ok: #15803d;
+  --progress-warn: #b45309;
+  --on-accent: #ffffff;
+  --progress-err: var(--err-fg);
+  --toast-bg: var(--fg-1);
+  --toast-fg: var(--bg-1);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.2);
+  --hairline: 1px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-1: var(--color-background-primary, #14161a);
+  --bg-2: var(--color-background-secondary, #1c1f26);
+  --bg-3: var(--color-background-tertiary, #252a34);
+  --fg-1: var(--color-text-primary, #e7eaf0);
+  --fg-2: var(--color-text-secondary, #a0a8b8);
+  --fg-3: var(--color-text-tertiary, #8b95a8);
+  --border-1: var(--color-border-primary, #2c323e);
+  --border-2: var(--color-border-secondary, #3a4252);
+  --accent: var(--color-ring-primary, #2563eb);
+  --accent-ring: #3b82f6;
+  --progress-ok: #22c55e;
+  --progress-warn: #f59e0b;
+  --status-dot-ok: #22c55e;
+  --status-dot-warn: #f59e0b;
+  --status-dot-err: #ef4444;
+  --accent-bg: var(--color-background-info, rgba(59, 130, 246, 0.18));
+  --accent-fg: var(--color-text-info, #93c5fd);
+  --ok-bg: var(--color-background-success, rgba(34, 197, 94, 0.16));
+  --ok-fg: var(--color-text-success, #86efac);
+  --warn-bg: var(--color-background-warning, rgba(245, 158, 11, 0.18));
+  --warn-fg: var(--color-text-warning, #fcd34d);
+  --err-bg: var(--color-background-danger, rgba(239, 68, 68, 0.18));
+  --err-fg: var(--color-text-danger, #fca5a5);
+  --scrollbar-thumb: #7b8499;
+  --scrollbar-track: #1f242e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-1: var(--color-background-primary, #14161a);
+    --bg-2: var(--color-background-secondary, #1c1f26);
+    --bg-3: var(--color-background-tertiary, #252a34);
+    --fg-1: var(--color-text-primary, #e7eaf0);
+    --fg-2: var(--color-text-secondary, #a0a8b8);
+    --fg-3: var(--color-text-tertiary, #8b95a8);
+    --border-1: var(--color-border-primary, #2c323e);
+    --border-2: var(--color-border-secondary, #3a4252);
+    --accent: var(--color-ring-primary, #2563eb);
+    --accent-ring: #3b82f6;
+    --progress-ok: #22c55e;
+    --progress-warn: #f59e0b;
+    --status-dot-ok: #22c55e;
+    --status-dot-warn: #f59e0b;
+    --status-dot-err: #ef4444;
+    --accent-bg: var(--color-background-info, rgba(59, 130, 246, 0.18));
+    --accent-fg: var(--color-text-info, #93c5fd);
+    --ok-bg: var(--color-background-success, rgba(34, 197, 94, 0.16));
+    --ok-fg: var(--color-text-success, #86efac);
+    --warn-bg: var(--color-background-warning, rgba(245, 158, 11, 0.18));
+    --warn-fg: var(--color-text-warning, #fcd34d);
+    --err-bg: var(--color-background-danger, rgba(239, 68, 68, 0.18));
+    --err-fg: var(--color-text-danger, #fca5a5);
+    --scrollbar-thumb: #7b8499;
+    --scrollbar-track: #1f242e;
+  }
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* AGY Triggers Orchestrator auto-yield row */
+.ms-root #model-catalog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.trigger-orchestrator-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-1);
+}
+.trigger-orchestrator-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.trigger-orchestrator-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+.trigger-orchestrator-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+#toggle-yield-orchestrator:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Pinned topbar/tabbar scroll mode (active only when host is NOT auto-sizing inline) */
+html[data-pinned-scroll="true"],
+html[data-pinned-scroll="true"] body {
+  height: 100%;
+  overflow: hidden;
+}
+html[data-pinned-scroll="true"] .shell {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+html[data-pinned-scroll="true"] .workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+html[data-pinned-scroll="true"] .workspace > * {
+  flex-shrink: 0;
+}

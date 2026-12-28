@@ -84,7 +84,12 @@ async function buildHost() {
 }
 
 async function buildClient(pkgName) {
-  const rawCss = await readFile(join(dshRoot, 'src', 'client', 'styles', 'console.css'), 'utf8');
+  const [tokensCss, baseCss, adapterCss] = await Promise.all([
+    readFile(join(dshRoot, 'src', 'client', 'styles', 'tokens.css'), 'utf8'),
+    readFile(join(repoRoot, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8'),
+    readFile(join(dshRoot, 'src', 'client', 'styles', 'adapter.css'), 'utf8'),
+  ]);
+  const rawCss = `${tokensCss}\n${baseCss}\n${adapterCss}`;
   const cssCode = (await esbuild.transform(rawCss, { loader: 'css', minify: true, charset: 'utf8' })).code.trim();
 
   const clientBuild = await esbuild.build({
@@ -146,11 +151,16 @@ async function copyPackageFiles() {
 async function main() {
   const version = await verifyDshVersionParity();
   const localeInfo = await verifyLocales({
-    localesDir: join(dshRoot, 'src', 'client', 'locales'),
+    coreDir: join(repoRoot, 'packages', 'ui', 'src', 'locales-core'),
+    overlayDir: join(dshRoot, 'src', 'client', 'locales-overlay'),
   });
   await verifyStyleRules({
-    cssPath: join(dshRoot, 'src', 'client', 'styles', 'console.css'),
-    clientDir: join(dshRoot, 'src', 'client'),
+    cssPaths: [
+      join(dshRoot, 'src', 'client', 'styles', 'tokens.css'),
+      join(repoRoot, 'packages', 'ui', 'src', 'styles', 'base.css'),
+      join(dshRoot, 'src', 'client', 'styles', 'adapter.css'),
+    ],
+    clientDirs: [join(repoRoot, 'packages', 'ui', 'src'), join(dshRoot, 'src', 'client')],
   });
 
   const pkg = JSON.parse(await readFile(join(dshRoot, 'manifest', 'package.json'), 'utf8'));

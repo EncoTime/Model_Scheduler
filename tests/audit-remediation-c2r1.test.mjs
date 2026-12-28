@@ -22,7 +22,7 @@ import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { decodeSkillFrontmatterDescription, rewriteSkillFrontmatter } from '#agy/triggers.mjs';
 import { PluginUpdater } from '#agy/updater.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 function streamChunks(chunks) {

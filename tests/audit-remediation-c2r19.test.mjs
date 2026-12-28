@@ -15,7 +15,7 @@ import { runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { hasMeaningfulErrorValue } from '#core/runners/base.mjs';
-import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, translateServerMessage } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

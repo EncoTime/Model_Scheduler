@@ -1,3 +1,4 @@
+import { readUiStylesSourceSync } from './helpers/ui-source.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ import { extractSemver } from '#core/cli-manager.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -215,7 +216,7 @@ test('C2-R32 UI & Runners P2 fixes: line terminators, accent-ring, strict status
     assert.ok(out.includes('backup directory preserved: /1') && out.includes('Rollback error: r0'), `UI P2-1 failed for ${JSON.stringify(sep)}: ${out}`);
   }
   // UI P2-2: dark-mode --accent-ring token keeps >=3.0:1 contrast on --bg-3
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
+  const css = readUiStylesSourceSync();
   assert.match(css, /--accent-ring:\s*#3b82f6;/u);
   assert.match(css, /border-color:\s*var\(--accent-ring,\s*var\(--accent\)\);/u);
 

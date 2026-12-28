@@ -14,7 +14,7 @@ import { runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { runClaudeTask } from '#core/runners/claude-runner.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 

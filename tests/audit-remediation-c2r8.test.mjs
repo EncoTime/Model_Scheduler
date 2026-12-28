@@ -20,7 +20,7 @@ import { extractOpencodeOutput, runOpencodeTask } from '#core/runners/opencode-r
 import { parseSafeHttpUrl } from '#agy/store.mjs';
 import { decodeSkillFrontmatterDescription, skillFrontmatterIncludesPhrase } from '#agy/triggers.mjs';
 import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
-import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 test('C2-R8 core P1-1 & P2-3..P2-4: 6to4 compressed a9fe::, Set/generator headers, zip CONIN$/dot', async () => {

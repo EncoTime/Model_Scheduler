@@ -22,7 +22,7 @@ import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
 import { PluginUpdater, parseAgyPluginListJson } from '#agy/updater.mjs';
 import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
-import { MESSAGES, t, translateServerMessage } from '../src/ui/i18n.js';
+import { MESSAGES, t, translateServerMessage } from '#agy/ui/i18n.js';
 
 const execFileAsync = promisify(execFile);
 

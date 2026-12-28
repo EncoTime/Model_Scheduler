@@ -14,7 +14,7 @@ import { createSchedulerServer } from '#agy/index.mjs';
 import { PluginLogger } from '#core/logger.mjs';
 import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+import { readUiAppSource, readAgyLocaleDict } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -311,7 +311,7 @@ test('F-03, F-04, F-06 & UI/Notices consistency checks', async () => {
   const updaterSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'updater.mjs'), 'utf8');
   assert.equal(updaterSrc.includes('Customizations'), false, 'updater.mjs must use current Plugins UI terminology');
   for (const lang of ['zh', 'en', 'ko', 'ja', 'ru', 'la']) {
-    const loc = await readFile(join(rootDir, 'src', 'ui', 'locales', `${lang}.json`), 'utf8');
+    const loc = JSON.stringify(await readAgyLocaleDict(lang));
     assert.equal(loc.includes('Customizations'), false, `${lang}.json must use current Plugins UI terminology`);
   }
 });

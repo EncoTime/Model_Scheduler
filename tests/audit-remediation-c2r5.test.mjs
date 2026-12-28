@@ -13,7 +13,7 @@ import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseDshOutput, runDshTask } from '#core/runners/dsh-runner.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
+import { translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 function streamChunks(chunks) {

@@ -16,8 +16,8 @@ import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { compareSemver } from '#core/cli-manager.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { translateServerMessage } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -297,7 +297,7 @@ test('C2-R35 UI & i18n: P2-1..P2-4', () => {
   assert.equal(out.includes('回滚错误：'), false, 'second envelope rollback wrapper must be localized');
 
   // P2-4: CSS contrast tokens & scrollbar thumb resting opacity
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
+  const css = readUiStylesSourceSync();
   assert.match(css, /--status-dot-ok:\s*#15803d;/u);
   assert.match(css, /--status-dot-warn:\s*#b45309;/u);
   assert.match(css, /--status-dot-ok:\s*#22c55e;/u);

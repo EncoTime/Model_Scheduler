@@ -14,7 +14,7 @@ import { ModelRouter } from '#core/router.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
 import { checkGithubRelease } from '#agy/updater.mjs';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+import { readUiAppSource, readUiStylesSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hookScript = join(rootDir, 'plugin', 'scripts', 'trigger-hook.mjs');
@@ -529,7 +529,7 @@ test('R2 P2: http-runner strips thinking params on "not a valid thinking/reasoni
 });
 
 test('R2 P1-9..P1-13 & P2: UI CSS and render/state guards are wired cleanly', async () => {
-  const css = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const css = await readUiStylesSource();
   const appJs = await readUiAppSource();
 
   // P1-12: #model-catalog-body vertical flex gap

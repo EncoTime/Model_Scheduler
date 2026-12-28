@@ -13,8 +13,8 @@ import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-
 import { parseAgyErrorStderr, parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { translateServerMessage } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -268,11 +268,11 @@ test('C2-R34 hook: isPluralPossessive offset, >80ch backtick quote, 照样/依�
 // ---------- UI & i18n (P2-1..P2-5) ----------
 
 test('C2-R34 UI & i18n: dark progress vars, rollback log tail, switch focus ring, dashed inactive, keyDupEnMatch spaces', () => {
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
+  const css = readUiStylesSourceSync();
   assert.match(css, /--progress-ok:\s*#22c55e;/u);
   assert.match(css, /--progress-warn:\s*#f59e0b;/u);
   assert.match(css, /\.trigger-keywords-inactive\s*\{[^}]*border-style:\s*dashed;/su);
-  assert.match(css, /input\[type="checkbox"\]\[switch\]:focus-visible\s*\{[^}]*var\(--accent-ring,\s*var\(--accent,\s*#2563eb\)\)/su);
+  assert.match(css, /input\[type="checkbox"\]\[switch\]:focus-visible\s*\{[^}]*var\(--accent-ring/su);
 
   const appJs = readUiAppSourceSync();
   assert.ok(appJs.includes('更新失败且回滚失败（已保留备份目录：'));

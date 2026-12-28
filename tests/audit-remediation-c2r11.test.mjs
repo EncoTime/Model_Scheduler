@@ -23,7 +23,7 @@ import { matchQuotaGroup } from '#core/agy-quota.mjs';
 import { parseOpencodeUsageJson } from '#core/opencode-quota.mjs';
 import { extractPackyCatalogSummary } from '#core/packycode.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n, getLocalizedLanguageName } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, getLocalizedLanguageName } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

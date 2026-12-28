@@ -23,8 +23,8 @@ import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
 import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
-import { translateServerMessage } from '../src/ui/i18n.js';
-import { readUiAppSourceSync } from './helpers/ui-source.mjs';
+import { translateServerMessage } from '#agy/ui/i18n.js';
+import { readUiAppSourceSync, readUiStylesSourceSync } from './helpers/ui-source.mjs';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
@@ -393,9 +393,11 @@ test('C2-R33 UI & i18n: U+2028/U+2029 early regexes, cross-line key dup, updater
   }
   const appJs = readUiAppSourceSync();
   assert.ok(appJs.includes("更新失败且回滚失败（已保留备份目录：") && appJs.includes("text.includes(envMarker)"));
-  const css = readFileSync(join(process.cwd(), 'src', 'ui', 'styles.css'), 'utf8');
-  assert.match(css, /\.progress-fill\s*\{[^}]*var\(--progress-ok,\s*#15803d\);/u);
-  assert.match(css, /\.progress-fill\.warn\s*\{\s*background:\s*var\(--progress-warn,\s*#b45309\);/u);
-  assert.match(css, /\.progress-fill\.low\s*\{\s*background:\s*#ef4444;/u);
+  const css = readUiStylesSourceSync();
+  assert.match(css, /\.progress-fill\s*\{[^}]*var\(--progress-ok\);/u);
+  assert.match(css, /\.progress-fill\.warn\s*\{\s*background:\s*var\(--progress-warn\);/u);
+  assert.match(css, /\.progress-fill\.low\s*\{\s*background:\s*var\(--progress-err\);/u);
+  assert.match(css, /--progress-ok:\s*#15803d;/u);
+  assert.match(css, /--progress-warn:\s*#b45309;/u);
   assert.match(css, /outline:\s*2px solid var\(--accent-ring,\s*var\(--accent\)\);/u);
 });

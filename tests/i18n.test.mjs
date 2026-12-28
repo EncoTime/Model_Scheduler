@@ -18,18 +18,17 @@ import {
   pickFirstValidLocale,
   t,
   translateServerMessage,
-} from '../src/ui/i18n.js';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+} from '#agy/ui/i18n.js';
+import { readUiAppSource, readUiStylesSource, readAgyLocaleDict, readAgyLocaleIndex } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const localesDir = join(rootDir, 'src', 'ui', 'locales');
 
 function extractPlaceholders(str) {
   return [...new Set((String(str).match(/\{[A-Za-z0-9_]+\}/gu) || []))].sort();
 }
 
 test('all JSON locale files have 100% key parity, placeholder parity, and match backend language registry', async () => {
-  const index = JSON.parse(await readFile(join(localesDir, 'index.json'), 'utf8'));
+  const index = await readAgyLocaleIndex();
   const langIds = index.languages.map((l) => l.id);
 
   // Backend & frontend language list must stay in sync
@@ -47,12 +46,12 @@ test('all JSON locale files have 100% key parity, placeholder parity, and match 
   }
 
   // Canonical baseline: zh.json
-  const baseDict = JSON.parse(await readFile(join(localesDir, 'zh.json'), 'utf8'));
+  const baseDict = await readAgyLocaleDict('zh');
   const baseKeys = Object.keys(baseDict).sort();
   assert.ok(baseKeys.length > 100);
 
   for (const lang of langIds) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     const keys = Object.keys(dict).sort();
 
     const missing = baseKeys.filter((k) => !(k in dict));
@@ -76,7 +75,7 @@ test('all JSON locale files have 100% key parity, placeholder parity, and match 
 
   // Reverse check: every tr('...') key referenced in src/ui/app.js must exist in zh.json
   const appSource = await readUiAppSource();
-  const i18nSource = await readFile(join(rootDir, 'src', 'ui', 'i18n.js'), 'utf8');
+  const i18nSource = (await readFile(join(rootDir, 'packages', 'ui', 'src', 'i18n.js'), 'utf8')) + '\n' + (await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'i18n.js'), 'utf8'));
   const combinedUiSrc = `${appSource}\n${i18nSource}`;
   const referencedKeys = [...new Set([...appSource.matchAll(/\btr\(\s*['"]([A-Za-z0-9_]+)['"]/gu)].map((m) => m[1]))];
   assert.ok(referencedKeys.length > 50);
@@ -92,7 +91,7 @@ test('all JSON locale files have 100% key parity, placeholder parity, and match 
 
 test('Triggers tab wires native Orchestrator auto-yield switch and styles', async () => {
   const appSource = await readUiAppSource();
-  const stylesSource = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const stylesSource = await readUiStylesSource();
 
   assert.match(appSource, /id="toggle-yield-orchestrator"/);
   assert.match(appSource, /role="switch"/);
@@ -166,7 +165,7 @@ test('routingConcurrencySelectLabel exists with exact values across all 6 locale
     la: 'Numerus parallelus',
   };
   for (const [lang, value] of Object.entries(expected)) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.equal(dict.routingConcurrencySelectLabel, value, `${lang}.json routingConcurrencySelectLabel mismatch`);
   }
 });
@@ -178,7 +177,7 @@ test('updaterLogRollbackFailed preserves backup dir, update error, and rollback 
   const raw = `更新失败且回滚失败（已保留备份目录：${backupDir}）：${copyErr} | 回滚错误：${rollbackErr}`;
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.deepEqual(
       extractPlaceholders(dict.updaterLogRollbackFailed),
       ['{backupDir}', '{err}', '{rollbackErr}'],
@@ -225,7 +224,7 @@ test('all 6 locales have 466 keys and translateServerMessage maps config-locked 
   };
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.equal(Object.keys(dict).length, 639, `${lang}.json must have exactly 639 keys`);
     if (lang === 'zh') {
       const hostWordHits = Object.entries(dict).filter(([, v]) => String(v).includes('宿主'));
@@ -304,13 +303,13 @@ test('Round 2 i18n: zh English-origin errors, hijacking order, update prefix pre
   assert.ok(updFail.startsWith('Update failed:'), `update failed prefix dropped: ${updFail}`);
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
+    const dict = await readAgyLocaleDict(lang);
     assert.match(dict.runningLockBanner, /CLI/u, `${lang}: runningLockBanner must mention CLI`);
     assert.equal(/配额桶|quota buckets|reserve gate/iu.test(dict.agyAuthGeminiApiKeyNote), false, `${lang}: jargon in agyAuthGeminiApiKeyNote`);
   }
-  const en = JSON.parse(await readFile(join(localesDir, 'en.json'), 'utf8'));
-  const ja = JSON.parse(await readFile(join(localesDir, 'ja.json'), 'utf8'));
-  const ko = JSON.parse(await readFile(join(localesDir, 'ko.json'), 'utf8'));
+  const en = await readAgyLocaleDict('en');
+  const ja = await readAgyLocaleDict('ja');
+  const ko = await readAgyLocaleDict('ko');
   assert.equal(en.runModeBadgeEnsemble, 'Compare');
   assert.equal(ja.agyAllowCreditOveragesLabel.includes('予約しきい値'), false);
   assert.equal(ko.agyAllowCreditOveragesLabel.includes('예약 임계값'), false);

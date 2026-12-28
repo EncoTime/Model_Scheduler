@@ -20,7 +20,7 @@ import {
   detectInstallChannelSync,
   isPluginRootWritable,
 } from '#agy/updater.mjs';
-import { formatFailureKindI18n } from '../src/ui/i18n.js';
+import { formatFailureKindI18n } from '#agy/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');

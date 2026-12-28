@@ -21,7 +21,7 @@ import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { extractOpencodeOutput, runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 import { parseSafeHttpUrl } from '#agy/store.mjs';
 import { decodeSkillFrontmatterDescription, rewriteSkillFrontmatter } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n, translateServerMessage } from '#agy/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 function streamChunks(chunks) {

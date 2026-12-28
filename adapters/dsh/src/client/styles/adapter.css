@@ -1,0 +1,93 @@
+/* Narrow companion tab layout (right sidebar) */
+.ms-root[data-surface="sidebar-right"] .grid-2,
+.ms-root[data-surface="sidebar-right"] .form-grid,
+.ms-root[data-surface="sidebar-right"] .form-grid-2,
+.ms-root[data-surface="sidebar-right"] .form-grid-3,
+.ms-root[data-surface="sidebar-right"] .form-grid-4,
+.ms-root[data-surface="sidebar-right"] .trigger-mode-switch,
+.ms-root[data-surface="sidebar-right"] .runs-workbench {
+  grid-template-columns: 1fr;
+}
+.ms-root[data-surface="sidebar-right"] .runs-workbench {
+  height: auto;
+}
+.ms-root[data-surface="sidebar-right"] .runs-list-shell {
+  height: auto;
+}
+.ms-root[data-surface="sidebar-right"] .runs-list-shell > .vscroll-rail {
+  display: none !important;
+}
+.ms-root[data-surface="sidebar-right"] .runs-task-list {
+  flex-direction: row;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: auto;
+  scrollbar-gutter: auto;
+  padding-right: 0;
+  padding-bottom: 4px;
+}
+.ms-root[data-surface="sidebar-right"] .runs-task-tab {
+  width: auto;
+  min-width: 210px;
+  max-width: 260px;
+}
+.ms-root[data-surface="sidebar-right"] .runs-task-tab[aria-selected="true"]::before {
+  inset-block: auto 0;
+  inset-inline: 6px;
+  border-inline-start: none;
+  border-block-end: 3px solid var(--accent-ring, var(--accent));
+}
+.ms-root[data-surface="sidebar-right"] .runs-detail-shell {
+  height: 340px;
+}
+.ms-root[data-surface="sidebar-right"] .topbar,
+.ms-root[data-surface="sidebar-right"] .tabbar,
+.ms-root[data-surface="sidebar-right"] .workspace {
+  padding-inline: 12px;
+}
+
+/* Standalone slot UI outside .ms-root (plugins page buttons & tool call card) */
+.ms-tool-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-card-fill));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.ms-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ms-btn.ms-btn-primary {
+  background: var(--dsw-alias-state-business-primary);
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-on-color);
+}
+.ms-btn.ms-btn-sm {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+.ms-btn:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}

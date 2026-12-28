@@ -14,7 +14,7 @@ import { ModelRouter } from '#core/router.mjs';
 import { runHttpTask } from '#core/runners/http-runner.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
 import { checkGithubRelease, PluginUpdater } from '#agy/updater.mjs';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+import { readUiAppSource, readUiStylesSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hookScript = join(rootDir, 'plugin', 'scripts', 'trigger-hook.mjs');
@@ -466,7 +466,7 @@ test('R3 P2: updater respects caller timeoutMs, fails fast when pluginRoot turns
 
 test('R3 P1-7 & P2 UI: stale ontoolresult superseded, finite clamped timeoutSec, CLI poll sync, safe catch, ARIA & wrap CSS', async () => {
   const appJs = await readUiAppSource();
-  const css = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const css = await readUiStylesSource();
 
   assert.ok(appJs.includes('if (epoch === uiState.stateEpoch) uiState.pendingToolResult = null;'));
   assert.ok(appJs.includes('const parseClampedTimeoutSec = (raw, fallback = 300) =>'));

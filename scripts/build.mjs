@@ -24,6 +24,7 @@ import {
 import { hasCustomTriggers, resolveOrchestratorYieldForMode, syncSkillTriggers } from '#agy/triggers.mjs';
 import { copyTreeWithRetry, MAX_UPDATE_ARCHIVE_BYTES, pathsOverlap } from '#agy/updater.mjs';
 import { verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
+import { verifyLocales } from '#compliance/verify-locales.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = join(rootDir, 'dist');
@@ -112,34 +113,10 @@ async function validateVersionParity() {
 }
 
 async function validateLocales() {
-  const localesDir = join(rootDir, 'src', 'ui', 'locales');
-  const index = JSON.parse(await readFile(join(localesDir, 'index.json'), 'utf8'));
-  const langIds = index.languages.map((l) => l.id);
-  const baseDict = JSON.parse(await readFile(join(localesDir, 'zh.json'), 'utf8'));
-  const baseKeys = Object.keys(baseDict);
-  const errors = [];
-
-  for (const lang of langIds) {
-    const dict = JSON.parse(await readFile(join(localesDir, `${lang}.json`), 'utf8'));
-    for (const k of baseKeys) {
-      if (!Object.hasOwn(dict, k) || typeof dict[k] !== 'string' || !dict[k].trim()) {
-        errors.push(`${lang}.json missing/empty key "${k}"`);
-      } else if (typeof baseDict[k] === 'string') {
-        const expVars = [...new Set((baseDict[k].match(/\{[A-Za-z0-9_]+\}/gu) || []))].sort().join(',');
-        const gotVars = [...new Set((dict[k].match(/\{[A-Za-z0-9_]+\}/gu) || []))].sort().join(',');
-        if (expVars !== gotVars) {
-          errors.push(`${lang}.json["${k}"] placeholder mismatch (expected "${expVars}", got "${gotVars}")`);
-        }
-      }
-    }
-    for (const k of Object.keys(dict)) {
-      if (!Object.hasOwn(baseDict, k)) errors.push(`${lang}.json has extra key "${k}"`);
-    }
-  }
-  if (errors.length > 0) {
-    throw new Error(`Locale validation failed:\n  - ${errors.slice(0, 20).join('\n  - ')}`);
-  }
-  return { langCount: langIds.length, keyCount: baseKeys.length };
+  return verifyLocales({
+    coreDir: join(rootDir, 'packages', 'ui', 'src', 'locales-core'),
+    overlayDir: join(rootDir, 'adapters', 'agy', 'src', 'ui', 'locales-overlay'),
+  });
 }
 
 async function buildUiHtml() {
@@ -156,7 +133,11 @@ async function buildUiHtml() {
   });
 
   const jsCode = jsBuild.outputFiles[0].text.replace(/<\/script/giu, '<\\/script');
-  const rawCss = await readFile(join(rootDir, 'src', 'ui', 'styles.css'), 'utf8');
+  const [tokensCss, baseCss] = await Promise.all([
+    readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'tokens.css'), 'utf8'),
+    readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8'),
+  ]);
+  const rawCss = `${tokensCss}\n${baseCss}`;
   const cssCode = (await esbuild.transform(rawCss, { loader: 'css', minify: true, charset: 'utf8' })).code.trim();
   const template = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
 

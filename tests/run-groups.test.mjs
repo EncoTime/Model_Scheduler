@@ -6,8 +6,8 @@ import test from 'node:test';
 
 import { ModelRouter, extractTaskTitle, extractWorkspaceName, sanitizeConversationId } from '#core/router.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
-import { PAIRING_WINDOW_MS, groupRunsIntoSessions, groupRunsIntoTasks } from '../src/ui/run-groups.js';
-import { readUiAppSource } from './helpers/ui-source.mjs';
+import { PAIRING_WINDOW_MS, groupRunsIntoSessions, groupRunsIntoTasks } from '#ui/run-groups.js';
+import { readUiAppSource, readUiStylesSource } from './helpers/ui-source.mjs';
 
 const iso = (minute) => new Date(Date.UTC(2026, 0, 1, 10, minute, 0)).toISOString();
 
@@ -1040,7 +1040,7 @@ test('ModelRouter.execute persists a redacted taskTitle and omits it when absent
 
 test('Runs workbench enforces fixed heights and overlay-aware draggable scrollbar rails', async () => {
   const [css, appJs] = await Promise.all([
-    readFile(new URL('../src/ui/styles.css', import.meta.url), 'utf8'),
+    readUiStylesSource(),
     readUiAppSource(),
   ]);
 
@@ -1050,12 +1050,12 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(workbenchBlock, /height:\s*360px;/);
   assert.match(workbenchBlock, /min-height:\s*0;/);
 
-  assert.match(css, /\.runs-list-shell,\s*\.runs-detail-shell\s*\{[^}]*position:\s*relative;[^}]*display:\s*flex;[^}]*height:\s*100%;/s);
+  assert.match(css, /\.runs-list-shell,\s*(?:\.ms-root\s+)?\.runs-detail-shell\s*\{[^}]*position:\s*relative;[^}]*display:\s*flex;[^}]*height:\s*100%;/s);
   assert.match(css, /\.runs-list-shell\s*\{\s*gap:\s*4px;\s*\}/);
-  assert.match(css, /\.runs-detail-shell\s*\{[^}]*border:\s*1px solid var\(--border-1\);[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.runs-detail-shell\s*\{[^}]*border:\s*(?:1px|var\(--hairline\)) solid var\(--border-1\);[^}]*overflow:\s*hidden;/s);
 
   // Scrollers: standard thin scrollbar + host-mode modifiers
-  const scrollerBlock = css.match(/\.runs-task-list,\s*\.runs-task-detail\s*\{[^}]*\}/)?.[0] || '';
+  const scrollerBlock = css.match(/\.runs-task-list,\s*(?:\.ms-root\s+)?\.runs-task-detail\s*\{[^}]*\}/)?.[0] || '';
   assert.match(scrollerBlock, /flex:\s*1;/);
   assert.match(scrollerBlock, /height:\s*100%;/);
   assert.match(scrollerBlock, /overflow-y:\s*auto;/);
@@ -1064,8 +1064,8 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(scrollerBlock, /scrollbar-color:\s*var\(--scrollbar-thumb\)\s+var\(--scrollbar-track\);/);
   assert.doesNotMatch(scrollerBlock, /max-height:\s*460px/);
 
-  assert.match(css, /\.runs-task-list\.runs-classic-scroll,\s*\.runs-task-detail\.runs-classic-scroll\s*\{\s*overflow-y:\s*scroll;\s*\}/);
-  assert.match(css, /\.runs-task-list\.runs-overlay-scroll,\s*\.runs-task-detail\.runs-overlay-scroll\s*\{[^}]*scrollbar-width:\s*none;[^}]*scrollbar-gutter:\s*auto;/s);
+  assert.match(css, /\.runs-task-list\.runs-classic-scroll,\s*(?:\.ms-root\s+)?\.runs-task-detail\.runs-classic-scroll\s*\{\s*overflow-y:\s*scroll;\s*\}/);
+  assert.match(css, /\.runs-task-list\.runs-overlay-scroll,\s*(?:\.ms-root\s+)?\.runs-task-detail\.runs-overlay-scroll\s*\{[^}]*scrollbar-width:\s*none;[^}]*scrollbar-gutter:\s*auto;/s);
 
   // Multi-line session cards: no fixed 62px height lock, wrapped titles/meta, full conv ID
   const tabBlock = css.match(/\.runs-task-tab\s*\{[^}]*\}/)?.[0] || '';
@@ -1133,7 +1133,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(copyBtnBlock, /gap:\s*8px;/);
   assert.match(copyBtnBlock, /max-width:\s*100%;/);
   assert.match(copyBtnBlock, /min-width:\s*0;/);
-  assert.match(copyBtnBlock, /border:\s*1px solid var\(--border-1\);/);
+  assert.match(copyBtnBlock, /border:\s*(?:1px|var\(--hairline\)) solid var\(--border-1\);/);
   assert.match(copyBtnBlock, /background:\s*var\(--bg-2\);/);
   assert.match(copyBtnBlock, /text-align:\s*left;/);
   assert.match(copyBtnBlock, /cursor:\s*pointer;/);
@@ -1162,7 +1162,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(taskBlock, /flex-direction:\s*column;/);
   assert.match(taskBlock, /gap:\s*10px;/);
   assert.match(taskBlock, /padding:\s*10px 12px;/);
-  assert.match(taskBlock, /border:\s*1px solid var\(--border-1\);/);
+  assert.match(taskBlock, /border:\s*(?:1px|var\(--hairline\)) solid var\(--border-1\);/);
   assert.match(taskBlock, /border-radius:\s*var\(--radius-sm\);/);
   assert.match(taskBlock, /background:\s*var\(--bg-2\);/);
   assert.match(taskBlock, /min-width:\s*0;/);
@@ -1171,7 +1171,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(taskBlockHead, /flex-direction:\s*column;/);
   assert.match(taskBlockHead, /gap:\s*5px;/);
   assert.match(taskBlockHead, /padding-bottom:\s*8px;/);
-  assert.match(taskBlockHead, /border-bottom:\s*1px solid var\(--border-1\);/);
+  assert.match(taskBlockHead, /border-bottom:\s*(?:1px|var\(--hairline\)) solid var\(--border-1\);/);
   assert.match(taskBlockHead, /min-width:\s*0;/);
   const taskBlockTitle = css.match(/\.runs-task-block-title\s*\{[^}]*\}/)?.[0] || '';
   assert.match(taskBlockTitle, /font-size:\s*13px;/);
@@ -1193,7 +1193,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(taskBlockBody, /min-width:\s*0;/);
 
   // Detail card moved border/background to .runs-detail-shell
-  const detailBlock = css.match(/\}\s*(\.runs-task-detail\s*\{[^}]*\})/)?.[1] || '';
+  const detailBlock = css.match(/\}\s*((?:\.ms-root\s+)?\.runs-task-detail\s*\{[^}]*\})/)?.[1] || '';
   assert.doesNotMatch(detailBlock, /\bborder:/);
   assert.doesNotMatch(detailBlock, /\bbackground:/);
   assert.match(detailBlock, /padding:\s*12px;/);
@@ -1228,7 +1228,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(css, /\.vscroll-rail\[data-scrollable="false"\]/);
   assert.match(css, /\.vscroll-rail\.is-dragging\s+\.vscroll-thumb/);
   assert.match(css, /\.runs-list-shell\s*>\s*\.vscroll-rail\s*\{[^}]*border-radius:\s*999px;/s);
-  assert.match(css, /\.runs-task-list\.runs-overlay-scroll::-webkit-scrollbar,\s*\.runs-task-detail\.runs-overlay-scroll::-webkit-scrollbar\s*\{[^}]*width:\s*0;[^}]*display:\s*none;/s);
+  assert.match(css, /\.runs-task-list\.runs-overlay-scroll::-webkit-scrollbar,\s*(?:\.ms-root\s+)?\.runs-task-detail\.runs-overlay-scroll::-webkit-scrollbar\s*\{[^}]*width:\s*0;[^}]*display:\s*none;/s);
 
   // Mobile media query rules
   const mediaStart = css.indexOf('@media (max-width: 680px)');
@@ -1973,7 +1973,7 @@ test('Round 1 run-groups: parallel block reuse, malformed timestamp guard, stage
 });
 
 test('Round 1 styles.css includes narrow overlay scrollbar thumb and :disabled form/switch styles', async () => {
-  const css = await readFile(new URL('../src/ui/styles.css', import.meta.url), 'utf8');
+  const css = await readUiStylesSource();
   const mediaStart = css.indexOf('@media (max-width: 680px)');
   const mediaSlice = css.slice(mediaStart, mediaStart + 1600);
   assert.match(mediaSlice, /\.runs-task-list\.runs-overlay-scroll::-webkit-scrollbar-thumb\s*\{[^}]*var\(--scrollbar-thumb\)/s);

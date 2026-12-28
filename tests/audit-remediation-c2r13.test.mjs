@@ -16,7 +16,7 @@ import { runChildProcess } from '#core/runners/base.mjs';
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
 import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
 import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
-import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
+import { formatQuotaWindowI18n } from '#agy/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
 
