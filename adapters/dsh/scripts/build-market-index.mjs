@@ -29,9 +29,9 @@ const DATA_ICON_RE = /^data:(?:image\/svg\+xml|image\/png|image\/jpeg|image\/web
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 
 export const DEFAULT_HTTPS_INDEX_URL =
-  'https://raw.githubusercontent.com/EncoTime/Model_Scheduler_DSH/main/market/index.json';
+  'https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/adapters/dsh/market/index.json';
 export const DEFAULT_GIT_INDEX_URL =
-  'git+https://github.com/EncoTime/Model_Scheduler_DSH.git';
+  'git+https://github.com/EncoTime/Model_Scheduler.git';
 
 function fail(path, reason) {
   throw new Error(`${path} ${reason}`);
@@ -276,17 +276,51 @@ function normalizeRepoWebUrl(repoField) {
 }
 
 function resolveGitVersions(pkgName, repoUrl, sourceType) {
-  const rawTags = execFileSync('git', ['tag', '-l', 'v*'], { cwd: dshRoot, encoding: 'utf8' })
+  const versions = [];
+
+  // Prefer the clean orphan `dist/dsh` distribution branch when present locally,
+  // so market index entries point straight to the standalone publishable package tree.
+  try {
+    const refSha = execFileSync('git', ['rev-parse', '--verify', 'refs/heads/dist/dsh'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (COMMIT_RE.test(refSha)) {
+      const distPkgRaw = execFileSync('git', ['show', 'refs/heads/dist/dsh:package.json'], {
+        cwd: rootDir,
+        encoding: 'utf8',
+      });
+      const distPkg = JSON.parse(distPkgRaw);
+      const tsLine = execFileSync('git', ['show', '-s', '--format=%ct', refSha], {
+        cwd: rootDir,
+        encoding: 'utf8',
+      }).trim();
+      const publishTimestamp = Number.parseInt(tsLine, 10);
+      if (distPkg.name === pkgName && SEMVER_RE.test(distPkg.version) && Number.isInteger(publishTimestamp)) {
+        versions.push({
+          version: distPkg.version,
+          publishTimestamp,
+          source: sourceType === 'npm' ? { type: 'npm' } : { type: 'git', url: repoUrl, commit: refSha },
+          ...(distPkg.engines?.dsh ? { engines: { dsh: String(distPkg.engines.dsh).trim() } } : {}),
+        });
+        return versions;
+      }
+    }
+  } catch {
+    // Fall back to tag/HEAD discovery when `dist/dsh` branch has not been exported yet.
+  }
+
+  const rawTags = execFileSync('git', ['tag', '-l', 'v*'], { cwd: rootDir, encoding: 'utf8' })
     .split(/\r?\n/u)
     .map((t) => t.trim())
     .filter(Boolean);
 
-  const versions = [];
   for (const tag of rawTags) {
     const ver = tag.replace(/^v/u, '');
     if (!SEMVER_RE.test(ver)) continue;
     try {
-      const tagPkgRaw = execFileSync('git', ['show', `${tag}:package.json`], {
+      const tagPkgRaw = execFileSync('git', ['show', `${tag}:adapters/dsh/manifest/package.json`], {
         cwd: rootDir,
         encoding: 'utf8',
       });
@@ -311,7 +345,7 @@ function resolveGitVersions(pkgName, repoUrl, sourceType) {
   }
 
   if (versions.length === 0) {
-    const pkgRaw = execFileSync('git', ['show', 'HEAD:package.json'], { cwd: dshRoot, encoding: 'utf8' });
+    const pkgRaw = execFileSync('git', ['show', 'HEAD:adapters/dsh/manifest/package.json'], { cwd: rootDir, encoding: 'utf8' });
     const headPkg = JSON.parse(pkgRaw);
     const metaLine = execFileSync('git', ['show', '-s', '--format=%H %ct', 'HEAD'], {
       cwd: rootDir,

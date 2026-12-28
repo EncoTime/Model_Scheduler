@@ -109,7 +109,7 @@ export function apply(ctx) {
           panel: 'Model Scheduler',
           tabDesc: '多模型调度优先级、额度与运行追踪',
           openConsole: '打开控制台',
-          bundleSummary: '多模型合规调度与优先级容灾控制台',
+          bundleSummary: '多模型合规调度与优先级故障转移控制台',
         },
         en: {
           panel: 'Model Scheduler',

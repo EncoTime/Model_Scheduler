@@ -7,7 +7,7 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '0.1.11';
+export const FALLBACK_VERSION = '3.0.0';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
@@ -419,7 +419,7 @@ export function createDshExtensions(api) {
 
     runs: {
       getRepoSlug(data) {
-        return data?.updaterStatus?.repo || data?.config?.updater?.defaultRepo || 'EncoTime/Model_Scheduler_DSH';
+        return data?.updaterStatus?.repo || data?.config?.updater?.defaultRepo || 'EncoTime/Model_Scheduler';
       },
 
       renderUpdaterSection() {
@@ -517,7 +517,7 @@ export function createDshExtensions(api) {
               <div class="inline-form mt-3">
                 <div class="field field-grow-2">
                   <label>${esc(tr('updaterRepoLabel'))}</label>
-                  <input type="text" ${idAttrs('updater-repo')} value="${esc(uCfg.repo || '')}" placeholder="${esc(uCfg.defaultRepo || 'EncoTime/Model_Scheduler_DSH')}" />
+                  <input type="text" ${idAttrs('updater-repo')} value="${esc(uCfg.repo || '')}" placeholder="${esc(uCfg.defaultRepo || 'EncoTime/Model_Scheduler')}" />
                 </div>
                 <button type="button" class="btn btn-sm" ${idAttrs('btn-save-updater')}>${esc(tr('save'))}</button>
                 <button type="button" class="btn btn-sm" ${idAttrs('btn-check-update')} ${isUpdating || uiState.updateChecking ? 'disabled' : ''}>${esc(tr('topCheckUpdate'))}</button>

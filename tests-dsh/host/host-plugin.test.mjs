@@ -309,7 +309,7 @@ test('host plugin mounts full web surface, enforces owner RPC, live llm models, 
     assert.ok(stateCompatRes.value.packyMeta?.consoleUrl);
     assert.equal(stateCompatRes.value.maxTriggerCount, 20);
 
-    const updRes = await rpc('app_save_updater', { repo: 'EncoTime/Model_Scheduler_DSH' }, undefined, { principal: { kind: 'owner' } });
+    const updRes = await rpc('app_save_updater', { repo: 'EncoTime/Model_Scheduler' }, undefined, { principal: { kind: 'owner' } });
     assert.equal(updRes.ok, true);
     assert.equal(updRes.value.updater.repo, '');
     assert.equal(CONFIG_WRITE_LOCKED_ENDPOINTS.has('app_apply_update'), true);

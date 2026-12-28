@@ -50,13 +50,23 @@ export const DSH_STORE_PROFILE = {
   providerTemplates: DSH_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-dsh-backup',
   defaultHostSurface: 'web',
-  defaultPluginVersion: '0.1.11',
-  defaultUpdaterRepo: 'EncoTime/Model_Scheduler_DSH',
+  defaultPluginVersion: '3.0.0',
+  defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'dsh-model-scheduler.tgz',
   resolveHostDataSurface,
   extraRoutingStages: ['direct'],
   emitSessionId: true,
-  configExtension: null,
+  configExtension: {
+    defaults: () => ({}),
+    merge: (out) => {
+      if (out?.updater?.repo && /^EncoTime\/Model_Scheduler_DSH$/iu.test(String(out.updater.repo).trim())) {
+        out.updater.repo = 'EncoTime/Model_Scheduler';
+      }
+      if (out?.updater?.defaultRepo && /^EncoTime\/Model_Scheduler_DSH$/iu.test(String(out.updater.defaultRepo).trim())) {
+        out.updater.defaultRepo = 'EncoTime/Model_Scheduler';
+      }
+    },
+  },
   builtinErrorMessages: {
     bindBuiltin: 'Custom providers cannot bind the built-in dsh CLI.',
     bindSubscription: (cli) =>

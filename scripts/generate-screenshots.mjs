@@ -551,6 +551,182 @@ async function main() {
       const info = await capturePage(pageCdp, url, view, join(outDir, file));
       console.log(`Captured ${file}: ${info.width}x${info.height} (${(info.bytes / 1024).toFixed(1)} KiB)`);
     }
+
+    // Also capture DeepSeek Harness (DSH) routing screenshots from dist/dsh/lib/client.js if built.
+    const dshClientPath = join(rootDir, 'dist', 'dsh', 'lib', 'client.js');
+    if (existsSync(dshClientPath)) {
+      const dshClientJs = await readFile(dshClientPath, 'utf8');
+      const dshPkg = JSON.parse(await readFile(join(rootDir, 'dist', 'dsh', 'package.json'), 'utf8'));
+      const buildDshMock = (lang) => {
+        const base = buildMockPayload(lang, dshPkg.version);
+        const nowIso = new Date().toISOString();
+        const isZh = lang === 'zh';
+        base.state.hostProfile = 'desktop';
+        base.state.config.providers = {
+          dsh: { id: 'dsh', name: 'DeepSeek Harness', builtin: true, kind: 'subscription', cli: 'dsh', enabled: true, defaultModel: '' },
+          agy: { id: 'agy', name: 'Antigravity', kind: 'subscription', cli: 'agy', enabled: true, defaultModel: '' },
+          opencode: { id: 'opencode', name: 'OpenCode Go', kind: 'subscription', cli: 'opencode', enabled: true, defaultModel: '' },
+          openai: { id: 'openai', name: 'OpenAI', kind: 'payg', cli: 'codex', enabled: true, wireApi: 'responses', defaultModel: '' },
+          deepseek: { id: 'deepseek', name: 'DeepSeek', kind: 'payg', cli: 'auto', enabled: true, wireApi: 'chat', defaultModel: '' },
+          kimi: { id: 'kimi', name: 'Kimi Coding', kind: 'payg', cli: 'auto', enabled: true, wireApi: 'anthropic', defaultModel: '' },
+        };
+        base.state.config.routing = {
+          workflowEnabled: true,
+          planMode: 'ensemble',
+          implementMode: 'serial',
+          maxParallel: 2,
+          planConcurrency: 2,
+          implementConcurrency: 2,
+          plan: [
+            { id: 'p1', providerId: 'dsh', model: 'deepseek-reasoner', label: 'DeepSeek Harness', enabled: true, effort: 'high' },
+            { id: 'p2', providerId: 'openai', model: 'gpt-5.4', label: 'GPT-5.4 Planner', enabled: true, effort: 'high' },
+            { id: 'p3', providerId: 'agy', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon', enabled: true, effort: '' },
+          ],
+          implement: [
+            { id: 'i1', providerId: 'dsh', model: 'deepseek-chat', label: 'DeepSeek Harness', enabled: true, effort: 'medium' },
+            { id: 'i2', providerId: 'openai', model: 'gpt-5.4', label: 'Codex Implementer', enabled: true, effort: 'medium' },
+            { id: 'i3', providerId: 'opencode', model: 'glm-5', label: 'OpenCode GLM-5', enabled: true, effort: 'medium' },
+          ],
+          direct: [
+            { id: 'd1', providerId: 'dsh', model: 'deepseek-chat', label: 'DeepSeek Harness', enabled: true, effort: '' },
+          ],
+        };
+        base.state.dshQuota = {
+          ok: true,
+          fetchedAt: nowIso,
+          authMode: 'account',
+          profile: { id: 'demo-user', name: isZh ? '示例账号' : 'Demo User', contact: 'demo@example.com' },
+          wallets: [
+            { currency: 'CNY', total: 128.5, toppedUp: 100.0, granted: 28.5 },
+            { currency: 'USD', total: 12.4, toppedUp: 12.4, granted: 0 },
+          ],
+        };
+        return base;
+      };
+      const dshMocksJson = JSON.stringify({
+        en: buildDshMock('en'),
+        zh: buildDshMock('zh'),
+      }).replace(/<\//gu, '<\\/');
+
+      const dshHtml = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="color-scheme" content="dark" />
+<style>
+  :root {
+    --dsw-alias-bg-base: #111318;
+    --dsw-alias-bg-layer-1: #16181f;
+    --dsw-alias-bg-layer-2: #1c2029;
+    --dsw-alias-bg-layer-3: #252a36;
+    --dsw-alias-border-l1: rgba(255,255,255,0.09);
+    --dsw-alias-border-l2: rgba(255,255,255,0.16);
+    --dsw-alias-label-primary: #eef1f6;
+    --dsw-alias-label-secondary: #a1aabc;
+    --dsw-alias-label-tertiary: #737e93;
+    --dsw-alias-label-on-color: #ffffff;
+    --dsw-alias-state-business-primary: #3b7bff;
+    --dsw-focus-ring-color: #60a5fa;
+    --dsw-alias-state-success-primary: #22c55e;
+    --dsw-alias-state-warn-primary: #f59e0b;
+    --dsw-alias-state-error-primary: #ef4444;
+    --dsw-alias-toast-bg: #eef1f6;
+    --dsw-alias-toast-label: #16181f;
+    --dsw-elevation-prominent: 0 8px 24px rgba(0,0,0,0.45);
+    --dsw-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    --ds-font-family-code: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  html, body { margin: 0; padding: 0; background: #0f1115; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; height: auto !important; overflow: visible !important; }
+  #mount-main { width: 100%; }
+</style>
+</head>
+<body>
+<div id="mount-main"></div>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const lang = params.get('lang') || 'en';
+  const mocks = ${dshMocksJson};
+  const mock = mocks[lang] || mocks.en;
+  let loadedEntry = null;
+  window.__ModuleLoader__ = { load(entry) { loadedEntry = entry; } };
+  window.__bootDshShot = () => {
+    const meta = loadedEntry.meta();
+    const styleEl = document.createElement('style');
+    styleEl.textContent = meta.stylesheets['console.css'].text();
+    document.head.appendChild(styleEl);
+    const el = document.createElement('div');
+    document.getElementById('mount-main').appendChild(el);
+    const slots = [];
+    const effects = [];
+    const fakeReact = {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+      useRef: () => ({ current: el }),
+      useEffect: (fn) => { effects.push(fn); },
+    };
+    const mod = loadedEntry.factory((id) => {
+      if (id === 'react') return fakeReact;
+      throw new Error('Unexpected require: ' + id);
+    });
+    const ctx = {
+      locale: { register: () => () => {}, bind: () => (k) => k, getLocale: () => (lang === 'zh' ? 'zh-CN' : 'en-US') },
+      on: () => () => {},
+      slots: { inject: (_n, fn) => fn(), register: (spec, comp) => { slots.push({ ...spec, comp }); return () => {}; } },
+      get: (k) => (k === 'sidebarRightTabs' ? { register: () => () => {} } : undefined),
+      effect: (fn) => fn(),
+      connection: {
+        rpc: {
+          async call(_ch, ep) {
+            let val = {};
+            if (ep === 'app_get_state') val = mock.state;
+            else if (ep === 'app_refresh_dsh_quota') val = { dshQuota: mock.state.dshQuota };
+            else if (ep === 'app_refresh_agy_quota') val = { agyQuota: mock.state.agyQuota };
+            else if (ep === 'app_refresh_opencode_quota') val = { opencodeQuota: mock.state.opencodeQuota };
+            else if (ep === 'app_refresh_colab_quota') val = { colabQuota: mock.state.colabQuota };
+            else if (ep === 'app_refresh_provider_quotas') val = { providerQuotas: mock.state.providerQuotas };
+            else if (ep === 'app_get_runs') val = { activeRun: null, activeRuns: [], runs: [], cooldowns: {} };
+            else if (ep === 'app_cli_detect') val = { clis: mock.state.clis };
+            return { ok: true, value: val };
+          },
+        },
+      },
+    };
+    mod.apply(ctx);
+    const mainSlot = slots.find((s) => s.name === 'main' && s.key === 'model-scheduler');
+    mainSlot.comp({});
+    for (const eff of effects) eff();
+  };
+})();
+</script>
+<script src="/dsh-client.js"></script>
+<script>window.__bootDshShot();</script>
+</body>
+</html>`;
+
+      const dshServer = http.createServer((req, res) => {
+        if (req.url === '/dsh-client.js') {
+          res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' });
+          res.end(dshClientJs);
+        } else {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(dshHtml);
+        }
+      });
+      await new Promise((r) => dshServer.listen(0, '127.0.0.1', r));
+      try {
+        const dshBase = `http://127.0.0.1:${dshServer.address().port}/`;
+        for (const [file, url] of [
+          ['console-dsh-routing-en.png', `${dshBase}?lang=en`],
+          ['console-dsh-routing-zh.png', `${dshBase}?lang=zh`],
+        ]) {
+          const info = await capturePage(pageCdp, url, 'routing', join(outDir, file));
+          console.log(`Captured ${file}: ${info.width}x${info.height} (${(info.bytes / 1024).toFixed(1)} KiB)`);
+        }
+      } finally {
+        dshServer.close();
+      }
+    }
+
     if (pageCdp.exceptions.length > 0) {
       throw new Error(`Runtime exceptions detected:\n${pageCdp.exceptions.join('\n')}`);
     }

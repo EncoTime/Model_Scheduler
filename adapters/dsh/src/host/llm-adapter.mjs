@@ -1,5 +1,5 @@
 /**
- * Native DeepSeek Harness `LlmAdapter` for Model_Scheduler_DSH.
+ * Native DeepSeek Harness `LlmAdapter` for Model Scheduler (DeepSeek Harness adapter).
  * Active whenever "Detail Planning & Implementation" (`config.routing.workflowEnabled`) is `false`:
  *   - Surfaces `auto` ("Auto Failover") and all configured third-party models in DSH's composer dropdown.
  *   - Rotates healthy API keys per provider and automatically fails over across models/providers

@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-scheduler",
-  "version": "0.1.11",
+  "version": "3.0.0",
   "description": "Model Scheduler for DeepSeek Harness — compliant multi-model orchestrator bundle with priority routing, quota monitoring, dynamic CLI/HTTP runners, and 8-tab multilingual Web Client console.",
   "keywords": [
     "dsh",
@@ -20,13 +20,13 @@
   ],
   "license": "Apache-2.0",
   "author": "CoffeeOwl <CoffeeOwl@encotime.com>",
-  "homepage": "https://github.com/EncoTime/Model_Scheduler_DSH#readme",
+  "homepage": "https://github.com/EncoTime/Model_Scheduler#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EncoTime/Model_Scheduler_DSH.git"
+    "url": "https://github.com/EncoTime/Model_Scheduler.git"
   },
   "bugs": {
-    "url": "https://github.com/EncoTime/Model_Scheduler_DSH/issues"
+    "url": "https://github.com/EncoTime/Model_Scheduler/issues"
   },
   "icon": "./assets/logo.png",
   "type": "module",
@@ -81,6 +81,11 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

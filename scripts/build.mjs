@@ -201,6 +201,7 @@ async function copyPluginAssets() {
   // convert relative repo links to HTTPS while keeping GitHub root README.md + README.zh-CN.md intact).
   const rawReadme = await readFile(join(rootDir, 'README.md'), 'utf8');
   const pluginReadme = rawReadme
+    .replace(/<!--\s*GITHUB-DSH-ONLY-START\s*-->[\s\S]*?<!--\s*GITHUB-DSH-ONLY-END\s*-->\r?\n?/gu, '')
     .replace(/\.\/plugin\/assets\//gu, './assets/')
     .replace(/\.\/docs\/images\//gu, 'https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/docs/images/')
     .replace(/\r?\n<p align="center">\r?\n\s*<strong>English<\/strong>[^\n]*README\.zh-CN\.md[^\n]*\r?\n<\/p>\r?\n/u, '\n')
@@ -208,7 +209,8 @@ async function copyPluginAssets() {
     .replace(
       /\[([^\]]+)\]\(\.\/THIRD_PARTY_NOTICES\.md\)/gu,
       '[$1](https://github.com/EncoTime/Model_Scheduler/blob/main/THIRD_PARTY_NOTICES.md)',
-    );
+    )
+    .replace(/\n{3,}/gu, '\n\n');
   await writeFile(join(distPluginDir, 'README.md'), pluginReadme, 'utf8');
   await cp(join(rootDir, 'LICENSE'), join(distPluginDir, 'LICENSE'), { force: true });
   if (existsSync(join(rootDir, 'THIRD_PARTY_NOTICES.md'))) {

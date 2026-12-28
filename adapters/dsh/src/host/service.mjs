@@ -74,7 +74,7 @@ import {
   MAX_TRIGGER_COUNT,
 } from '#dsh/triggers.mjs';
 
-export const PLUGIN_VERSION = '0.1.11';
+export const PLUGIN_VERSION = '3.0.0';
 export const MAX_TOOL_OUTPUT_BYTES = 512 * 1024;
 export const CONFIG_LOCKED_WHILE_RUNNING_MSG =
   '当前有任务运行中，暂不可修改相关配置，请等待任务完成或先中止任务';

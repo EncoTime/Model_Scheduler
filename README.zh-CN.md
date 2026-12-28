@@ -5,7 +5,7 @@
 <h1 align="center">Model Scheduler</h1>
 
 <p align="center">
-  一个可视化控制台，把你的 Antigravity 配额、API 渠道与官方编程 CLI 统一编排——智能分工、自动故障转移、多模型提速，并可选配 Google Colab 算力工作台。
+  一个可视化控制台，把你的内置配额、API 渠道与官方编程 CLI 统一编排——智能分工、自动故障转移、多模型提速，并可选配 Google Colab 算力工作台。
 </p>
 
 <p align="center">
@@ -16,10 +16,10 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的 **Google Antigravity** 多模型调度插件。它帮你把 Antigravity 自带配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity** 与 **DeepSeek Harness（`dsh`）**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
-  <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览" width="100%" />
+  <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
 </p>
 
 ## 它能解决什么问题？
@@ -40,12 +40,25 @@
 - **一站式可视化控制台**：
   - **实时额度与余额看板**：统一查看 Antigravity、OpenCode Go、Kimi、MiniMax、DeepSeek、PackyCode 及可选 Google Colab 的剩余额度与余额，每张卡片独立刷新冷却。
   - **拖拽排优先级与思考深度**：自由拖动调整模型顺序、单独设置每个节点的思考强度，支持多把 API Key 自动轮询或顺延。
-  - **36 套服务商预设与 CLI 一键装**：覆盖主流国内外与编码套餐渠道（并支持自定义渠道），跨 macOS / Windows / Linux 一键检测、安装和升级 5 大官方 CLI。
+  - **36 套服务商预设与 CLI 一键装**：覆盖主流国内外与编码套餐渠道（并支持自定义渠道），跨 macOS / Windows / Linux 一键检测、安装和升级官方编程 CLI。
   - **执行追踪、无密钥备份与 6 国语言**：清楚查看每次任务的耗时、模型切换与 Token 消耗；一键导出不含密钥的配置备份（语言偏好保留在本机）；支持在控制台内一键从 GitHub 检查并更新；提供中、英、日、韩、俄、拉丁 6 种界面语言，默认**同步软件语言**（未内置语种默认英文）。
 - **贴合日常使用习惯**：
-  - 默认按需触发，对话里带上 **`Model Scheduler`** 即启用多模型协作；也可开启 **全局接管**，让编程任务自动调度、日常闲聊问答保持原样。
+  - 默认按需触发，对话里带上 **`Model Scheduler`** 即启用多模型协作；也可开启 **全局接管**，让编程任务自动调度、日常闲聊问答与纯文档修改保持原样。
   - 切换到 Antigravity 原生 **Orchestrator** 模式时默认自动让位（可按触发模式独立开关），互不冲突。
   - 一次配置，在 Antigravity App、终端 CLI 与 IDE 扩展之间自动互通。图形控制台在 **Antigravity App**（桌面端）中打开，CLI 与 IDE 共享同一份配置执行调度（仅限本地运行，不支持云端 Remote Agents）。
+
+## DeepSeek Harness 版
+
+自 **`v3.0.0`** 起，**Google Antigravity** 与 **DeepSeek Harness（`dsh`）** 已合并至本仓库统一维护与发布，在同一发布页提供双端安装包。
+
+<p align="center">
+  <img src="./docs/images/console-dsh-routing-zh.png" alt="Model Scheduler 控制台预览 — DeepSeek Harness" width="100%" />
+</p>
+
+- **双内置入口**：支持从 DeepSeek Harness 左侧导航栏打开全页控制台，也支持在会话右侧栏停靠或浮窗伴随面板，并可在插件详情页一键直达。
+- **双模式一键切换**：开启 **细节规划与具体实施** 使用完整的四步多模型协作流；关闭后切换为 **直连故障转移网关**，直接在 DeepSeek Harness 对话输入框的模型选择器中暴露 **Auto Failover** 与已配置的第三方模型。
+- **内置账号余额置顶与免重启热更**：顶部直接展示已登录的 DeepSeek Harness 账号与 CNY/USD 钱包余额（无账号时自动回退全局 DeepSeek API Key）；内置 SHA-256 校验更新，同时提供可复制的 `dsh plugin` 回退命令。
+- **多端配置互通**：一次配置，在 DeepSeek Harness 桌面端、Web 端与无头 CLI 之间无缝共享。
 
 ## Google Colab 算力工作台（可选）
 
@@ -67,50 +80,91 @@
 
 ## 安装
 
-### 环境要求
+### Google Antigravity
 
-- Node.js `>= 20.0.0`
-- Google Antigravity（图形控制台需桌面端 App；CLI 与 IDE 共享同一份配置）
-- Antigravity CLI（`agy`），用于一行命令快速安装（可选；若未安装 `agy`，可使用下方方式二手动解压）
+**环境要求：** Node.js `>= 20.0.0`，Google Antigravity（图形控制台需桌面端 App；CLI 与 IDE 共享同一份配置）。
 
-### 方式一：一行命令快速安装（推荐）
+**方式一：一行命令校验安装（推荐）**
 
-**macOS / Linux：**
+macOS / Linux：
 
 ```bash
-tmp=$(mktemp -d) && curl -fsSL https://github.com/EncoTime/Model_Scheduler/releases/latest/download/model-scheduler-plugin.zip -o "$tmp/ms.zip" && unzip -q "$tmp/ms.zip" -d "$tmp/model-scheduler" && agy plugin install "$tmp/model-scheduler" && rm -rf "$tmp"
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform agy
 ```
 
-**Windows（PowerShell）：**
+Windows（PowerShell）：
 
 ```powershell
-$tmp = Join-Path $env:TEMP "ms-install"; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path $tmp | Out-Null; Invoke-WebRequest -Uri "https://github.com/EncoTime/Model_Scheduler/releases/latest/download/model-scheduler-plugin.zip" -OutFile "$tmp\ms.zip"; Expand-Archive -Path "$tmp\ms.zip" -DestinationPath "$tmp\model-scheduler" -Force; agy plugin install "$tmp\model-scheduler"; Remove-Item $tmp -Recurse -Force
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform agy
 ```
 
-### 方式二：手动下载预构建包（无需 `agy` 命令行）
+**方式二：手动下载预构建包**
 
 1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `model-scheduler-plugin.zip`。
-2. 直接解压到本机 Antigravity 插件目录即可：
+2. 解压到本机 Antigravity 插件目录：
    - **macOS / Linux**：`~/.gemini/config/plugins/model-scheduler/`
    - **Windows**：`%USERPROFILE%\.gemini\config\plugins\model-scheduler\`
 
-### 方式三：从源码构建安装
+**方式三：从源码构建部署**
 
 ```bash
 git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
-npm run build
-agy plugin install ./dist/plugin
+npm run deploy
 ```
 
-也可直接运行 `npm run deploy`，自动构建并部署到 `~/.gemini/config/plugins/model-scheduler/`。
+> **提示**：请使用 Releases 中的预构建压缩包（方式一/二）或本地构建产物（方式三），不要直接把仓库链接传给 `agy plugin install`。安装完成后，在 Antigravity 的 **Plugins → Installed** 中确认 **Model Scheduler** 已开启。
 
-> **提示**：请使用 Releases 中的预构建压缩包（方式一/二）或构建后的 `./dist/plugin`（方式三）安装，不要直接用源码仓库链接执行 `agy plugin install`。安装完成后，在 Antigravity 的 **Plugins → Installed** 中确认 **Model Scheduler** 已开启。若在 Antigravity CLI 中看到 **Model Scheduler** 标注为 `needs review`，请在 `/plugin`（或 **Plugins → Installed**）中审查后启用。
+### DeepSeek Harness（`dsh`）
+
+**环境要求：** Node.js `>= 24.0.0`，DeepSeek Harness（`dsh`）`>= 0.4.0-rc.1`。
+
+**方式一：一行命令校验安装（推荐）**
+
+macOS / Linux（桌面端请加上 `--profile desktop`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform dsh
+```
+
+Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform dsh
+```
+
+**方式二：下载发布包直接安装**
+
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.0.0.tgz` 后执行：
+
+```bash
+dsh plugin --profile web add ./dsh-model-scheduler-3.0.0.tgz
+```
+
+如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
+
+**方式三：通过自定义插件索引安装（发现页）**
+
+在 DeepSeek Harness 中打开 **插件 → 实验性插件 → 自定义插件索引**，然后进入 **发现 → 添加索引源** 并填入：
+
+```text
+https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/adapters/dsh/market/index.json
+```
+
+**方式四：从源码打包安装**
+
+```bash
+git clone https://github.com/EncoTime/Model_Scheduler.git
+cd Model_Scheduler
+npm install
+npm run pack:dsh
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.0.tgz
+```
 
 ## 快速上手
 
-1. 在 **Antigravity App** 左侧边栏点击 **Plugins → Model Scheduler**，或在对话中直接说 `打开 Model Scheduler 控制台`。
+1. 在 **Antigravity App** 左侧边栏点击 **Plugins → Model Scheduler**（或在 **DeepSeek Harness** 左侧导航栏 / 会话右侧栏打开），也可以在对话里直接说 `打开 Model Scheduler 控制台`。
 2. 添加你的模型渠道与 API Key（或复用已登录的官方 CLI），排好「规划」与「实施」的模型顺序。
 3. 需要多模型协同开发时，在消息里带上 **`Model Scheduler`** 即可：
    > `用 Model Scheduler 开发：为当前项目增加 --version 参数并补齐单元测试`
@@ -121,7 +175,7 @@ agy plugin install ./dist/plugin
 - **纯本地运行**：插件完全在你的本机运行（不支持云端 Remote Agents）；API Key 仅保存在本地，不随备份导出、日志自动脱敏，且不会暴露给大模型。
 - **权限边界清晰**：默认仅在输入触发词时介入（只有手动开启 **全局接管** 才会自动路由）；官方 CLI 的安装与升级操作仅在控制台内手动点击时执行。
 - **严格合规**：仅调用你自己的订阅、API Key 与官方 CLI，不提取登录令牌、不共享账号、不劫持官方客户端。可选的 Google Colab 与 Google Drive 功能同样仅使用你本机官方 CLI 的最小权限授权，且不会在备份中保存任何 Google 凭据。
-- **免责声明**：本项目为独立社区插件，与 Google、OpenAI、Anthropic、DeepSeek、OpenCode、PackyCode 等厂商无官方隶属或背书关系。
+- **免责声明**：本项目为独立社区插件，与 Google、DeepSeek、OpenAI、Anthropic、OpenCode、PackyCode 等厂商无官方隶属或背书关系。
 
 ## 许可协议
 

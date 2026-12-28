@@ -1,5 +1,5 @@
 /**
- * Release checker & profile-native pnpm self-updater for Model_Scheduler_DSH.
+ * Release checker & profile-native pnpm self-updater for Model Scheduler (DeepSeek Harness adapter).
  *
  * Inspired by BaronCyrus/dsh-packycode-api's host-bundled pnpm updater:
  *   - Never overwrites `node_modules` directly and never invokes `dsh plugin --profile desktop`.
@@ -528,7 +528,7 @@ function extractReleaseAssets(release, repo, latestVersion) {
 
 export class ReleaseChecker {
   constructor({
-    currentVersion = '0.1.11',
+    currentVersion = '3.0.0',
     store,
     logger,
     hostProfile = 'web',
@@ -544,7 +544,7 @@ export class ReleaseChecker {
     getPluginManager = null,
     getHmr = null,
   } = {}) {
-    this.currentVersion = String(currentVersion || '0.1.11');
+    this.currentVersion = String(currentVersion || '3.0.0');
     this.store = store;
     this.logger = logger;
     this.hostProfile = hostProfile || 'web';
@@ -590,7 +590,7 @@ export class ReleaseChecker {
 
   getEffectiveRepo() {
     const updater = this.store?.config?.updater || {};
-    return parseGithubRepo(updater.repo) || parseGithubRepo(updater.defaultRepo) || 'EncoTime/Model_Scheduler_DSH';
+    return parseGithubRepo(updater.repo) || parseGithubRepo(updater.defaultRepo) || 'EncoTime/Model_Scheduler';
   }
 
   async detectInstall() {

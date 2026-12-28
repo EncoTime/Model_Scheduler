@@ -146,6 +146,21 @@ async function copyPackageFiles() {
   if (existsSync(join(repoRoot, 'THIRD_PARTY_NOTICES.md'))) {
     await cp(join(repoRoot, 'THIRD_PARTY_NOTICES.md'), join(outDir, 'THIRD_PARTY_NOTICES.md'), { force: true });
   }
+  // Ship a standalone README.md in dist/dsh/ with canonical HTTPS asset/license links.
+  if (existsSync(join(repoRoot, 'README.md'))) {
+    const rawReadme = await readFile(join(repoRoot, 'README.md'), 'utf8');
+    const standaloneReadme = rawReadme
+      .replace(/<!--\s*GITHUB-DSH-ONLY-(?:START|END)\s*-->\r?\n?/gu, '')
+      .replace(/\.\/plugin\/assets\//gu, './assets/')
+      .replace(/\.\/docs\/images\//gu, 'https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/docs/images/')
+      .replace(/\r?\n<p align="center">\r?\n\s*<strong>English<\/strong>[^\n]*README\.zh-CN\.md[^\n]*\r?\n<\/p>\r?\n/u, '\n')
+      .replace(/\[([^\]]+)\]\(\.\/LICENSE\)/gu, '[$1](https://github.com/EncoTime/Model_Scheduler/blob/main/LICENSE)')
+      .replace(
+        /\[([^\]]+)\]\(\.\/THIRD_PARTY_NOTICES\.md\)/gu,
+        '[$1](https://github.com/EncoTime/Model_Scheduler/blob/main/THIRD_PARTY_NOTICES.md)',
+      );
+    await writeFile(join(outDir, 'README.md'), standaloneReadme, 'utf8');
+  }
 }
 
 async function main() {

@@ -1,5 +1,5 @@
 /**
- * Incremental systemPrompt sections for Model_Scheduler_DSH.
+ * Incremental systemPrompt sections for Model Scheduler (DeepSeek Harness adapter).
  * Explicitly sets `interpolate: false` per DSH official specification.
  */
 

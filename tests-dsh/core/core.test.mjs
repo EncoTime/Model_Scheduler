@@ -124,7 +124,7 @@ test('triggers build in-memory DSH skill & incremental prompt text cleanly', () 
 });
 
 test('release-check parses repos, compares SemVer, and emits pnpm upgrade commands', () => {
-  assert.equal(parseGithubRepo('https://github.com/EncoTime/Model_Scheduler_DSH.git'), 'EncoTime/Model_Scheduler_DSH');
+  assert.equal(parseGithubRepo('https://github.com/EncoTime/Model_Scheduler.git'), 'EncoTime/Model_Scheduler');
   assert.equal(parseGithubRepo('../evil/repo'), '');
   assert.equal(compareSemver('0.2.0', '0.1.9'), 1);
   assert.equal(compareSemver('0.1.0-alpha.1', '0.1.0'), -1);
@@ -134,7 +134,7 @@ test('release-check parses repos, compares SemVer, and emits pnpm upgrade comman
 });
 
 test('ReleaseChecker.check parses 200 release JSON and 404 gracefully via fetchWithRetry', async () => {
-  const mockStore = { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } };
+  const mockStore = { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } };
   const checker200 = new ReleaseChecker({
     currentVersion: '0.1.0',
     store: mockStore,
@@ -143,7 +143,7 @@ test('ReleaseChecker.check parses 200 release JSON and 404 gracefully via fetchW
       new Response(
         JSON.stringify({
           tag_name: 'v0.2.0',
-          html_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/tag/v0.2.0',
+          html_url: 'https://github.com/EncoTime/Model_Scheduler/releases/tag/v0.2.0',
           published_at: '2026-12-27T00:00:00Z',
           body: 'Release notes',
         }),
@@ -189,8 +189,8 @@ test('market/index.json conforms to DSH Plugin Market format 1 for HTTPS and git
 test('release-check classifies install specs, pnpm failures, release age, and checksums', () => {
   assert.equal(classifyInstallSpec('0.1.1'), 'npm');
   assert.equal(classifyInstallSpec('^0.1.0'), 'npm');
-  assert.equal(classifyInstallSpec('git+https://github.com/EncoTime/Model_Scheduler_DSH.git#abc'), 'git');
-  assert.equal(classifyInstallSpec('https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.1/dsh-model-scheduler-0.1.1.tgz'), 'tarball');
+  assert.equal(classifyInstallSpec('git+https://github.com/EncoTime/Model_Scheduler.git#abc'), 'git');
+  assert.equal(classifyInstallSpec('https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.1/dsh-model-scheduler-0.1.1.tgz'), 'tarball');
   assert.equal(classifyInstallSpec('link:../Model_Scheduler_DSH'), 'link');
   assert.equal(classifyInstallSpec('file:../local-dev'), 'link');
   assert.equal(classifyInstallSpec(''), 'unknown');
@@ -225,7 +225,7 @@ test('findInstall and resolvePnpm detect DSH profile and bundled pnpm layouts', 
     await mkdir(pkgDir, { recursive: true });
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({
       name: 'dsh-profile-desktop',
-      dependencies: { 'dsh-model-scheduler': 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.1/dsh-model-scheduler-0.1.1.tgz' },
+      dependencies: { 'dsh-model-scheduler': 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.1/dsh-model-scheduler-0.1.1.tgz' },
     }));
     const manifestPath = join(pkgDir, 'package.json');
     await writeFile(manifestPath, JSON.stringify({ name: 'dsh-model-scheduler', version: '0.1.1' }));
@@ -269,17 +269,17 @@ test('ReleaseChecker.startUpdate handles SHA-verified success, SHA mismatch, rel
     await writeFile(manifestPath, JSON.stringify({ name: 'dsh-model-scheduler', version: '0.1.1' }));
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({
       name: 'dsh-profile-desktop',
-      dependencies: { 'dsh-model-scheduler': 'git+https://github.com/EncoTime/Model_Scheduler_DSH.git#abc' },
+      dependencies: { 'dsh-model-scheduler': 'git+https://github.com/EncoTime/Model_Scheduler.git#abc' },
     }));
 
     const tarballBytes = Buffer.from('fake-tarball-content-v0.1.2');
     const goodSha = createHash('sha256').update(tarballBytes).digest('hex');
     const releasePayload = {
       tag_name: 'v0.1.2',
-      html_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/tag/v0.1.2',
+      html_url: 'https://github.com/EncoTime/Model_Scheduler/releases/tag/v0.1.2',
       assets: [
-        { name: 'dsh-model-scheduler-0.1.2.tgz', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.2/dsh-model-scheduler-0.1.2.tgz' },
-        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.2/SHA256SUMS.txt' },
+        { name: 'dsh-model-scheduler-0.1.2.tgz', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.2/dsh-model-scheduler-0.1.2.tgz' },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.2/SHA256SUMS.txt' },
       ],
     };
 
@@ -292,7 +292,7 @@ test('ReleaseChecker.startUpdate handles SHA-verified success, SHA mismatch, rel
     // 1. Happy path with SHA-256 pass and landed package.json
     const checkerOk = new ReleaseChecker({
       currentVersion: '0.1.1',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -314,7 +314,7 @@ test('ReleaseChecker.startUpdate handles SHA-verified success, SHA mismatch, rel
     // 2. SHA mismatch fails closed
     const checkerBadSha = new ReleaseChecker({
       currentVersion: '0.1.1',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -329,7 +329,7 @@ test('ReleaseChecker.startUpdate handles SHA-verified success, SHA mismatch, rel
     // 3. minimumReleaseAge refusal reports pending
     const checkerPending = new ReleaseChecker({
       currentVersion: '0.1.1',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -352,7 +352,7 @@ test('ReleaseChecker.startUpdate handles SHA-verified success, SHA mismatch, rel
     }));
     const checkerLink = new ReleaseChecker({
       currentVersion: '0.1.1',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -565,10 +565,10 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     const goodSha = createHash('sha256').update(tarballBytes).digest('hex');
     const releasePayload = {
       tag_name: 'v0.1.6',
-      html_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/tag/v0.1.6',
+      html_url: 'https://github.com/EncoTime/Model_Scheduler/releases/tag/v0.1.6',
       assets: [
-        { name: 'dsh-model-scheduler-0.1.6.tgz', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.6/dsh-model-scheduler-0.1.6.tgz' },
-        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.6/SHA256SUMS.txt' },
+        { name: 'dsh-model-scheduler-0.1.6.tgz', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.6/dsh-model-scheduler-0.1.6.tgz' },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.6/SHA256SUMS.txt' },
       ],
     };
     const makeFetch = () => async (url) => {
@@ -584,7 +584,7 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     }));
     const checkerNpm = new ReleaseChecker({
       currentVersion: '0.1.5',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -604,7 +604,7 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     assert.equal(stNpm.job.restartRequired, false);
 
     // 2. tarball install -> removeBundle + installBundle live reload
-    const prevSpec = 'https://github.com/EncoTime/Model_Scheduler_DSH/releases/download/v0.1.5/dsh-model-scheduler-0.1.5.tgz';
+    const prevSpec = 'https://github.com/EncoTime/Model_Scheduler/releases/download/v0.1.5/dsh-model-scheduler-0.1.5.tgz';
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({
       name: 'dsh-profile-desktop',
       dependencies: { 'dsh-model-scheduler': prevSpec },
@@ -612,7 +612,7 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     const calls = [];
     const checkerTarOk = new ReleaseChecker({
       currentVersion: '0.1.5',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -640,7 +640,7 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     const rollbackCalls = [];
     const checkerRollback = new ReleaseChecker({
       currentVersion: '0.1.5',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -665,7 +665,7 @@ test('ReleaseChecker hot-reloads via pluginManager (npm/tarball rollback) and hm
     let reconciled = false;
     const checkerHmr = new ReleaseChecker({
       currentVersion: '0.1.5',
-      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler_DSH', channel: 'stable' } } },
+      store: { config: { updater: { repo: 'EncoTime/Model_Scheduler', channel: 'stable' } } },
       hostProfile: 'desktop',
       env: { DSH_HOME: tmp, PATH: '' },
       ownPackageJsonUrl: pathToFileURL(manifestPath),
@@ -762,6 +762,16 @@ test('DSH defaults to host language, falls back to English, and excludes uiLangu
     const badBackup = structuredClone(backup);
     badBackup.config.uiLanguage = 'invalid-lang';
     await assert.rejects(() => store.importSafeConfig(badBackup, { currentPluginVersion: '0.1.7' }));
+
+    // Legacy updater.repo pointing at retired Model_Scheduler_DSH auto-migrates to unified repo
+    const legacyCfgPath = join(tmp, 'config.json');
+    const diskCfg = JSON.parse(await readFile(legacyCfgPath, 'utf8'));
+    diskCfg.updater = { ...(diskCfg.updater || {}), repo: 'EncoTime/Model_Scheduler_DSH', defaultRepo: 'EncoTime/Model_Scheduler_DSH' };
+    await writeFile(legacyCfgPath, JSON.stringify(diskCfg, null, 2));
+    const store2 = new SchedulerStore(tmp);
+    await store2.init();
+    assert.equal(store2.getConfig().updater.repo, 'EncoTime/Model_Scheduler');
+    assert.equal(store2.getConfig().updater.defaultRepo, 'EncoTime/Model_Scheduler');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

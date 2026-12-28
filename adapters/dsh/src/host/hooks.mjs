@@ -1,5 +1,5 @@
 /**
- * Native in-process Cordis hooks for Model_Scheduler_DSH.
+ * Native in-process Cordis hooks for Model Scheduler (DeepSeek Harness adapter).
  * Replaces external hooks.json + transcript.jsonl regex parsing with direct DSH events:
  *   - agent/pre-step (waterfall): capture trigger match and opt-out state
  *   - tools/pre-execute (waterfall): global-mode source-write gate

@@ -11,17 +11,18 @@ body:
     id: version
     attributes:
       label: Plugin Version / 插件版本
-      placeholder: e.g. v2.0.3
+      placeholder: e.g. v3.0.0
     validations:
       required: true
   - type: dropdown
     id: surface
     attributes:
-      label: Antigravity Surface / 使用端
+      label: Client Surface / 使用端
       options:
         - Antigravity App (Desktop)
         - Antigravity CLI (agy)
         - Antigravity IDE / Extension
+        - DeepSeek Harness (Desktop / Web / CLI)
     validations:
       required: true
   - type: input
