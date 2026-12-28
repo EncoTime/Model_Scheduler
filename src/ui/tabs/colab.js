@@ -35,7 +35,24 @@ export function createColabTab(ctx) {
   const COLAB_HIGH_TIER_ACC_SET = new Set(['A100', 'H100', 'V5E1', 'V6E1']);
   const COLAB_LARGE_MODEL_HINT_RE = /\b(h3|minimax|comfyui|safetensors|gguf|ckpt|huggingface|diffusers|video)\b|视频生成|大模型/iu;
   const COLAB_DRIVE_LOGIN_CMD_UI =
-    'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file';
+    'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file"';
+
+  function formatRunnableColabCmd(subCmd, colabCli) {
+    const cleanSub = String(subCmd || '').trim();
+    const rawPath = String(colabCli?.displayPath || colabCli?.executable || '').trim();
+    const inPath = colabCli?.inPath !== false;
+    if (!rawPath || inPath) return `colab ${cleanSub}`;
+    const isWin = /^[a-zA-Z]:[\\/]/u.test(rawPath);
+    if (isWin) {
+      const escapedWin = rawPath.replace(/"/gu, '`"');
+      return `& "${escapedWin}" ${cleanSub}`;
+    }
+    if (/^[A-Za-z0-9_./-]+$/u.test(rawPath)) {
+      return `${rawPath} ${cleanSub}`;
+    }
+    const escapedPosix = rawPath.replace(/'/gu, "'\\''");
+    return `'${escapedPosix}' ${cleanSub}`;
+  }
   const COLAB_ACC_OPTIONS = [
     { value: 'CPU', label: 'CPU' },
     { value: 'T4', label: 'T4 GPU' },
@@ -259,8 +276,8 @@ export function createColabTab(ctx) {
     );
     const loginCmd =
       authMode === 'adc'
-        ? 'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory'
-        : 'colab usage';
+        ? 'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory"'
+        : formatRunnableColabCmd('usage', clis?.colab);
 
     // ---- Card 1: Overview & Account ----
     let overviewBody = '';
@@ -415,7 +432,7 @@ export function createColabTab(ctx) {
                         ${
                           s.isOrphan
                             ? ''
-                            : `<button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(`colab ssh -s ${s.name}`)}" data-copy-toast-key="toastColabSshCopied">${esc(tr('colabCopySsh'))}</button>
+                            : `<button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(formatRunnableColabCmd(`ssh -s ${s.name}`, clis?.colab))}" data-copy-toast-key="toastColabSshCopied">${esc(tr('colabCopySsh'))}</button>
                                <button type="button" class="btn btn-sm" data-colab-restart="${esc(s.name)}" ${busy ? 'disabled' : ''}>${esc(tr('colabRestartKernel'))}</button>`
                         }
                         ${

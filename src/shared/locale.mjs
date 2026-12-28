@@ -2,19 +2,18 @@
  * Shared client locale parsing & UI language resolution for Model Scheduler.
  *
  * Used by both the MCP server (`src/server/store.mjs`) and the MCP App console
- * (`src/ui/i18n.js` / `src/ui/app.js`) so install-time language detection follows
- * one deterministic rule:
- *   - Match the client's primary language subtag against SUPPORTED_LANGUAGES.
- *   - If the client language is detected but not supported by the plugin (or if
- *     no valid locale can be detected), fall back to English (`en`).
+ * (`src/ui/i18n.js` / `src/ui/app.js`):
+ *   - `HOST_LANGUAGE_PREF` (`'host'`) follows the Antigravity client language live.
+ *   - Primary language subtags are matched against SUPPORTED_LANGUAGES.
+ *   - Unsupported valid client locales or undetectable locales fall back to English (`'en'`).
  */
 
 export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'en', 'ko', 'ja', 'ru', 'la']);
+export const HOST_LANGUAGE_PREF = 'host';
 export const DEFAULT_FALLBACK_LANGUAGE = 'en';
 export const VALID_LANGUAGE_SET = new Set(SUPPORTED_LANGUAGES);
-
-export const VALID_UI_LANGUAGE_SOURCES = Object.freeze(['pending', 'auto_browser', 'auto', 'user']);
-export const VALID_UI_LANGUAGE_SOURCE_SET = new Set(VALID_UI_LANGUAGE_SOURCES);
+export const VALID_UI_LANGUAGE_PREFS = Object.freeze([HOST_LANGUAGE_PREF, ...SUPPORTED_LANGUAGES]);
+export const VALID_LANGUAGE_PREF_SET = new Set(VALID_UI_LANGUAGE_PREFS);
 
 const LANGUAGE_ALIASES = Object.freeze({
   zh: 'zh',
@@ -39,12 +38,6 @@ const IGNORED_LOCALE_TOKENS = new Set(['c', 'posix', 'und']);
 
 function stripLocaleSuffix(raw) {
   return String(raw ?? '').trim().split(/[.@]/u)[0].trim();
-}
-
-function isPosixCLocale(raw) {
-  if (typeof raw !== 'string') return false;
-  const base = stripLocaleSuffix(raw).toLowerCase();
-  return base === 'c' || base === 'posix';
 }
 
 /**
@@ -90,79 +83,6 @@ export function parseLocaleTag(rawLocale) {
 }
 
 /**
- * Computes the next `{ uiLanguage, uiLanguageSource, lastClientLocale }` transition
- * for an incoming client locale report, or returns `null` when no config write is needed.
- */
-export function computeClientLocaleTransition(config, parsedLocale, source = 'host') {
-  if (!parsedLocale || !config || typeof config !== 'object') return null;
-  const normalizedSource = source === 'host' ? 'host' : 'browser';
-  const curSource = VALID_UI_LANGUAGE_SOURCE_SET.has(config.uiLanguageSource)
-    ? config.uiLanguageSource
-    : 'user';
-  const prevTag =
-    typeof config.lastClientLocale === 'string' ? parseLocaleTag(config.lastClientLocale)?.canonical || '' : '';
-  const incomingTag = parsedLocale.canonical;
-
-  if (curSource === 'pending') {
-    return {
-      uiLanguage: parsedLocale.resolved,
-      uiLanguageSource: normalizedSource === 'host' ? 'auto' : 'auto_browser',
-      lastClientLocale: incomingTag,
-    };
-  }
-
-  if (curSource === 'auto_browser') {
-    if (normalizedSource === 'host') {
-      return {
-        uiLanguage: parsedLocale.resolved,
-        uiLanguageSource: 'auto',
-        lastClientLocale: incomingTag,
-      };
-    }
-    if (prevTag !== incomingTag) {
-      return {
-        uiLanguage: parsedLocale.resolved,
-        uiLanguageSource: 'auto_browser',
-        lastClientLocale: incomingTag,
-      };
-    }
-    return null;
-  }
-
-  if (normalizedSource !== 'host') {
-    return null;
-  }
-
-  if (curSource === 'auto') {
-    if (prevTag !== incomingTag) {
-      return {
-        uiLanguage: parsedLocale.resolved,
-        uiLanguageSource: 'auto',
-        lastClientLocale: incomingTag,
-      };
-    }
-    return null;
-  }
-
-  // curSource === 'user'
-  if (!prevTag) {
-    return {
-      uiLanguage: VALID_LANGUAGE_SET.has(config.uiLanguage) ? config.uiLanguage : DEFAULT_FALLBACK_LANGUAGE,
-      uiLanguageSource: 'user',
-      lastClientLocale: incomingTag,
-    };
-  }
-  if (prevTag !== incomingTag) {
-    return {
-      uiLanguage: parsedLocale.resolved,
-      uiLanguageSource: 'auto',
-      lastClientLocale: incomingTag,
-    };
-  }
-  return null;
-}
-
-/**
  * Resolves a single locale tag to a supported plugin language ID.
  * Unsupported valid locales always resolve to English (`en`); empty/invalid tags
  * use `fallback` (default `'en'`).
@@ -191,41 +111,4 @@ export function pickFirstValidLocale(...candidates) {
     if (parsed) return parsed.raw;
   }
   return '';
-}
-
-function safeGetIntlLocale() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().locale || '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Best-effort server-side initial language detection when creating a brand-new
- * config.json before the Antigravity UI console has connected with hostContext.locale.
- */
-export function detectServerInitialLanguage({ env = process.env, intlLocale } = {}) {
-  const safeEnv = env && typeof env === 'object' ? env : {};
-  const directVars = [safeEnv.LC_ALL, safeEnv.LC_MESSAGES, safeEnv.LANG];
-  for (const val of directVars) {
-    const parsed = parseLocaleTag(val);
-    if (parsed) return parsed.resolved;
-  }
-
-  if (typeof safeEnv.LANGUAGE === 'string' && safeEnv.LANGUAGE.trim()) {
-    for (const part of safeEnv.LANGUAGE.split(':')) {
-      const parsed = parseLocaleTag(part);
-      if (parsed) return parsed.resolved;
-    }
-  }
-
-  const hasPosixOverride = directVars.some((val) => isPosixCLocale(val));
-  if (!hasPosixOverride) {
-    const rawIntl = intlLocale !== undefined ? intlLocale : safeGetIntlLocale();
-    const parsedIntl = parseLocaleTag(rawIntl);
-    if (parsedIntl) return parsedIntl.resolved;
-  }
-
-  return DEFAULT_FALLBACK_LANGUAGE;
 }

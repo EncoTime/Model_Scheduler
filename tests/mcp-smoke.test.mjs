@@ -697,116 +697,51 @@ test('live MCP server locks mutating config tools while a run is active and unlo
   }
 });
 
-test('MCP app_get_state auto-detects and live-syncs client locale changes, falling back to English when unsupported', async () => {
-  const runScenario = async ({ clientLocale, clientLocaleSource = 'host', expectedLang, expectedSource }) => {
-    const dataDir = await mkdtemp(join(tmpdir(), 'ms-mcp-locale-'));
-    const { server, store } = await createSchedulerServer({ dataDir });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: 'test-locale-client', version: '0.1.0' });
-    try {
-      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+test('MCP app_get_state defaults to host language mode, app_set_language accepts host + 6 languages, and backups ignore language', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ms-mcp-locale-'));
+  const { server, store } = await createSchedulerServer({ dataDir });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test-locale-client', version: '0.1.0' });
+  try {
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
-      const first = await client.callTool({
-        name: 'app_get_state',
-        arguments: { refreshClis: false, clientLocale, clientLocaleSource },
-      });
-      assert.notEqual(first.isError, true);
-      assert.equal(first.structuredContent?.config?.uiLanguage, expectedLang);
-      assert.equal(first.structuredContent?.config?.uiLanguageSource, expectedSource);
-      assert.equal(first.structuredContent?.config?.lastClientLocale, clientLocale.toLowerCase());
+    const first = await client.callTool({
+      name: 'app_get_state',
+      arguments: { refreshClis: false },
+    });
+    assert.notEqual(first.isError, true);
+    assert.equal(first.structuredContent?.config?.uiLanguage, 'host');
+    assert.equal('uiLanguageSource' in first.structuredContent.config, false);
+    assert.equal('lastClientLocale' in first.structuredContent.config, false);
 
-      // Live client locale changes update immediately (supported -> target, unsupported -> 'en')
-      if (expectedSource === 'auto') {
-        const second = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'ru-RU', clientLocaleSource: 'host' },
-        });
-        assert.equal(second.structuredContent?.config?.uiLanguage, 'ru');
-        assert.equal(second.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(second.structuredContent?.config?.lastClientLocale, 'ru-ru');
-
-        const third = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'fr-FR', clientLocaleSource: 'host' },
-        });
-        assert.equal(third.structuredContent?.config?.uiLanguage, 'en');
-        assert.equal(third.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(third.structuredContent?.config?.lastClientLocale, 'fr-fr');
-      }
-
-      // Manual app_set_language stays preserved while client locale is unchanged
-      const manual = await client.callTool({
+    // app_set_language persists all 6 explicit languages and 'host'
+    for (const lang of ['zh', 'en', 'ko', 'ja', 'ru', 'la', 'host']) {
+      const res = await client.callTool({
         name: 'app_set_language',
-        arguments: { language: 'ko' },
+        arguments: { language: lang },
       });
-      assert.notEqual(manual.isError, true);
-      assert.equal(manual.structuredContent?.config?.uiLanguage, 'ko');
-      assert.equal(manual.structuredContent?.config?.uiLanguageSource, 'user');
-
-      if (expectedSource === 'auto') {
-        const sameHost = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'fr-FR', clientLocaleSource: 'host' },
-        });
-        assert.equal(sameHost.structuredContent?.config?.uiLanguage, 'ko');
-        assert.equal(sameHost.structuredContent?.config?.uiLanguageSource, 'user');
-
-        const changedHost = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'ru-RU', clientLocaleSource: 'host' },
-        });
-        assert.equal(changedHost.structuredContent?.config?.uiLanguage, 'ru');
-        assert.equal(changedHost.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(changedHost.structuredContent?.config?.lastClientLocale, 'ru-ru');
-
-        const changedUnsupported = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'de-DE', clientLocaleSource: 'host' },
-        });
-        assert.equal(changedUnsupported.structuredContent?.config?.uiLanguage, 'en');
-        assert.equal(changedUnsupported.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(changedUnsupported.structuredContent?.config?.lastClientLocale, 'de-de');
-
-        // Exporting excludes language fields, and importing a backup with a different legacy language keeps local client-language state
-        const exportedRes = await client.callTool({ name: 'app_export_config', arguments: {} });
-        assert.notEqual(exportedRes.isError, true);
-        const exportedBackup = exportedRes.structuredContent?.backup;
-        assert.equal('uiLanguage' in exportedBackup.config, false);
-        assert.equal('uiLanguageSource' in exportedBackup.config, false);
-        assert.equal('lastClientLocale' in exportedBackup.config, false);
-        exportedBackup.config.uiLanguage = 'la';
-        const importedRes = await client.callTool({
-          name: 'app_import_config',
-          arguments: { jsonText: JSON.stringify(exportedBackup) },
-        });
-        assert.notEqual(importedRes.isError, true);
-        assert.equal(importedRes.structuredContent?.config?.uiLanguage, 'en');
-        assert.equal(importedRes.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(importedRes.structuredContent?.config?.lastClientLocale, 'de-de');
-
-        const afterImportSync = await client.callTool({
-          name: 'app_get_state',
-          arguments: { refreshClis: false, clientLocale: 'ja-JP', clientLocaleSource: 'host' },
-        });
-        assert.equal(afterImportSync.structuredContent?.config?.uiLanguage, 'ja');
-        assert.equal(afterImportSync.structuredContent?.config?.uiLanguageSource, 'auto');
-        assert.equal(afterImportSync.structuredContent?.config?.lastClientLocale, 'ja-jp');
-      }
-    } finally {
-      await client.close().catch(() => {});
-      await server.close().catch(() => {});
-      await store.flushWrites().catch(() => {});
-      await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      assert.notEqual(res.isError, true);
+      assert.equal(res.structuredContent?.config?.uiLanguage, lang);
     }
-  };
 
-  await runScenario({ clientLocale: 'ja-JP', expectedLang: 'ja', expectedSource: 'auto' });
-  await runScenario({ clientLocale: 'zh-CN', expectedLang: 'zh', expectedSource: 'auto' });
-  await runScenario({ clientLocale: 'fr-FR', expectedLang: 'en', expectedSource: 'auto' });
-  await runScenario({
-    clientLocale: 'zh-TW',
-    clientLocaleSource: 'browser',
-    expectedLang: 'zh',
-    expectedSource: 'auto_browser',
-  });
+    // Exporting excludes language fields, and importing a backup with a legacy language preserves local 'host'
+    const exportedRes = await client.callTool({ name: 'app_export_config', arguments: {} });
+    assert.notEqual(exportedRes.isError, true);
+    const exportedBackup = exportedRes.structuredContent?.backup;
+    assert.equal('uiLanguage' in exportedBackup.config, false);
+    assert.equal('uiLanguageSource' in exportedBackup.config, false);
+    assert.equal('lastClientLocale' in exportedBackup.config, false);
+    exportedBackup.config.uiLanguage = 'la';
+    const importedRes = await client.callTool({
+      name: 'app_import_config',
+      arguments: { jsonText: JSON.stringify(exportedBackup) },
+    });
+    assert.notEqual(importedRes.isError, true);
+    assert.equal(importedRes.structuredContent?.config?.uiLanguage, 'host');
+  } finally {
+    await client.close().catch(() => {});
+    await server.close().catch(() => {});
+    await store.flushWrites().catch(() => {});
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });

@@ -357,7 +357,7 @@ test('R4 P1-1, P1-2, P2-1..P2-3 UI: blank timeout fallback, lock-error pendingTo
   assert.ok((lockFn[0].match(/uiState\.pendingToolResult = null;/g) || []).length >= 2);
 
   // P2-1: language focus restore
-  assert.ok(appJs.includes("const targetLang = rolledBack ? prevLang : nextLang;"));
+  assert.ok(appJs.includes("const targetPref = rolledBack ? prevPref : nextPref;"));
   // P2-2: #btn-apply-update starts ensureUpdatePolling() & syncHeaderHealth()
   assert.match(appJs, /'btn-apply-update'[\s\S]{0,600}ensureUpdatePolling\(\);/u);
   // P2-3: parseIntClamped & log-retention trim whitespace

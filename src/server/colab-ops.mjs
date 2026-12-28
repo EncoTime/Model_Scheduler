@@ -58,7 +58,7 @@ function classifyColabError(stdout, stderr, res, secrets = []) {
       error: 'Google Colab authorization expired or failed. Please sign in again.',
     };
   }
-  if (/keyring.*locked|NoKeyringError|Could not read the OAuth token from the OS keyring/iu.test(combined)) {
+  if (/keyring.*locked|NoKeyringError|No recommended backend was available|SecretService|KeyringLocked|DBusException|keyring\.errors|Could not read the OAuth token from the OS keyring/iu.test(combined)) {
     return {
       errorCode: 'keyring_error',
       error: 'Unable to access OS keyring for Google Colab credentials.',
@@ -215,6 +215,8 @@ export async function runColabCliCommand(
   const env = buildIsolatedRunnerEnv({
     NO_COLOR: '1',
     TERM: 'dumb',
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
   });
 
   const res = await runChildProcess({

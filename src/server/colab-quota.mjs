@@ -98,7 +98,7 @@ export function parseColabUsageOutput(stdout = '', stderr = '', { secrets = [] }
     };
   }
 
-  if (/keyring.*locked|NoKeyringError|Could not read the OAuth token from the OS keyring/iu.test(combined)) {
+  if (/keyring.*locked|NoKeyringError|No recommended backend was available|SecretService|KeyringLocked|DBusException|keyring\.errors|Could not read the OAuth token from the OS keyring/iu.test(combined)) {
     return {
       ok: false,
       errorCode: 'keyring_error',
@@ -150,6 +150,8 @@ export async function fetchColabUsageFromCli(
   const env = buildIsolatedRunnerEnv({
     NO_COLOR: '1',
     TERM: 'dumb',
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
   });
 
   const res = await runChildProcess({

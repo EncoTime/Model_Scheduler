@@ -27,6 +27,7 @@ export function createRunsTab(ctx) {
     patchRefreshButtons,
     providerDisplayName,
     refreshStateAfterUpdate,
+    writeDismissedUpdateVersion,
     render,
     renderAfterMutation,
     renderRefreshButtonMarkup,
@@ -522,20 +523,45 @@ export function createRunsTab(ctx) {
         const chk = uSt.lastCheck;
         const job = uSt.job || { state: 'idle' };
         const isUpdating = job.state === 'running';
+        const installedTargetVer = String(job.targetVersion || chk?.latestVersion || '');
+        const isInstalledDone = job.state === 'succeeded' && Boolean(job.restartRequired);
+        const hasNewerBeyondInstalled = Boolean(
+          isInstalledDone && chk?.hasUpdate && installedTargetVer && chk?.latestVersion && chk.latestVersion !== installedTargetVer,
+        );
+        const showUpdateCallout =
+          isInstalledDone &&
+          !uiState.dismissedUpdateCallout &&
+          !(installedTargetVer && uiState.dismissedUpdateVersion === installedTargetVer);
+        const hideApplyBtn = isInstalledDone && !hasNewerBeyondInstalled;
         const statusBadge = isUpdating
           ? `<span class="badge badge-info">${esc(tr('topUpdating'))}</span>`
-          : chk?.hasUpdate
-            ? `<span class="badge badge-info">${esc(tr('updaterAvailable', { ver: chk.latestVersion }))}</span>`
-            : chk?.status === 'up_to_date'
-              ? `<span class="badge badge-ok">${esc(tr('updaterUpToDate'))}</span>`
-              : chk?.status === 'not_published'
-                ? `<span class="badge badge-muted">${esc(tr('updaterReserved'))}</span>`
-                : `<span class="badge badge-muted">v${esc(uiState.data.pluginVersion || FALLBACK_VERSION)}</span>`;
+          : isInstalledDone && !hasNewerBeyondInstalled
+            ? `<span class="badge badge-ok">${esc(tr('updaterInstalledBadge', { ver: installedTargetVer }))}</span>`
+            : chk?.hasUpdate
+              ? `<span class="badge badge-info">${esc(tr('updaterAvailable', { ver: chk.latestVersion }))}</span>`
+              : chk?.status === 'up_to_date'
+                ? `<span class="badge badge-ok">${esc(tr('updaterUpToDate'))}</span>`
+                : chk?.status === 'not_published'
+                  ? `<span class="badge badge-muted">${esc(tr('updaterReserved'))}</span>`
+                  : `<span class="badge badge-muted">v${esc(uiState.data.pluginVersion || FALLBACK_VERSION)}</span>`;
 
+        const calloutHtml = showUpdateCallout
+          ? `<div class="notice notice-ok notice-stack mt-2" id="update-reload-callout">
+               <span><strong>${esc(tr('updaterSucceededTitle', { ver: installedTargetVer }))}</strong></span>
+               <span>${esc(tr('updaterSucceededHint'))}</span>
+               <div class="slot-actions">
+                 <button type="button" class="btn btn-sm btn-primary" id="btn-dismiss-update-callout">${esc(tr('updaterLater'))}</button>
+                 <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh-after-update">${esc(tr('updaterReloadNow'))}</button>
+               </div>
+             </div>`
+          : '';
+
+        const autoOpen = chk?.hasUpdate || isUpdating || job.state === 'failed' || showUpdateCallout;
         return `
           <section class="card">
-            <details data-details-id="updater-panel" data-default-open="${chk?.hasUpdate || isUpdating || job.state === 'failed' ? '1' : '0'}" ${chk?.hasUpdate || isUpdating || job.state === 'failed' ? 'open' : ''}>
+            <details data-details-id="updater-panel" data-default-open="${autoOpen ? '1' : '0'}" ${autoOpen ? 'open' : ''}>
               <summary>${esc(tr('updaterSummary'))} ${statusBadge}</summary>
+              ${calloutHtml}
               <div class="inline-form mt-3">
                 <div class="field field-grow-2">
                   <label>${esc(tr('updaterRepoLabel'))}</label>
@@ -543,7 +569,7 @@ export function createRunsTab(ctx) {
                 </div>
                 <button type="button" class="btn btn-sm" id="btn-save-updater">${esc(tr('save'))}</button>
                 <button type="button" class="btn btn-sm" id="btn-check-update" ${isUpdating || uiState.updateChecking ? 'disabled' : ''}>${esc(tr('topCheckUpdate'))}</button>
-                <button type="button" class="btn btn-sm btn-primary" id="btn-apply-update" ${isUpdating || !chk?.hasUpdate || isConfigLockedByActiveRun() ? 'disabled' : ''}>${esc(tr('updaterApply'))}</button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-apply-update" ${hideApplyBtn ? 'hidden ' : ''}${isUpdating || hideApplyBtn || !chk?.hasUpdate || isConfigLockedByActiveRun() ? 'disabled' : ''}>${esc(tr('updaterApply'))}</button>
                 <button type="button" class="btn btn-sm btn-ghost" id="btn-reload-ui">${esc(tr('updaterReloadUi'))}</button>
               </div>
               ${chk?.message ? `<div class="muted mt-2">${esc(translateServerMessage(uiState.lang, chk.message))}</div>` : ''}
@@ -942,6 +968,9 @@ export function createRunsTab(ctx) {
   };
 
   document.getElementById('btn-apply-update')?.addEventListener('click', async (ev) => {
+    uiState.dismissedUpdateCallout = false;
+    uiState.dismissedUpdateVersion = '';
+    writeDismissedUpdateVersion?.('');
     const startTab = uiState.tab;
     await runMutation(
       ev.currentTarget,
@@ -956,6 +985,36 @@ export function createRunsTab(ctx) {
       },
       { configLockedAction: true },
     );
+  });
+
+  document.getElementById('btn-dismiss-update-callout')?.addEventListener('click', () => {
+    const uSt = uiState.data?.updaterStatus || {};
+    const targetVer = String(uSt.job?.targetVersion || uSt.lastCheck?.latestVersion || '');
+    uiState.dismissedUpdateCallout = true;
+    uiState.dismissedUpdateVersion = targetVer;
+    writeDismissedUpdateVersion?.(targetVer);
+    render({ preserveView: true });
+  });
+
+  document.getElementById('btn-refresh-after-update')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    const uSt = uiState.data?.updaterStatus || {};
+    const targetVer = String(uSt.job?.targetVersion || uSt.lastCheck?.latestVersion || '');
+    uiState.dismissedUpdateCallout = true;
+    uiState.dismissedUpdateVersion = targetVer;
+    writeDismissedUpdateVersion?.(targetVer);
+    try {
+      const res = await refreshStateAfterUpdate();
+      if (res?.stale) return;
+      if (res && res.ok === false) {
+        showToast(res.error || tr('actionFailed'));
+      } else {
+        showToast(tr('toastUpdateReopenPanel'));
+      }
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
   });
 
   document.getElementById('btn-reload-ui')?.addEventListener('click', async (ev) => {

@@ -516,8 +516,13 @@ export function createRoutingTab(ctx) {
       );
       const loginCmd =
         authMode === 'adc'
-          ? 'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory'
-          : 'colab usage';
+          ? 'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory"'
+          : (() => {
+              const rawPath = String(clis?.colab?.displayPath || clis?.colab?.executable || '').trim();
+              if (!rawPath || clis?.colab?.inPath !== false) return 'colab usage';
+              if (/^[a-zA-Z]:[\\/]/u.test(rawPath)) return `& "${rawPath.replace(/"/gu, '`"')}" usage`;
+              return /^[A-Za-z0-9_./-]+$/u.test(rawPath) ? `${rawPath} usage` : `'${rawPath.replace(/'/gu, "'\\''")}' usage`;
+            })();
       let colabBody = '';
       if (!colabInstalled) {
         colabBody = `

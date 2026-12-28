@@ -7,7 +7,7 @@
 
 import {
   DEFAULT_FALLBACK_LANGUAGE,
-  computeClientLocaleTransition,
+  HOST_LANGUAGE_PREF,
   parseLocaleTag,
   pickFirstValidLocale,
   resolveUiLanguageFromLocale,
@@ -22,7 +22,7 @@ import zh from './locales/zh.json' with { type: 'json' };
 
 export {
   DEFAULT_FALLBACK_LANGUAGE,
-  computeClientLocaleTransition,
+  HOST_LANGUAGE_PREF,
   parseLocaleTag,
   pickFirstValidLocale,
   resolveUiLanguageFromLocale,

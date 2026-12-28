@@ -41,7 +41,7 @@
   - **Live Quotas & Balances**: Track Antigravity, OpenCode Go, Kimi, MiniMax, DeepSeek, PackyCode, and optional Google Colab balances at a glance—with per-card refresh cooldowns.
   - **Drag-and-Drop Queues & Thinking Depth**: Reorder models, pick thinking effort per model, and pool multiple API keys with automatic rotation.
   - **36 Provider Presets & 1-Click CLI Setup**: Ready-to-use templates for mainstream global and regional providers (plus custom endpoints), and one-click detection, install, and upgrade for all 5 official CLIs on macOS, Windows, and Linux.
-  - **Run Traces, Safe Backups & 6 Languages**: Inspect every run's timing, model switches, and token usage; export secret-free config backups; one-click updates from GitHub right in the console; and automatically match your Antigravity client language across Chinese, English, Japanese, Korean, Russian, and Latin (defaulting to English for other languages).
+  - **Run Traces, Safe Backups & 6 Languages**: Inspect every run's timing, model switches, and token usage; export secret-free config backups (language preference stays local); one-click updates from GitHub right in the console; and choose **Sync App Language** (defaulting to English for other languages) or pick Chinese, English, Japanese, Korean, Russian, or Latin.
 - **Fits Your Habit Naturally**:
   - Trigger on demand by mentioning **`Model Scheduler`** in chat—or turn on **Global Takeover** so coding tasks route automatically while casual questions stay untouched.
   - Automatically yields by default when you switch to Antigravity's built-in **Orchestrator** mode (configurable per trigger mode).

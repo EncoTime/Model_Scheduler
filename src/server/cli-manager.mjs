@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { lstat, mkdtemp, readlink, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from 'node:path';
 
 import { fetchWithRetry, isRetryableHttpStatus } from './net-retry.mjs';
 import { containsSecretFragment, redactSecrets } from './redactor.mjs';
@@ -476,6 +476,57 @@ function isExecutableFile(filePath, platform = process.platform) {
   return true;
 }
 
+function normalizeDirForCompare(dir, platform = process.platform) {
+  const cleaned = String(dir ?? '').trim().replace(/^"|"$/gu, '');
+  if (!cleaned) return '';
+  if (platform === 'win32') {
+    return cleaned.replace(/\//gu, '\\').replace(/\\+$/u, '').toLowerCase();
+  }
+  return cleaned.length > 1 ? cleaned.replace(/\/+$/u, '') : cleaned;
+}
+
+export function isExecutableInPath(filePath, env = process.env, platform = process.platform) {
+  if (!filePath) return false;
+  const rawDir = platform === 'win32' ? win32Path.dirname(filePath) : posixPath.dirname(filePath);
+  const targetDir = normalizeDirForCompare(rawDir, platform);
+  if (!targetDir) return false;
+  return getPathDirs(env, platform).some((dir) => normalizeDirForCompare(dir, platform) === targetDir);
+}
+
+function collectWindowsPythonScriptDirs(env = process.env, home = homedir()) {
+  const dirs = [];
+  const add = (p) => {
+    if (p && !dirs.includes(p)) dirs.push(p);
+  };
+  const localAppData = getEnvValue(env, 'LOCALAPPDATA', 'win32') || join(home, 'AppData', 'Local');
+  const appData = getEnvValue(env, 'APPDATA', 'win32') || join(home, 'AppData', 'Roaming');
+  const programFiles = getEnvValue(env, 'ProgramFiles', 'win32');
+  const programFilesX86 = getEnvValue(env, 'ProgramFiles(x86)', 'win32');
+
+  const scanVersionedSubdirs = (baseDir, prefixRe) => {
+    if (!baseDir || !existsSync(baseDir)) return;
+    try {
+      const entries = readdirSync(baseDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && prefixRe.test(e.name))
+        .map((e) => e.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const name of entries) {
+        add(join(baseDir, name, 'Scripts'));
+      }
+    } catch {
+      // ignore unreadable directories
+    }
+  };
+
+  scanVersionedSubdirs(join(localAppData, 'Programs', 'Python'), /^Python\d/iu);
+  scanVersionedSubdirs(join(appData, 'Python'), /^Python\d/iu);
+  scanVersionedSubdirs(join(localAppData, 'Python'), /^(?:pythoncore-|Python\d)/iu);
+  add(join(localAppData, 'Python', 'bin'));
+  if (programFiles) scanVersionedSubdirs(programFiles, /^Python\d/iu);
+  if (programFilesX86) scanVersionedSubdirs(programFilesX86, /^Python\d/iu);
+  return dirs;
+}
+
 function dedupeKey(dir, platform = process.platform) {
   return platform === 'win32' ? dir.toLowerCase() : dir;
 }
@@ -895,6 +946,7 @@ export function locateCliBinary(
         executable: resolved,
         displayPath: check.path,
         source: 'custom',
+        inPath: isExecutableInPath(check.path, env, platform),
       };
     }
   }
@@ -902,6 +954,9 @@ export function locateCliBinary(
   const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
   const appData = getEnvValue(env, 'APPDATA', platform) || join(home, 'AppData', 'Roaming');
   const pnpmHome = getEnvValue(env, 'PNPM_HOME', platform);
+  const uvToolBinDir = getEnvValue(env, 'UV_TOOL_BIN_DIR', platform);
+  const pipxBinDir = getEnvValue(env, 'PIPX_BIN_DIR', platform);
+  const xdgBinHome = getEnvValue(env, 'XDG_BIN_HOME', platform);
   const vmBins = collectVersionManagerNodeBins({ env, home, platform });
   const searchDirs = [...getPathDirs(env, platform)];
 
@@ -910,7 +965,10 @@ export function locateCliBinary(
     const nvmSymlink = getEnvValue(env, 'NVM_SYMLINK', platform);
     const nvmHome = getEnvValue(env, 'NVM_HOME', platform);
     const scoopDir = getEnvValue(env, 'SCOOP', platform);
+    const pyScriptDirs = spec.pypiPackage ? collectWindowsPythonScriptDirs(env, home) : [];
     searchDirs.push(
+      ...(uvToolBinDir ? [uvToolBinDir] : []),
+      ...(pipxBinDir ? [pipxBinDir] : []),
       dirname(execPath),
       ...vmBins,
       join(appData, 'npm'),
@@ -919,13 +977,17 @@ export function locateCliBinary(
       join(localAppData, 'pnpm'),
       join(localAppData, 'Microsoft', 'WinGet', 'Links'),
       join(localAppData, 'Programs', 'nodejs'),
+      join(localAppData, 'uv', 'bin'),
       join(home, '.opencode', 'bin'),
       join(home, '.claude', 'local'),
       ...(scoopDir ? [join(scoopDir, 'shims')] : []),
       join(home, 'scoop', 'shims'),
       join(home, '.volta', 'bin'),
       join(home, '.bun', 'bin'),
+      join(home, '.cargo', 'bin'),
       join(home, '.local', 'bin'),
+      join(home, '.local', 'pipx', 'bin'),
+      ...pyScriptDirs,
       ...(nvmSymlink ? [nvmSymlink] : []),
       ...(nvmHome ? [nvmHome] : []),
       join(appData, 'nvm'),
@@ -934,6 +996,9 @@ export function locateCliBinary(
     );
   } else if (platform === 'darwin') {
     searchDirs.push(
+      ...(uvToolBinDir ? [uvToolBinDir] : []),
+      ...(pipxBinDir ? [pipxBinDir] : []),
+      ...(xdgBinHome ? [xdgBinHome] : []),
       dirname(execPath),
       ...vmBins,
       '/opt/homebrew/bin',
@@ -941,6 +1006,7 @@ export function locateCliBinary(
       '/opt/local/bin',
       join(home, '.opencode', 'bin'),
       join(home, '.local', 'bin'),
+      join(home, '.local', 'pipx', 'bin'),
       join(home, '.npm-global', 'bin'),
       ...(pnpmHome ? [pnpmHome] : []),
       join(home, 'Library', 'pnpm'),
@@ -960,10 +1026,14 @@ export function locateCliBinary(
     // Linux and other POSIX systems
     const xdgDataHome = getEnvValue(env, 'XDG_DATA_HOME', platform);
     searchDirs.push(
+      ...(uvToolBinDir ? [uvToolBinDir] : []),
+      ...(pipxBinDir ? [pipxBinDir] : []),
+      ...(xdgBinHome ? [xdgBinHome] : []),
       dirname(execPath),
       ...vmBins,
       join(home, '.opencode', 'bin'),
       join(home, '.local', 'bin'),
+      join(home, '.local', 'pipx', 'bin'),
       join(home, '.npm-global', 'bin'),
       ...(pnpmHome ? [pnpmHome] : []),
       ...(xdgDataHome ? [join(xdgDataHome, 'pnpm')] : []),
@@ -997,11 +1067,12 @@ export function locateCliBinary(
       const candidate = join(dir, name);
       if (isExecutableFile(candidate, platform)) {
         const resolved = resolveWindowsShimToJs(candidate, spec, platform, arch);
-        const source = detectCliSource(candidate, resolved, spec, { platform, brewExecutable });
+        const source = detectCliSource(candidate, resolved, spec, { platform, brewExecutable, env, home });
         return {
           executable: resolved,
           displayPath: candidate,
           source,
+          inPath: isExecutableInPath(candidate, env, platform),
         };
       }
     }
@@ -1063,14 +1134,66 @@ function isBrewPackageInstalled(spec, brewExecutable) {
   return existsSync(join(prefix, storeDir, spec.homebrew.name));
 }
 
+function isUvToolInstalled(pkgName, env = process.env, home = homedir(), platform = process.platform) {
+  if (!pkgName) return false;
+  const uvToolDir = getEnvValue(env, 'UV_TOOL_DIR', platform);
+  const xdgDataHome = getEnvValue(env, 'XDG_DATA_HOME', platform);
+  const appData = getEnvValue(env, 'APPDATA', platform) || join(home, 'AppData', 'Roaming');
+  const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
+  const toolRoots = [
+    ...(uvToolDir ? [uvToolDir] : []),
+    ...(platform === 'win32'
+      ? [join(appData, 'uv', 'data', 'tools'), join(localAppData, 'uv', 'tools')]
+      : [
+          ...(xdgDataHome ? [join(xdgDataHome, 'uv', 'tools')] : []),
+          join(home, '.local', 'share', 'uv', 'tools'),
+        ]),
+  ];
+  return toolRoots.some((root) => root && existsSync(join(root, pkgName)));
+}
+
+function isPipxVenvInstalled(pkgName, env = process.env, home = homedir(), platform = process.platform) {
+  if (!pkgName) return false;
+  const pipxHome = getEnvValue(env, 'PIPX_HOME', platform);
+  const xdgDataHome = getEnvValue(env, 'XDG_DATA_HOME', platform);
+  const venvRoots = [
+    ...(pipxHome ? [join(pipxHome, 'venvs')] : []),
+    ...(platform === 'win32'
+      ? [join(home, 'pipx', 'venvs'), join(home, '.local', 'pipx', 'venvs')]
+      : [
+          ...(xdgDataHome ? [join(xdgDataHome, 'pipx', 'venvs')] : []),
+          join(home, '.local', 'pipx', 'venvs'),
+          join(home, '.local', 'share', 'pipx', 'venvs'),
+        ]),
+  ];
+  return venvRoots.some((root) => root && existsSync(join(root, pkgName)));
+}
+
 function locateUvBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
-  const names = platform === 'win32' ? ['uv.exe'] : ['uv'];
+  const names = platform === 'win32' ? ['uv.exe', 'uv.cmd', 'uv.bat'] : ['uv'];
+  const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
+  const scoopDir = getEnvValue(env, 'SCOOP', platform);
+  const uvToolBinDir = getEnvValue(env, 'UV_TOOL_BIN_DIR', platform);
+  const xdgBinHome = getEnvValue(env, 'XDG_BIN_HOME', platform);
   const searchDirs = [
     ...getPathDirs(env, platform),
+    ...(uvToolBinDir ? [uvToolBinDir] : []),
+    ...(xdgBinHome ? [xdgBinHome] : []),
     join(home, '.local', 'bin'),
     join(home, '.cargo', 'bin'),
+    ...(platform === 'win32'
+      ? [
+          join(localAppData, 'uv', 'bin'),
+          join(localAppData, 'Programs', 'uv'),
+          join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+          ...(scoopDir ? [join(scoopDir, 'shims')] : []),
+          join(home, 'scoop', 'shims'),
+        ]
+      : []),
     ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
-    ...(platform !== 'win32' && platform !== 'darwin' ? ['/usr/local/bin', '/usr/bin'] : []),
+    ...(platform !== 'win32' && platform !== 'darwin'
+      ? ['/usr/local/bin', '/usr/bin', '/home/linuxbrew/.linuxbrew/bin', '/snap/bin']
+      : []),
   ];
   const seen = new Set();
   for (const dir of searchDirs) {
@@ -1081,15 +1204,94 @@ function locateUvBinary(env = process.env, { home = homedir(), platform = proces
     for (const name of names) {
       const candidate = join(dir, name);
       if (isExecutableFile(candidate, platform)) return candidate;
+    }
+  }
+  return null;
+}
+
+function locatePipxBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+  const names = platform === 'win32' ? ['pipx.exe', 'pipx.cmd', 'pipx.bat'] : ['pipx'];
+  const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
+  const scoopDir = getEnvValue(env, 'SCOOP', platform);
+  const pipxBinDir = getEnvValue(env, 'PIPX_BIN_DIR', platform);
+  const xdgBinHome = getEnvValue(env, 'XDG_BIN_HOME', platform);
+  const searchDirs = [
+    ...getPathDirs(env, platform),
+    ...(pipxBinDir ? [pipxBinDir] : []),
+    ...(xdgBinHome ? [xdgBinHome] : []),
+    join(home, '.local', 'bin'),
+    join(home, '.local', 'pipx', 'bin'),
+    ...(platform === 'win32'
+      ? [
+          join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+          ...(scoopDir ? [join(scoopDir, 'shims')] : []),
+          join(home, 'scoop', 'shims'),
+          ...collectWindowsPythonScriptDirs(env, home),
+        ]
+      : []),
+    ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
+    ...(platform !== 'win32' && platform !== 'darwin'
+      ? ['/usr/local/bin', '/usr/bin', '/home/linuxbrew/.linuxbrew/bin', '/snap/bin']
+      : []),
+  ];
+  const seen = new Set();
+  for (const dir of searchDirs) {
+    if (!dir) continue;
+    const key = dedupeKey(dir, platform);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const name of names) {
+      const candidate = join(dir, name);
+      if (isExecutableFile(candidate, platform)) return candidate;
+    }
+  }
+  return null;
+}
+
+function isWindowsStorePythonStub(filePath, platform = process.platform) {
+  if (platform !== 'win32' || !filePath) return false;
+  if (/[\\/]Microsoft[\\/]WindowsApps[\\/]/iu.test(filePath)) return true;
+  try {
+    return statSync(filePath).size === 0;
+  } catch {
+    return true;
+  }
+}
+
+function locatePythonForPip(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+  const names = platform === 'win32' ? ['python3.exe', 'python.exe'] : ['python3', 'python'];
+  const pyParents =
+    platform === 'win32' ? collectWindowsPythonScriptDirs(env, home).map((dir) => dirname(dir)) : [];
+  const searchDirs = [
+    ...getPathDirs(env, platform),
+    ...pyParents,
+    ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'] : []),
+    ...(platform !== 'win32' && platform !== 'darwin' ? ['/usr/local/bin', '/usr/bin'] : []),
+  ];
+  const seen = new Set();
+  for (const dir of searchDirs) {
+    if (!dir) continue;
+    const key = dedupeKey(dir, platform);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const name of names) {
+      const candidate = join(dir, name);
+      if (isExecutableFile(candidate, platform) && !isWindowsStorePythonStub(candidate, platform)) {
+        return candidate;
+      }
     }
   }
   return null;
 }
 
 function locatePipBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
-  const names = platform === 'win32' ? ['pip3.exe', 'pip.exe'] : ['pip3', 'pip'];
+  const names =
+    platform === 'win32' ? ['pip3.exe', 'pip.exe', 'pip3.cmd', 'pip.cmd'] : ['pip3', 'pip'];
+  const xdgBinHome = getEnvValue(env, 'XDG_BIN_HOME', platform);
   const searchDirs = [
     ...getPathDirs(env, platform),
+    ...(xdgBinHome ? [xdgBinHome] : []),
+    ...(platform === 'win32' ? collectWindowsPythonScriptDirs(env, home) : []),
     ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
     join(home, '.local', 'bin'),
     ...(platform !== 'win32' && platform !== 'darwin' ? ['/usr/local/bin', '/usr/bin'] : []),
@@ -1108,7 +1310,12 @@ function locatePipBinary(env = process.env, { home = homedir(), platform = proce
   return null;
 }
 
-function detectCliSource(candidate, resolved, spec, { platform = process.platform, brewExecutable = null } = {}) {
+function detectCliSource(
+  candidate,
+  resolved,
+  spec,
+  { platform = process.platform, brewExecutable = null, env = process.env, home = homedir() } = {},
+) {
   let realTarget = resolved;
   try {
     if (existsSync(candidate)) realTarget = realpathSync(candidate);
@@ -1142,13 +1349,36 @@ function detectCliSource(candidate, resolved, spec, { platform = process.platfor
     return 'npm';
   }
   if (Boolean(spec?.pypiPackage)) {
-    if (/[\\/]uv[\\/]tools[\\/]/iu.test(realTarget) || /[\\/]uv[\\/]tools[\\/]/iu.test(resolved)) {
+    const pkg = spec.pypiPackage;
+    const escapedPkg = pkg.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const uvPathRe = new RegExp(`[\\\\/]uv[\\\\/]tools[\\\\/]${escapedPkg}(?:[\\\\/]|$)`, 'iu');
+    const pipxPathRe = new RegExp(`[\\\\/]pipx[\\\\/]venvs[\\\\/]${escapedPkg}(?:[\\\\/]|$)`, 'iu');
+    if (uvPathRe.test(realTarget) || uvPathRe.test(resolved) || /[\\/]uv[\\/]tools[\\/]/iu.test(realTarget) || /[\\/]uv[\\/]tools[\\/]/iu.test(resolved)) {
       return 'uv';
     }
+    if (pipxPathRe.test(realTarget) || pipxPathRe.test(resolved) || /[\\/]pipx[\\/]venvs[\\/]/iu.test(realTarget) || /[\\/]pipx[\\/]venvs[\\/]/iu.test(resolved)) {
+      return 'pipx';
+    }
+    const candDir = dirname(candidate);
+    const uvToolBinDir = getEnvValue(env, 'UV_TOOL_BIN_DIR', platform);
+    const pipxBinDir = getEnvValue(env, 'PIPX_BIN_DIR', platform);
+    const inLocalOrUvBin =
+      /[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(candDir) ||
+      /[\\/]uv[\\/]bin(?:[\\/]|$)/iu.test(candDir) ||
+      (uvToolBinDir && normalizeDirForCompare(candDir, platform) === normalizeDirForCompare(uvToolBinDir, platform));
+    const inPipxBin =
+      /[\\/]pipx[\\/]bin(?:[\\/]|$)/iu.test(candDir) ||
+      (pipxBinDir && normalizeDirForCompare(candDir, platform) === normalizeDirForCompare(pipxBinDir, platform));
+    if (inLocalOrUvBin && isUvToolInstalled(pkg, env, home, platform)) {
+      return 'uv';
+    }
+    if (inPipxBin || (inLocalOrUvBin && isPipxVenvInstalled(pkg, env, home, platform))) {
+      return 'pipx';
+    }
     if (
-      /site-packages|Library[\\/]Python|[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(realTarget) ||
-      /site-packages|Library[\\/]Python|[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(resolved) ||
-      /[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(dirname(candidate))
+      /site-packages|Library[\\/]Python|[\\/]Python\d*[\\/]Scripts|[\\/]pythoncore-[^\\/]+[\\/]Scripts|[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(realTarget) ||
+      /site-packages|Library[\\/]Python|[\\/]Python\d*[\\/]Scripts|[\\/]pythoncore-[^\\/]+[\\/]Scripts|[\\/]\.local[\\/]bin(?:[\\/]|$)/iu.test(resolved) ||
+      /[\\/]\.local[\\/]bin(?:[\\/]|$)|[\\/]Python\d*[\\/]Scripts(?:[\\/]|$)|[\\/]pythoncore-[^\\/]+[\\/]Scripts(?:[\\/]|$)/iu.test(candDir)
     ) {
       return 'pip';
     }
@@ -1427,7 +1657,18 @@ export function planCliInstall(
 
   if (spec.installMethod === 'pypi' && spec.pypiPackage) {
     const uvExecutable = locateUvBinary(env, { home, platform });
+    const pipxExecutable = locatePipxBinary(env, { home, platform });
     const pipExecutable = locatePipBinary(env, { home, platform });
+    const pythonExecutable = pipExecutable ? null : locatePythonForPip(env, { home, platform });
+    const makePipPlan = (action) => {
+      if (pipExecutable) {
+        return { mode: 'pip', action, packageName: spec.pypiPackage, pipExecutable, pipPrefixArgs: [] };
+      }
+      if (pythonExecutable) {
+        return { mode: 'pip', action, packageName: spec.pypiPackage, pipExecutable: pythonExecutable, pipPrefixArgs: ['-m', 'pip'] };
+      }
+      return null;
+    };
     if (located) {
       const existingSource = located.source || null;
       if (existingSource === 'uv') {
@@ -1445,20 +1686,31 @@ export function planCliInstall(
           uvExecutable,
         };
       }
+      if (existingSource === 'pipx') {
+        if (!pipxExecutable) {
+          return {
+            mode: 'manual',
+            errorCode: 'missing_python_tool',
+            reason: `${spec.name} is installed via pipx, but pipx could not be found in PATH.`,
+          };
+        }
+        return {
+          mode: 'pipx',
+          action: 'upgrade',
+          packageName: spec.pypiPackage,
+          pipxExecutable,
+        };
+      }
       if (existingSource === 'pip') {
-        if (!pipExecutable) {
+        const pipPlan = makePipPlan('upgrade');
+        if (!pipPlan) {
           return {
             mode: 'manual',
             errorCode: 'missing_python_tool',
             reason: `${spec.name} is installed via pip, but pip3/pip could not be found in PATH.`,
           };
         }
-        return {
-          mode: 'pip',
-          action: 'upgrade',
-          packageName: spec.pypiPackage,
-          pipExecutable,
-        };
+        return pipPlan;
       }
       const installedAt = located.displayPath || located.executable || '';
       return {
@@ -1477,18 +1729,22 @@ export function planCliInstall(
         uvExecutable,
       };
     }
-    if (pipExecutable) {
+    if (pipxExecutable) {
       return {
-        mode: 'pip',
+        mode: 'pipx',
         action: 'install',
         packageName: spec.pypiPackage,
-        pipExecutable,
+        pipxExecutable,
       };
+    }
+    const freshPipPlan = makePipPlan('install');
+    if (freshPipPlan) {
+      return freshPipPlan;
     }
     return {
       mode: 'manual',
       errorCode: 'missing_python_tool',
-      reason: 'Install uv (recommended) or pip, or enable Homebrew on macOS: uv tool install google-colab-cli',
+      reason: 'Install uv (recommended), pipx, or pip, or enable Homebrew on macOS: uv tool install google-colab-cli',
     };
   }
 
@@ -1565,7 +1821,7 @@ export function planCliUninstall(
     };
   }
 
-  // 2.5. PyPI-managed CLIs (uv tool / pip)
+  // 2.5. PyPI-managed CLIs (uv tool / pipx / pip)
   if (spec.installMethod === 'pypi' && spec.pypiPackage) {
     if (detectedSource === 'uv') {
       const uvExecutable = locateUvBinary(env, { home, platform });
@@ -1582,19 +1838,44 @@ export function planCliUninstall(
         uvExecutable,
       };
     }
-    if (detectedSource === 'pip') {
-      const pipExecutable = locatePipBinary(env, { home, platform });
-      if (!pipExecutable) {
+    if (detectedSource === 'pipx') {
+      const pipxExecutable = locatePipxBinary(env, { home, platform });
+      if (!pipxExecutable) {
         return {
           mode: 'manual',
           errorCode: 'missing_python_tool',
-          reason: `${spec.name} is installed via pip, but pip3/pip could not be found in PATH.`,
+          reason: `${spec.name} is installed via pipx, but pipx could not be found in PATH.`,
         };
       }
       return {
-        mode: 'pip',
+        mode: 'pipx',
         packageName: spec.pypiPackage,
-        pipExecutable,
+        pipxExecutable,
+      };
+    }
+    if (detectedSource === 'pip') {
+      const pipExecutable = locatePipBinary(env, { home, platform });
+      if (pipExecutable) {
+        return {
+          mode: 'pip',
+          packageName: spec.pypiPackage,
+          pipExecutable,
+          pipPrefixArgs: [],
+        };
+      }
+      const pythonExecutable = locatePythonForPip(env, { home, platform });
+      if (pythonExecutable) {
+        return {
+          mode: 'pip',
+          packageName: spec.pypiPackage,
+          pipExecutable: pythonExecutable,
+          pipPrefixArgs: ['-m', 'pip'],
+        };
+      }
+      return {
+        mode: 'manual',
+        errorCode: 'missing_python_tool',
+        reason: `${spec.name} is installed via pip, but pip3/pip could not be found in PATH.`,
       };
     }
     if (located && detectedSource && detectedSource !== 'homebrew') {
@@ -1876,6 +2157,7 @@ export class CliManager {
             displayPath: '',
             customPath: this.store.config.cliPaths[cliId] || '',
             source: null,
+            inPath: false,
             canAutoInstall:
               spec.installMethod === 'npm' ||
               spec.installMethod === 'official-script' ||
@@ -1953,6 +2235,10 @@ export class CliManager {
       if (located) {
         // Run --version in os.tmpdir() with NO API keys (zero per-probe temp dir churn)
         const cleanEnv = buildSanitizedCliEnv(process.env);
+        if (cliId === 'colab') {
+          cleanEnv.PYTHONUTF8 = '1';
+          cleanEnv.PYTHONIOENCODING = 'utf-8';
+        }
         const res = await runChildProcess({
           executable: located.executable,
           args: spec.versionArgs,
@@ -2043,6 +2329,7 @@ export class CliManager {
         displayPath: located?.displayPath || '',
         customPath,
         source: located?.source || null,
+        inPath: Boolean(located?.inPath),
         homebrewAvailable,
         canAutoInstall:
           spec.installMethod === 'npm' ||
@@ -2190,12 +2477,20 @@ export class CliManager {
         runEnv = npmExec.env;
         job.log += `${npmExec.logCommand}\n`;
       } else if (plan.mode === 'uv') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
         executable = plan.uvExecutable;
         args = plan.action === 'upgrade' ? ['tool', 'upgrade', plan.packageName] : ['tool', 'install', plan.packageName];
         job.log += `$ uv ${args.join(' ')}\n`;
+      } else if (plan.mode === 'pipx') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
+        executable = plan.pipxExecutable;
+        args = plan.action === 'upgrade' ? ['upgrade', plan.packageName] : ['install', plan.packageName];
+        job.log += `$ pipx ${args.join(' ')}\n`;
       } else if (plan.mode === 'pip') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
         executable = plan.pipExecutable;
-        args = ['install', '--user', '--upgrade', plan.packageName];
+        const prefix = Array.isArray(plan.pipPrefixArgs) ? plan.pipPrefixArgs : [];
+        args = [...prefix, 'install', '--user', '--upgrade', plan.packageName];
         job.log += `$ ${basename(plan.pipExecutable)} ${args.join(' ')}\n`;
       } else if (plan.mode === 'official-script') {
         if (process.platform === 'win32') {
@@ -2270,7 +2565,57 @@ export class CliManager {
         });
       }
 
+      // Fallback for Linux PEP 668 externally-managed Python environments when installing with pip.
+      if (
+        plan.mode === 'pip' &&
+        !res.ok &&
+        process.platform !== 'win32' &&
+        !args.includes('--break-system-packages') &&
+        /externally-managed-environment|PEP\s*668|--break-system-packages/iu.test(`${res.stdout}\n${res.stderr}`)
+      ) {
+        const retryArgs = [...args, '--break-system-packages'];
+        appendBoundedJobLog(
+          job,
+          `\nDetected externally-managed Python (PEP 668). Retrying with --break-system-packages...\n$ ${basename(executable)} ${retryArgs.join(' ')}\n`,
+          secrets,
+        );
+        res = await runChildProcess({
+          executable,
+          args: retryArgs,
+          cwd: tempDir,
+          env: runEnv,
+          timeoutMs: 900_000,
+          secrets,
+          onProgress: (_stream, chunk) => {
+            appendBoundedJobLog(job, chunk, secrets);
+          },
+        });
+      }
+
       if (res.ok) {
+        if (plan.mode === 'uv' && plan.action === 'install') {
+          try {
+            const shellRes = await runChildProcess({
+              executable: plan.uvExecutable,
+              args: ['tool', 'update-shell'],
+              cwd: tempDir,
+              env: runEnv,
+              timeoutMs: 10_000,
+              secrets,
+            });
+            if (shellRes.ok) {
+              appendBoundedJobLog(job, '\nUpdated shell PATH via `uv tool update-shell`.\n', secrets);
+            } else {
+              appendBoundedJobLog(
+                job,
+                `\nNote: \`uv tool update-shell\` exited with ${shellRes.exitCode ?? 'error'}. You may need to add uv's bin directory to PATH.\n`,
+                secrets,
+              );
+            }
+          } catch {
+            // best-effort only
+          }
+        }
         if (plan.mode === 'brew') {
           if (plan.cleanupAgyScriptFiles?.length > 0) {
             for (const oldFile of plan.cleanupAgyScriptFiles) {
@@ -2429,17 +2774,25 @@ export class CliManager {
         args = plan.brewType === 'cask' ? ['uninstall', '--cask', plan.packageName] : ['uninstall', plan.packageName];
         job.log += `$ brew ${args.join(' ')}\n`;
       } else if (plan.mode === 'uv') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
         executable = plan.uvExecutable;
         args = ['tool', 'uninstall', plan.packageName];
         job.log += `$ uv ${args.join(' ')}\n`;
+      } else if (plan.mode === 'pipx') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
+        executable = plan.pipxExecutable;
+        args = ['uninstall', plan.packageName];
+        job.log += `$ pipx ${args.join(' ')}\n`;
       } else if (plan.mode === 'pip') {
+        runEnv = { ...cleanEnv, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
         executable = plan.pipExecutable;
-        args = ['uninstall', '-y', plan.packageName];
+        const prefix = Array.isArray(plan.pipPrefixArgs) ? plan.pipPrefixArgs : [];
+        args = [...prefix, 'uninstall', '-y', plan.packageName];
         job.log += `$ ${basename(plan.pipExecutable)} ${args.join(' ')}\n`;
       }
 
       const secrets = this._getSecrets();
-      const res = await runChildProcess({
+      let res = await runChildProcess({
         executable,
         args,
         cwd: tempDir,
@@ -2450,6 +2803,32 @@ export class CliManager {
           appendBoundedJobLog(job, chunk, secrets);
         },
       });
+
+      if (
+        plan.mode === 'pip' &&
+        !res.ok &&
+        process.platform !== 'win32' &&
+        !args.includes('--break-system-packages') &&
+        /externally-managed-environment|PEP\s*668|--break-system-packages/iu.test(`${res.stdout}\n${res.stderr}`)
+      ) {
+        const retryArgs = [...args, '--break-system-packages'];
+        appendBoundedJobLog(
+          job,
+          `\nDetected externally-managed Python (PEP 668). Retrying uninstall with --break-system-packages...\n$ ${basename(executable)} ${retryArgs.join(' ')}\n`,
+          secrets,
+        );
+        res = await runChildProcess({
+          executable,
+          args: retryArgs,
+          cwd: tempDir,
+          env: runEnv,
+          timeoutMs: 300_000,
+          secrets,
+          onProgress: (_stream, chunk) => {
+            appendBoundedJobLog(job, chunk, secrets);
+          },
+        });
+      }
 
       if (res.ok) {
         if (plan.mode === 'brew' && spec.homebrew?.appRelBin) {

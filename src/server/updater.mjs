@@ -960,6 +960,7 @@ export class PluginUpdater {
       startedAt: null,
       finishedAt: null,
       restartRequired: false,
+      targetVersion: null,
       log: '',
     };
   }
@@ -1208,6 +1209,7 @@ export class PluginUpdater {
         startedAt: now,
         finishedAt: now,
         restartRequired: false,
+        targetVersion: null,
         log: '插件安装目录当前为只读状态，无法写入更新文件。请检查目录写入权限或手动重新安装。\n',
       };
       return this.getState();
@@ -1218,6 +1220,7 @@ export class PluginUpdater {
         startedAt: new Date().toISOString(),
         finishedAt: new Date().toISOString(),
         restartRequired: false,
+        targetVersion: null,
         log: `当前插件由官方 Antigravity Marketplace（${this.installChannel.source}）托管，已跳过自动更新。请在 Antigravity 的 Plugins → Installed 中自动或手动更新。\n`,
       };
       return this.getState();
@@ -1229,6 +1232,7 @@ export class PluginUpdater {
         startedAt: now,
         finishedAt: now,
         restartRequired: false,
+        targetVersion: null,
         log: `${dataDirOverlapMessage(this.pluginRoot, this.store.dataDir)}\n`,
       };
       return this.getState();
@@ -1238,6 +1242,7 @@ export class PluginUpdater {
       startedAt: new Date().toISOString(),
       finishedAt: null,
       restartRequired: false,
+      targetVersion: null,
       log: '开始检查并拉取 GitHub 最新版本...\n',
     };
 
@@ -1355,6 +1360,7 @@ export class PluginUpdater {
       let preserveTempDir = false;
       try {
         this.job.log += `发现新版本 v${check.latestVersion}，正在下载 ${assetName}...\n`;
+        this.job.targetVersion = check.latestVersion || null;
         const sumRes = await fetchSafeGithubBody(check.checksumUrl, {
           headers: { 'User-Agent': `Model_Scheduler/${this.currentVersion}` },
           timeoutMs: 15_000,
@@ -1473,6 +1479,7 @@ export class PluginUpdater {
         this.job.state = 'succeeded';
         this.job.finishedAt = new Date().toISOString();
         this.job.restartRequired = true;
+        this.job.targetVersion = check.latestVersion || this.job.targetVersion || null;
         this.job.log += `已成功更新至 v${check.latestVersion}！请关闭并重新打开控制台面板以加载最新界面；若服务端有变更，请在插件页关闭再重新开启一次插件。\n`;
         return;
       } finally {

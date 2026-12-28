@@ -76,6 +76,16 @@ test('parseColabUsageOutput classifies auth, keyring, EOF, and malformed outputs
   assert.equal(keyring.ok, false);
   assert.equal(keyring.errorCode, 'keyring_error');
 
+  for (const headlessErr of [
+    'keyring.errors.NoKeyringError: No recommended backend was available.',
+    'SecretService: collection locked',
+    'dbus.exceptions.DBusException: org.freedesktop.DBus.Error.ServiceUnknown',
+  ]) {
+    const parsedHeadless = parseColabUsageOutput('', headlessErr);
+    assert.equal(parsedHeadless.ok, false);
+    assert.equal(parsedHeadless.errorCode, 'keyring_error', `expected keyring_error for: ${headlessErr}`);
+  }
+
   const bad = parseColabUsageOutput('something unexpected', 'err sk-secret1234567890abcdef', {
     secrets: ['sk-secret1234567890abcdef'],
   });

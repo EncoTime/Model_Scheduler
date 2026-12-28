@@ -81,7 +81,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from './triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from './updater.mjs';
 
-export const PLUGIN_VERSION = '2.0.1';
+export const PLUGIN_VERSION = '2.0.2';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -1364,19 +1364,12 @@ export async function createSchedulerServer({
         refreshClis: z.boolean().optional(),
         includeStatic: z.boolean().optional(),
         includeLoggingMeta: z.boolean().optional(),
-        clientLocale: z.string().max(64).optional(),
-        clientLocaleSource: z.enum(['host', 'browser']).optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async ({ refreshClis, includeStatic = true, includeLoggingMeta = true, clientLocale, clientLocaleSource } = {}) => {
+    async ({ refreshClis, includeStatic = true, includeLoggingMeta = true } = {}) => {
       try {
         await reloadAndSync();
-        if (clientLocale) {
-          await store.applyDetectedClientLanguage(clientLocale, {
-            source: clientLocaleSource === 'host' ? 'host' : 'browser',
-          });
-        }
         if (refreshClis) {
           await cliManager.detectAll({ forceRefresh: true, checkLatest: false });
         }
@@ -2537,9 +2530,9 @@ export async function createSchedulerServer({
     'app_set_language',
     {
       title: 'Set UI Language',
-      description: 'Persist Model Scheduler console display language (zh, en, ko, ja, ru, la).',
+      description: 'Persist Model Scheduler console display language (host, zh, en, ko, ja, ru, la).',
       inputSchema: {
-        language: z.enum(['zh', 'en', 'ko', 'ja', 'ru', 'la']),
+        language: z.enum(['host', 'zh', 'en', 'ko', 'ja', 'ru', 'la']),
       },
       _meta: APP_ONLY_META,
     },

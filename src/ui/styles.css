@@ -154,6 +154,7 @@ body {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 8px 12px;
   padding: 12px 16px 8px;
 }
@@ -200,10 +201,12 @@ body {
 
 .tabbar {
   display: flex;
+  flex-shrink: 0;
   gap: 4px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border-1);
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-2) transparent;
 }
@@ -234,6 +237,7 @@ body {
   color: var(--fg-2);
   font: inherit;
   font-weight: 500;
+  flex-shrink: 0;
   padding: 9px 12px;
   border-bottom: 2px solid transparent;
   cursor: pointer;
@@ -870,6 +874,7 @@ textarea:focus {
   gap: 8px;
   width: 100%;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .model-combo-label {
   overflow: hidden;
@@ -1253,6 +1258,7 @@ textarea:focus {
 .runs-detail-head {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 6px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border-1);
@@ -1326,6 +1332,7 @@ textarea:focus {
 .runs-task-blocks {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 10px;
   min-width: 0;
 }
@@ -1735,6 +1742,7 @@ details > summary {
 .log-entry {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 2px;
   padding: 5px 6px;
   border-radius: 5px;
@@ -2168,4 +2176,24 @@ input[type="checkbox"][switch]:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Pinned topbar/tabbar scroll mode (active only when host is NOT auto-sizing inline) */
+html[data-pinned-scroll="true"],
+html[data-pinned-scroll="true"] body {
+  height: 100%;
+  overflow: hidden;
+}
+html[data-pinned-scroll="true"] .shell {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+html[data-pinned-scroll="true"] .workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+html[data-pinned-scroll="true"] .workspace > * {
+  flex-shrink: 0;
 }

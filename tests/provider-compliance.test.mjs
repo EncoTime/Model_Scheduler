@@ -54,6 +54,7 @@ console.log(JSON.stringify({
   message: JSON.stringify({
     dshHome: process.env.DSH_HOME || '',
     baseUrlEnv: process.env.DEEPSEEK_BASE_URL || '',
+    disableHooksEnv: process.env.MODEL_SCHEDULER_DISABLE_HOOKS || '',
     patchPath,
     patchContent,
   }),
@@ -76,6 +77,7 @@ console.log(JSON.stringify({
     const captured = JSON.parse(res.output);
     assert.ok(captured.dshHome.includes('.dsh-tmp'));
     assert.equal(captured.baseUrlEnv, 'https://api.deepseek.com');
+    assert.equal(captured.disableHooksEnv, '1');
     assert.ok(captured.patchContent.includes('model: "deepseek-v4-pro"'));
     assert.ok(captured.patchContent.includes('thinking: "disabled"'));
     assert.ok(captured.patchContent.includes('reasoningEffort: "off"'));

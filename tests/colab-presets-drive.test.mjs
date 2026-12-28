@@ -781,6 +781,16 @@ test('src/ui/app.js imports all 9 modular tab files under src/ui/tabs/', async (
     assert.equal(COLAB_DRIVE_LOGIN_CMD.includes(scope), true, `COLAB_DRIVE_LOGIN_CMD missing ${scope}`);
     assert.equal(colabTabSrc.includes(scope), true, `src/ui/tabs/colab.js missing ${scope}`);
   }
+  assert.equal(
+    COLAB_DRIVE_LOGIN_CMD.includes('--scopes="openid,'),
+    true,
+    'COLAB_DRIVE_LOGIN_CMD must quote --scopes="..." for Windows PowerShell compatibility',
+  );
+  assert.equal(
+    colabTabSrc.includes('formatRunnableColabCmd'),
+    true,
+    'src/ui/tabs/colab.js must format absolute Colab CLI command when outside PATH',
+  );
 
   // Ensure Drive auto-detection hooks & separate-account UI strings are wired across UI sources
   const fullUiSrc = await readUiAppSource();

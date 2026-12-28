@@ -27,7 +27,7 @@ import { buildIsolatedRunnerEnv, runChildProcess } from './runners/base.mjs';
 import { DEFAULT_COLAB_DRIVE_FOLDER_NAME } from './store.mjs';
 
 export const COLAB_DRIVE_LOGIN_CMD =
-  'gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file';
+  'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file"';
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DRIVE_FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
 export const DRIVE_RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024; // exact multiple of 256 KiB
@@ -129,16 +129,27 @@ export async function resolveGcloudExecutable({ env = process.env, platform = pr
       if (existsSync(candidate)) return candidate;
     }
   }
+  const home = homedir();
+  const scoopDir = env.SCOOP || env.scoop || '';
   const fallbacks = isWin
     ? [
         join(env.LOCALAPPDATA || '', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
         join(env.ProgramFiles || 'C:\\Program Files', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
+        join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Cloud SDK', 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
+        ...(scoopDir ? [join(scoopDir, 'shims', 'gcloud.cmd'), join(scoopDir, 'shims', 'gcloud.exe')] : []),
+        join(home, 'scoop', 'shims', 'gcloud.cmd'),
+        join(home, 'scoop', 'shims', 'gcloud.exe'),
+        join(home, 'google-cloud-sdk', 'bin', 'gcloud.cmd'),
       ]
     : [
         '/opt/homebrew/bin/gcloud',
         '/usr/local/bin/gcloud',
         '/usr/bin/gcloud',
-        join(homedir(), 'google-cloud-sdk', 'bin', 'gcloud'),
+        '/snap/bin/gcloud',
+        '/usr/lib/google-cloud-sdk/bin/gcloud',
+        '/opt/google-cloud-sdk/bin/gcloud',
+        join(home, '.local', 'share', 'google-cloud-sdk', 'bin', 'gcloud'),
+        join(home, 'google-cloud-sdk', 'bin', 'gcloud'),
       ];
   for (const candidate of fallbacks) {
     if (candidate && existsSync(candidate)) return candidate;
@@ -154,6 +165,8 @@ async function defaultRunGcloud(args, { timeoutMs = 10_000, secrets = [] } = {})
   const env = buildIsolatedRunnerEnv({
     CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
     NO_COLOR: '1',
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
   });
   const res = await runChildProcess({
     executable,

@@ -13,6 +13,7 @@ import {
   ensureHomebrewAppBinLink,
   fetchAgyOfficialReleaseVersion,
   findNpmCliJs,
+  isExecutableInPath,
   isNativePostinstallStub,
   locateCliBinary,
   planCliInstall,
@@ -1516,5 +1517,77 @@ test('Round 8 cli-manager: agy uninstall rejects custom/symlink, Win ADS/trailin
     assert.equal(ghCalls, 1);
   } finally {
     await rm(work, { recursive: true, force: true });
+  }
+});
+
+test('isExecutableInPath, Windows/Linux PyPI tool dirs, uv trampoline detection, and pipx plans', async () => {
+  assert.equal(isExecutableInPath('C:\\Users\\alice\\.local\\bin\\colab.exe', { PATH: 'C:\\Windows\\System32;C:\\Users\\alice\\.local\\bin\\' }, 'win32'), true);
+  assert.equal(isExecutableInPath('C:\\Users\\alice\\.local\\bin\\colab.exe', { PATH: 'C:\\Windows\\System32' }, 'win32'), false);
+  assert.equal(isExecutableInPath('/home/alice/.local/bin/colab', { PATH: '/usr/bin:/home/alice/.local/bin/' }, 'linux'), true);
+  assert.equal(isExecutableInPath('/home/alice/.local/bin/colab', { PATH: '/usr/bin' }, 'linux'), false);
+
+  const root = await mkdtemp(join(tmpdir(), 'ms-colab-win-linux-'));
+  try {
+    // 1. Linux: XDG_BIN_HOME + pipx venv classification + planCliInstall/Uninstall
+    const xdgBin = join(root, 'xdg-bin');
+    const pipxVenv = join(root, '.local', 'pipx', 'venvs', 'google-colab-cli');
+    await mkdir(xdgBin, { recursive: true });
+    await mkdir(pipxVenv, { recursive: true });
+    await writeFile(join(xdgBin, 'colab'), '#!/bin/sh\n', { mode: 0o755 });
+    await writeFile(join(xdgBin, 'pipx'), '#!/bin/sh\n', { mode: 0o755 });
+
+    const locatedLinux = locateCliBinary('colab', {
+      env: { PATH: '/usr/bin', XDG_BIN_HOME: xdgBin },
+      home: root,
+      platform: 'linux',
+    });
+    assert.ok(locatedLinux);
+    assert.equal(locatedLinux.inPath, false);
+
+    const pipxBin = join(root, '.local', 'pipx', 'bin');
+    await mkdir(pipxBin, { recursive: true });
+    await writeFile(join(pipxBin, 'colab'), '#!/bin/sh\n', { mode: 0o755 });
+    const locatedPipx = locateCliBinary('colab', {
+      env: { PATH: '/usr/bin' },
+      home: root,
+      platform: 'linux',
+    });
+    assert.ok(locatedPipx);
+    assert.equal(locatedPipx.source, 'pipx');
+
+    const upPlan = planCliInstall('colab', {
+      located: locatedPipx,
+      env: { PATH: xdgBin, XDG_BIN_HOME: xdgBin },
+      home: root,
+      platform: 'linux',
+    });
+    assert.equal(upPlan.mode, 'pipx');
+    assert.equal(upPlan.action, 'upgrade');
+
+    const rmPlan = planCliUninstall('colab', locatedPipx, {
+      env: { PATH: xdgBin, XDG_BIN_HOME: xdgBin },
+      home: root,
+      platform: 'linux',
+    });
+    assert.equal(rmPlan.mode, 'pipx');
+
+    // 2. Windows: uv trampoline .exe inside ~/.local/bin with uv/data/tools/google-colab-cli present
+    const winHome = join(root, 'winhome');
+    const winLocalBin = join(winHome, '.local', 'bin');
+    const winUvTool = join(winHome, 'AppData', 'Roaming', 'uv', 'data', 'tools', 'google-colab-cli');
+    await mkdir(winLocalBin, { recursive: true });
+    await mkdir(winUvTool, { recursive: true });
+    await writeFile(join(winLocalBin, 'colab.exe'), 'MZstub');
+    await writeFile(join(winLocalBin, 'uv.exe'), 'MZstub');
+    const winLocated = locateCliBinary('colab', {
+      env: { PATH: 'C:\\Windows\\System32', APPDATA: join(winHome, 'AppData', 'Roaming'), LOCALAPPDATA: join(winHome, 'AppData', 'Local') },
+      home: winHome,
+      platform: 'win32',
+    });
+    assert.ok(winLocated);
+    assert.equal(winLocated.source, 'uv');
+    assert.equal(winLocated.inPath, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

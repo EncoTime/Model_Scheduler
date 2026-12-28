@@ -194,6 +194,7 @@ export async function runDshTask({
       DEEPSEEK_API_KEY: apiKey,
       DEEPSEEK_BASE_URL: dshBaseUrl,
       MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
+      MODEL_SCHEDULER_DISABLE_HOOKS: '1',
     });
     if (trimmedModel) {
       env.DEEPSEEK_MODEL = trimmedModel;
