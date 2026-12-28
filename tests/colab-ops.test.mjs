@@ -204,7 +204,7 @@ test('colab-ops commands pass --auth adc before subcommand, gate --high-mem, sup
 });
 
 test('conditional Colab tab markup/navigation and app-only tool isolation', async () => {
-  const html = await readFile(new URL('../src/ui/index.html', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../adapters/agy/src/ui/index.html', import.meta.url), 'utf8');
   assert.match(
     html,
     /id="tab-clis"[\s\S]*?<\/button>\s*<button[^>]*id="tab-colab"[^>]*data-tab="colab"[^>]*hidden/u,

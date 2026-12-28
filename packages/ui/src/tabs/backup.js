@@ -6,6 +6,7 @@ export function createBackupTab(ctx) {
     qs,
     qsa,
     FALLBACK_VERSION,
+    hostBridge,
     callTool,
     copyTextToClipboard,
     deferOrRenderForTabs,
@@ -125,6 +126,21 @@ export function createBackupTab(ctx) {
     if (!uiState.exportText) return;
     const version = uiState.data?.pluginVersion || FALLBACK_VERSION;
     const fileName = `model-scheduler-backup-v${version}.json`;
+    if (typeof hostBridge?.downloadFile === 'function') {
+      try {
+        const handled = await hostBridge.downloadFile({
+          fileName,
+          mimeType: 'application/json',
+          text: uiState.exportText,
+        });
+        if (handled) {
+          showToast(tr('toastDownloadStarted'));
+          return;
+        }
+      } catch {
+        // Fall back to Blob anchor download below
+      }
+    }
     try {
       const blob = new Blob([uiState.exportText], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);

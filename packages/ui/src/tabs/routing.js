@@ -17,7 +17,7 @@ export function createRoutingTab(ctx) {
     effortBadgeLabel,
     effortDisplayName,
     esc,
-    fetchDshQuota,
+    extensions,
     fetchAgyQuota,
     fetchColabQuota,
     fetchOpencodeQuota,
@@ -61,6 +61,8 @@ export function createRoutingTab(ctx) {
   function renderRoutingTab() {
     const { config, agyQuota, clis } = uiState.data;
     const configLocked = isConfigLockedByActiveRun();
+    const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, formatMoney, formatQueryTime, renderRefreshButtonMarkup, isConfigLockedByActiveRun, openExternalUrl, panelRoot };
     const agyInstalled = clis?.agy?.installed;
     const agyProvider = config.providers?.agy || {};
     const creditOverageActive = Boolean(
@@ -131,14 +133,14 @@ export function createRoutingTab(ctx) {
     const renderStageQueue = (stage, title) => {
       const routing = config.routing && typeof config.routing === 'object' ? config.routing : {};
       const slots = Array.isArray(routing[stage]) ? routing[stage] : [];
-      const isDirectStage = stage === 'direct';
-      const curMode = isDirectStage
+      const isSerialOnly = Boolean(routingExt?.isSerialOnlyStage?.(stage));
+      const curMode = isSerialOnly
         ? 'serial'
         : stage === 'plan'
           ? routing.planMode || 'serial'
           : routing.implementMode || 'serial';
       const modeOptions =
-        isDirectStage
+        isSerialOnly
           ? ''
           : stage === 'plan'
             ? `<option value="serial" ${curMode === 'serial' ? 'selected' : ''}>${esc(tr('routingModeSerial'))}</option>
@@ -148,10 +150,10 @@ export function createRoutingTab(ctx) {
             : `<option value="serial" ${curMode === 'serial' ? 'selected' : ''}>${esc(tr('routingModeSerial'))}</option>
              <option value="parallel" ${curMode === 'parallel' ? 'selected' : ''}>${esc(tr('routingModeParallel'))}</option>`;
       const showConcurrencySelect =
-        !isDirectStage &&
+        !isSerialOnly &&
         ((stage === 'plan' && ['parallel', 'race', 'ensemble'].includes(curMode)) ||
           (stage === 'implement' && curMode === 'parallel'));
-      const maxSelectable = isDirectStage ? 0 : Math.min(4, countEligibleStageModelsUi(stage, curMode));
+      const maxSelectable = isSerialOnly ? 0 : Math.min(4, countEligibleStageModelsUi(stage, curMode));
       const savedConcurrency =
         stage === 'plan'
           ? routing.planConcurrency ?? routing.maxParallel ?? 2
@@ -201,11 +203,11 @@ export function createRoutingTab(ctx) {
                   ${renderModelCombo({ inputClass: 'edit-slot-model', providerId: slot.providerId, value: slot.model || '', placeholder: tr('slotModelPlaceholder') })}
                 </div>
                 ${
-                  isDirectStage
+                  isSerialOnly
                     ? ''
                     : `<div class="field field-compact">
                   <label>${esc(tr('slotRunner'))}</label>
-                  <select class="edit-slot-runner" ${isSub && provObj?.cli !== 'opencode' && provObj?.cli !== 'dsh' ? 'disabled' : ''}>
+                  <select class="edit-slot-runner" ${Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provObj)) || (isSub && provObj?.cli !== 'opencode' && provObj?.cli !== 'dsh') ? 'disabled' : ''}>
                     <option value="auto" ${curRunner === 'auto' ? 'selected' : ''}>${esc(tr('runnerAuto'))}</option>
                     ${stage === 'plan' ? `<option value="http" ${curRunner === 'http' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'http') ? 'disabled' : ''}>${esc(tr('runnerHttp'))}</option>` : ''}
                     <option value="codex" ${curRunner === 'codex' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'codex') ? 'disabled' : ''}>Codex</option>
@@ -238,7 +240,7 @@ export function createRoutingTab(ctx) {
                     : '';
                 const extraMetaParts = [
                   slot.quotaGroup,
-                  !isDirectStage && slot.runner && slot.runner !== 'auto' ? runnerDisplayName(slot.runner) : '',
+                  !isSerialOnly && slot.runner && slot.runner !== 'auto' ? runnerDisplayName(slot.runner) : '',
                 ].filter(Boolean);
                 const metaTitle = extraMetaParts.length > 0 ? [slot.model, ...extraMetaParts].filter(Boolean).join(' · ') : '';
                 const metaTitleAttr = metaTitle ? ` title="${esc(metaTitle)}"` : '';
@@ -271,12 +273,12 @@ export function createRoutingTab(ctx) {
               })
               .join('');
 
-      const providerOpts = Object.values(config.providers || {})
-        .filter((p) => p && typeof p === 'object' && (!isDirectStage || p.cli !== 'agy'))
+      const rawAddProviders = Object.values(config.providers || {}).filter((p) => p && typeof p === 'object');
+      const addProviders = routingExt?.filterAddSlotProviders ? routingExt.filterAddSlotProviders(stage, rawAddProviders) : rawAddProviders;
+      const providerOpts = addProviders
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
         .join('');
-      const defaultAddProviderId =
-        Object.values(config.providers || {}).find((p) => p && typeof p === 'object' && (!isDirectStage || p.cli !== 'agy'))?.id || '';
+      const defaultAddProviderId = addProviders[0]?.id || '';
 
       return `
         <section class="card">
@@ -284,16 +286,16 @@ export function createRoutingTab(ctx) {
             <h2 class="card-title">${esc(title)}</h2>
             <div class="stage-mode-controls">
               ${
-                isDirectStage
-                  ? `<span class="badge badge-info">${esc(tr('workflowBadgeOff'))}</span>`
+                isSerialOnly
+                  ? (routingExt?.renderSerialStageBadge ? routingExt.renderSerialStageBadge(stage, tr, esc) : '')
                   : `<select data-stage-mode="${stage}" aria-label="${esc(tr('routingModeSelectLabel'))}"${uiState.routingSaving || configLocked ? ' disabled' : ''}>${modeOptions}</select>
                      ${concurrencyHtml}`
               }
             </div>
           </div>
           <p class="stage-mode-hint">${esc(
-            isDirectStage
-              ? tr('directQueueHint')
+            isSerialOnly
+              ? (routingExt?.getSerialStageHint ? routingExt.getSerialStageHint(stage, tr) : '')
               : stage === 'plan'
                 ? curMode === 'parallel'
                   ? tr('routingModeHintPlanParallel')
@@ -323,7 +325,7 @@ export function createRoutingTab(ctx) {
                 <input type="text" class="add-slot-label" placeholder="${esc(tr('slotDisplayPlaceholder'))}"${configLocked ? ' disabled' : ''} />
               </div>
               ${
-                isDirectStage
+                isSerialOnly
                   ? ''
                   : `<div class="field field-compact">
                 <label>${esc(tr('slotRunner'))}</label>
@@ -639,118 +641,8 @@ export function createRoutingTab(ctx) {
         </section>`;
     }
 
-    const dshQuota = uiState.data.dshQuota || null;
-    const dshTime = formatQueryTime(dshQuota?.fetchedAt);
-    const dshLinks = dshQuota?.links && typeof dshQuota.links === 'object' ? dshQuota.links : {};
-    const dshUsageUrl =
-      typeof dshLinks.usageUrl === 'string' && /^https?:\/\//iu.test(dshLinks.usageUrl) ? dshLinks.usageUrl : '';
-    const dshTopUpUrl =
-      typeof dshLinks.topUpUrl === 'string' && /^https?:\/\//iu.test(dshLinks.topUpUrl) ? dshLinks.topUpUrl : '';
-
-    let dshStatusBadge = '';
-    if (dshQuota?.ok) {
-      dshStatusBadge =
-        dshQuota.authMode === 'api_key'
-          ? `<span class="badge badge-info">${esc(tr('dshApiKeyModeBadge'))}</span>`
-          : `<span class="badge badge-ok">${esc(tr('dshSignedInBadge'))}</span>`;
-    } else if (dshQuota?.errorCode === 'not_signed_in') {
-      dshStatusBadge = `<span class="badge badge-warn">${esc(tr('dshNotSignedInBadge'))}</span>`;
-    }
-
-    let dshBody = '';
-    if (uiState.dshQuotaLoading && !dshQuota) {
-      dshBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
-    } else if (!dshQuota) {
-      dshBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
-    } else if (dshQuota.errorCode === 'not_signed_in') {
-      dshBody = `<div class="notice warn"><span>${esc(tr('dshNotSignedIn'))}</span></div>`;
-    } else if (dshQuota.errorCode === 'service_unavailable') {
-      dshBody = `<div class="muted">${esc(tr('dshServiceUnavailable'))}</div>`;
-    } else if (!dshQuota.ok) {
-      dshBody = `<div class="notice warn"><span>${esc(translateServerMessage(uiState.lang, dshQuota.error) || tr('balanceQueryFailed'))}</span></div>`;
-    } else {
-      const accountName = dshQuota.profile?.name || '';
-      const accountContact = dshQuota.profile?.contact || '';
-      const isApiKeyMode = dshQuota.authMode === 'api_key';
-      const accountPrimary = isApiKeyMode
-        ? tr('dshApiKeyModeBadge')
-        : accountName || accountContact || tr('dshSignedInBadge');
-      const accountSub = isApiKeyMode
-        ? tr('dshApiKeyAccountNote')
-        : accountName && accountContact
-          ? accountContact
-          : '';
-      const accountBox = `
-        <div class="quota-box">
-          <div class="card-header">
-            <strong>${esc(tr('dshAccountLabel'))}</strong>
-            <span class="badge ${isApiKeyMode ? 'badge-info' : 'badge-ok'}">${esc(accountPrimary)}</span>
-          </div>
-          ${accountSub ? `<div class="muted">${esc(accountSub)}</div>` : ''}
-        </div>`;
-
-      const wallets = Array.isArray(dshQuota.wallets) ? dshQuota.wallets.filter((w) => w && typeof w === 'object') : [];
-      const walletBoxes =
-        wallets.length === 0
-          ? `<div class="quota-box">
-              <div class="card-header">
-                <strong>${esc(tr('dshBalanceWalletTitle', { currency: 'CNY' }))}</strong>
-                <span class="badge badge-muted">${esc(tr('dshBalanceEmpty'))}</span>
-              </div>
-            </div>`
-          : wallets
-              .map((w) => {
-                const total = typeof w.total === 'number' && Number.isFinite(w.total) ? w.total : 0;
-                const toppedUp = typeof w.toppedUp === 'number' && Number.isFinite(w.toppedUp) ? w.toppedUp : 0;
-                const granted = typeof w.granted === 'number' && Number.isFinite(w.granted) ? w.granted : 0;
-                const currency = String(w.currency || 'CNY').toUpperCase();
-                const badgeCls =
-                  total <= 0
-                    ? 'badge-err'
-                    : (currency === 'CNY' && total < 10) || (currency === 'USD' && total < 2)
-                      ? 'badge-warn'
-                      : 'badge-ok';
-                const breakdown =
-                  granted > 0
-                    ? tr('dshBalanceBreakdown', {
-                        toppedUp: formatMoney(toppedUp, currency),
-                        granted: formatMoney(granted, currency),
-                      })
-                    : tr('dshBalanceToppedUpOnly', {
-                        toppedUp: formatMoney(toppedUp, currency),
-                      });
-                return `
-                  <div class="quota-box">
-                    <div class="card-header">
-                      <strong>${esc(tr('dshBalanceWalletTitle', { currency }))}</strong>
-                      <span class="badge ${badgeCls}">${esc(formatMoney(total, currency))}</span>
-                    </div>
-                    <div class="muted">${esc(breakdown)}</div>
-                  </div>`;
-              })
-              .join('');
-
-      dshBody = `<div class="quota-grid">${accountBox}${walletBoxes}</div>`;
-    }
-
-    const dshQuotaCard = `
-      <section class="card" ${idAttrs('dsh-quota-card')}>
-        <div class="card-header">
-          <div class="card-title-row">
-            <h2 class="card-title">${esc(tr('dshQuotaTitle'))}</h2>
-            ${dshStatusBadge}
-            ${dshTime ? `<span class="muted">${esc(dshTime)}</span>` : ''}
-          </div>
-          <div class="slot-actions">
-            ${dshQuota?.ok && dshUsageUrl ? `<button type="button" class="btn btn-sm btn-ghost" data-open-ext="${esc(dshUsageUrl)}">${esc(tr('dshUsageBtn'))}</button>` : ''}
-            ${dshQuota?.ok && dshTopUpUrl ? `<button type="button" class="btn btn-sm btn-ghost" data-open-ext="${esc(dshTopUpUrl)}">${esc(tr('dshTopUpBtn'))}</button>` : ''}
-            ${renderRefreshButtonMarkup({ id: 'btn-refresh-dsh-quota', key: 'dsh' })}
-          </div>
-        </div>
-        ${dshBody}
-      </section>`;
-
-    const showAgyQuotaCard = Boolean(agyInstalled || config.providers?.agy?.enabled);
+    const topCardsHtml = routingExt?.renderTopCards ? routingExt.renderTopCards(extCtx) : '';
+    const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
     const agyQuotaCard = showAgyQuotaCard ? `
       <section class="card">
         <div class="card-header">
@@ -764,31 +656,17 @@ export function createRoutingTab(ctx) {
         ${quotaBody}
       </section>` : '';
 
-    const workflowEnabled = config.routing?.workflowEnabled !== false;
-    const workflowToggleCard = `
-      <section class="card workflow-mode-card" ${idAttrs('workflow-mode-card')}>
-        <div class="card-header">
-          <div class="card-title-row">
-            <h2 class="card-title">${esc(tr('workflowToggleTitle'))}</h2>
-            <span class="badge ${workflowEnabled ? 'badge-ok' : 'badge-info'}">${esc(workflowEnabled ? tr('workflowBadgeOn') : tr('workflowBadgeOff'))}</span>
-          </div>
-          <label class="brew-switch-wrap">
-            <input ${idAttrs('toggle-workflow-enabled')} type="checkbox" switch role="switch" ${workflowEnabled ? 'checked' : ''}${uiState.routingSaving || configLocked ? ' disabled' : ''} />
-          </label>
-        </div>
-        <p class="stage-mode-hint">${esc(workflowEnabled ? tr('workflowToggleDescOn') : tr('workflowToggleDescOff'))}</p>
-      </section>`;
-
-    const queuesSection = workflowEnabled
-      ? `<div class="grid-2">
+    const beforeQueuesHtml = routingExt?.renderBeforeQueues ? routingExt.renderBeforeQueues(extCtx) : '';
+    const queuesSection = routingExt?.renderQueues
+      ? routingExt.renderQueues(extCtx, renderStageQueue)
+      : `<div class="grid-2">
           ${renderStageQueue('plan', tr('stagePlan'))}
           ${renderStageQueue('implement', tr('stageImplement'))}
-        </div>`
-      : renderStageQueue('direct', tr('stageDirect'));
+        </div>`;
 
     return `
       ${renderRunningLockBanner()}
-      ${dshQuotaCard}
+      ${topCardsHtml}
 
       ${agyQuotaCard}
 
@@ -798,12 +676,12 @@ export function createRoutingTab(ctx) {
 
       ${colabQuotaCard}
 
-      ${workflowToggleCard}
+      ${beforeQueuesHtml}
 
       ${queuesSection}
 
       <section class="card">
-        <details data-details-${idAttrs("failover-params")}>
+        <details data-details-id="failover-params">
           <summary>${esc(tr('failoverSummary'))}</summary>
           <div class="form-grid mt-3">
             ${showAgyQuotaCard ? `<div class="field">
@@ -841,14 +719,8 @@ export function createRoutingTab(ctx) {
 
   function bindRoutingTabEvents() {
   // ---- TAB 1 EVENTS ----
-  byId('btn-refresh-dsh-quota')?.addEventListener('click', () => {
-    if (uiState.dshQuotaLoading) return;
-    if (getRefreshCooldownMs('dsh') > 0) {
-      showToast(tr('toastRefreshCooldown'));
-      return;
-    }
-    fetchDshQuota({ forceRefresh: true, silent: false });
-  });
+  const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
+  const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, showToast, openExternalUrl, getRefreshCooldownMs, panelRoot };
   panelRoot.querySelectorAll('[data-open-ext]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const url = btn.dataset.openExt;
@@ -899,26 +771,14 @@ export function createRoutingTab(ctx) {
     fetchProviderQuotas({ providerId: uiState.selectedKeyPool, forceRefresh: true, silent: false });
   });
 
-  for (const stage of ['plan', 'implement', 'direct']) {
+  const activeStages = routingExt?.getActiveStages ? routingExt.getActiveStages(uiState.data?.config) : ['plan', 'implement'];
+  for (const stage of activeStages) {
     const sel = panelRoot.querySelector(`.add-slot-provider[data-stage="${stage}"]`);
     if (sel) {
       populateAddSlotDatalist(stage, sel.value);
       sel.addEventListener('change', () => populateAddSlotDatalist(stage, sel.value));
     }
   }
-
-  byId('toggle-workflow-enabled')?.addEventListener('change', async (ev) => {
-    const toggleEl = ev.currentTarget;
-    const nextEnabled = Boolean(toggleEl.checked);
-    const ok = await saveRoutingLocked(
-      { routing: { workflowEnabled: nextEnabled } },
-      nextEnabled ? 'toastWorkflowEnabled' : 'toastWorkflowDisabled',
-      toggleEl,
-    );
-    if (!ok && toggleEl.isConnected) {
-      toggleEl.checked = !nextEnabled;
-    }
-  });
 
   const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null) => {
     if (uiState.routingSaving) return false;
@@ -1248,7 +1108,7 @@ export function createRoutingTab(ctx) {
       const nextModel = row.querySelector('.edit-slot-model')?.value.trim() ?? '';
       const nextLabel = row.querySelector('.edit-slot-label')?.value.trim() ?? '';
       const rawNextRunner =
-        stage === 'direct' ||
+        Boolean(routingExt?.isRunnerLockedToAuto?.(stage, prov)) ||
         (prov?.kind === 'subscription' && prov?.cli !== 'opencode' && prov?.cli !== 'dsh')
           ? 'auto'
           : row.querySelector('.edit-slot-runner')?.value || 'auto';
@@ -1333,7 +1193,7 @@ export function createRoutingTab(ctx) {
           : null;
       if (!provider || typeof provider !== 'object') return;
       const rawRunner =
-        stage === 'direct' ||
+        Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provider)) ||
         (provider?.kind === 'subscription' && provider?.cli !== 'opencode' && provider?.cli !== 'dsh')
           ? 'auto'
           : runnerSel?.value || 'auto';
@@ -1382,6 +1242,7 @@ export function createRoutingTab(ctx) {
     };
     await saveRoutingLocked({ failover }, 'toastFailoverSaved', ev.currentTarget);
   });
+  routingExt?.bindEvents?.(extCtx, { saveRoutingLocked });
   }
 
   return { renderRoutingTab, bindRoutingTabEvents };

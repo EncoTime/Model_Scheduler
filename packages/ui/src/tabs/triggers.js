@@ -7,6 +7,7 @@ export function createTriggersTab(ctx) {
     qsa,
     callTool,
     esc,
+    extensions,
     escapeAttrSelectorValue,
     panelRoot,
     renderAfterMutation,
@@ -19,13 +20,9 @@ export function createTriggersTab(ctx) {
   // ================= TAB: TRIGGERS =================
 
   function renderTriggersTab() {
-    const workflowEnabled = uiState.data.config?.routing?.workflowEnabled !== false;
-    const workflowDisabledNotice = !workflowEnabled
-      ? `<div class="notice warn">
-          <span>${esc(tr('triggersWorkflowDisabledNotice'))}</span>
-          <button type="button" class="btn btn-sm" data-goto-tab="routing">${esc(tr('gotoRouting'))}</button>
-        </div>`
-      : '';
+    const triggersExt = typeof extensions !== 'undefined' ? extensions?.triggers : null;
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, renderAfterMutation, panelRoot };
+    const topNoticeHtml = triggersExt?.renderTopNotice ? triggersExt.renderTopNotice(extCtx) : '';
     const list = (Array.isArray(uiState.data.config?.triggers) ? uiState.data.config.triggers : []).filter(
       (item) => item && typeof item === 'object',
     );
@@ -70,7 +67,7 @@ export function createTriggersTab(ctx) {
       .join('');
 
     return `
-      ${workflowDisabledNotice}
+      ${topNoticeHtml}
       <section class="card">
         <div class="card-header">
           <h2 class="card-title">${esc(tr('triggerModeTitle'))}</h2>
@@ -103,6 +100,7 @@ export function createTriggersTab(ctx) {
           </button>
         </div>
         <p class="trigger-mode-hint">${esc(modeHint)}</p>
+        ${triggersExt?.renderModeCardExtra ? triggersExt.renderModeCardExtra(extCtx, triggerMode) : ''}
       </section>
 
       ${inactiveNotice}
@@ -130,10 +128,13 @@ export function createTriggersTab(ctx) {
 
   function bindTriggersTabEvents() {
   // ---- TRIGGERS TAB EVENTS ----
+  const triggersExt = typeof extensions !== 'undefined' ? extensions?.triggers : null;
+  const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, renderAfterMutation, panelRoot };
   const setTriggerModeControlsDisabled = (disabled) => {
     panelRoot.querySelectorAll('[data-trigger-mode]').forEach((b) => {
       if (b.isConnected) b.disabled = disabled;
     });
+    triggersExt?.setControlsDisabled?.(extCtx, disabled);
     const triggers = uiState.data?.config?.triggers || [];
     const maxCount = uiState.data?.maxTriggerCount || 20;
     const addDisabled = disabled || triggers.length >= maxCount;
@@ -274,6 +275,7 @@ export function createTriggersTab(ctx) {
       }
     });
   });
+  triggersExt?.bindEvents?.(extCtx, { setTriggerModeControlsDisabled });
   }
 
   return { renderTriggersTab, bindTriggersTabEvents };

@@ -115,11 +115,6 @@ html, body {
 }
 
 /* AGY Triggers Orchestrator auto-yield row */
-.ms-root #model-catalog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .trigger-orchestrator-row {
   display: flex;
   align-items: center;

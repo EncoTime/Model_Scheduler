@@ -14,6 +14,7 @@ export function createRunsTab(ctx) {
     ensureActiveRunPolling,
     ensureUpdatePolling,
     esc,
+    extensions,
     filterStaleIncomingCooldowns,
     formatBytes,
     formatDuration,
@@ -47,6 +48,7 @@ export function createRunsTab(ctx) {
     translateUpdaterLog,
     uiState,
     writeDismissedUpdateVersion,
+    showApplyUpdateToast,
   } = ctx;
 
   // ================= TAB 6: RUNS & DIAGNOSTICS =================
@@ -305,7 +307,7 @@ export function createRunsTab(ctx) {
         </section>`;
       })
       .join('');
-    return `<div class="runs-task-detail" ${idAttrs("runs-task-panel")} role="tabpanel" aria-labelledby="${domId(`run-task-tab-${activeSafeKey}`)}" tabindex="0" data-scroll-${idAttrs("runs-task-detail")}>
+    return `<div class="runs-task-detail" ${idAttrs("runs-task-panel")} role="tabpanel" aria-labelledby="${domId(`run-task-tab-${activeSafeKey}`)}" tabindex="0" data-scroll-id="runs-task-detail">
       <div class="runs-detail-head">
         <div class="runs-detail-title-row">
           ${group.conversationId ? `${convCopyRow}${wsBadges}${versionPillHtml}` : `<div class="runs-detail-title">${esc(title)}</div>${wsBadges}${versionPillHtml}`}
@@ -326,6 +328,9 @@ export function createRunsTab(ctx) {
 
   function renderRunsTab() {
     const { runs } = uiState.data;
+    const runsExt = typeof extensions !== 'undefined' ? extensions?.runs : null;
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation, isConfigLockedByActiveRun, isEditingFormInput, formatLocalTimestamp, openExternalUrl, copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog, syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast, writeDismissedUpdateVersion, topUpdateBtn, FALLBACK_VERSION, panelRoot };
+
     const activeRuns = getActiveRunsList();
 
     let activeBanner = '';
@@ -371,14 +376,14 @@ export function createRunsTab(ctx) {
       groups.length > 0 && activeGroup
         ? `<div class="runs-workbench">
             <div class="runs-list-shell">
-              <div class="runs-task-list" role="tablist" aria-orientation="vertical" aria-label="${esc(tr('runsTaskListLabel'))}" data-scroll-${idAttrs("runs-task-list")}>
+              <div class="runs-task-list" role="tablist" aria-orientation="vertical" aria-label="${esc(tr('runsTaskListLabel'))}" data-scroll-id="runs-task-list">
                 ${groups.map((g) => renderRunTaskTab(g, g.key === activeGroup.key)).join('')}
               </div>
-              <div class="vscroll-rail" data-vscroll-for="${domId("runs-task-list")}" aria-hidden="true"><div class="vscroll-thumb"></div></div>
+              <div class="vscroll-rail" data-vscroll-for="runs-task-list" aria-hidden="true"><div class="vscroll-thumb"></div></div>
             </div>
             <div class="runs-detail-shell">
               ${renderRunTaskDetail(activeGroup)}
-              <div class="vscroll-rail" data-vscroll-for="${domId("runs-task-detail")}" aria-hidden="true"><div class="vscroll-thumb"></div></div>
+              <div class="vscroll-rail" data-vscroll-for="runs-task-detail" aria-hidden="true"><div class="vscroll-thumb"></div></div>
             </div>
           </div>`
         : `<div class="row-list"><div class="muted">${esc(tr('noRuns'))}</div></div>`;
@@ -470,7 +475,7 @@ export function createRunsTab(ctx) {
               </select>
               ${renderRefreshButtonMarkup({ id: 'btn-refresh-logs', key: 'logs' })}
             </div>
-            <div class="log-viewer" data-scroll-${idAttrs("log-viewer")}>${logRows}</div>`;
+            <div class="log-viewer" data-scroll-id="log-viewer">${logRows}</div>`;
         }
 
         return `
@@ -520,123 +525,7 @@ export function createRunsTab(ctx) {
           </section>`;
       })()}
 
-      ${(() => {
-        const uCfg = uiState.data.config?.updater || {};
-        const uSt = uiState.data.updaterStatus || {};
-        const job = uSt.job || { state: 'idle' };
-        const install = uSt.install || {};
-        const isUpdating = job.state === 'running';
-        const isInstalledDone = job.state === 'succeeded' && Boolean(job.restartRequired);
-        const isLiveReloaded = job.state === 'succeeded' && Boolean(job.liveReloaded) && !job.restartRequired;
-        const installedTargetVer = String(job.targetVersion || '').trim();
-        const latestVer = uSt.latestVersion || uSt.lastCheck?.latestVersion || '';
-        const hasUpdate = Boolean(uSt.hasUpdate || uSt.state === 'update_available' || uSt.lastCheck?.hasUpdate);
-        const hasNewerBeyondInstalled = Boolean(
-          hasUpdate && latestVer && installedTargetVer && latestVer !== installedTargetVer,
-        );
-        const isUpToDate = uSt.state === 'up_to_date' || uSt.lastCheck?.status === 'up_to_date';
-        const canAutoUpdate = Boolean(install.canAutoUpdate && install.profile);
-        const calloutDismissed =
-          uiState.dismissedUpdateCallout ||
-          (installedTargetVer && uiState.dismissedUpdateVersion === installedTargetVer);
-        const releaseUrl = uSt.releaseUrl || '';
-        const npmCmd = uSt.upgradeCommands?.npm || '';
-        const statusMsg = uSt.error || uSt.lastCheck?.message || '';
-        const profileBadge = install.profile
-          ? `<span class="badge badge-muted mono">${esc(tr('updaterProfileBadge', { profile: install.profile, kind: install.kind || 'unknown' }))}</span>`
-          : '';
-        const statusBadge = isUpdating
-          ? `<span class="badge badge-info">${esc(tr('topUpdating'))}</span>`
-          : isLiveReloaded
-            ? `<span class="badge badge-ok">v${esc(installedTargetVer || latestVer)}</span>`
-            : hasNewerBeyondInstalled
-            ? `<span class="badge badge-info">${esc(tr('updaterAvailable', { ver: latestVer }))}</span>`
-            : isInstalledDone
-              ? `<span class="badge badge-ok">${esc(tr('updaterInstalledBadge', { ver: installedTargetVer || latestVer }))}</span>`
-              : job.state === 'pending'
-                ? `<span class="badge badge-warn">${esc(tr('updaterPendingBadge'))}</span>`
-                : hasUpdate
-                  ? `<span class="badge badge-info">${esc(tr('updaterAvailable', { ver: latestVer }))}</span>`
-                  : isUpToDate
-                    ? `<span class="badge badge-ok">${esc(tr('updaterUpToDate'))}</span>`
-                    : uSt.state === 'failed' || job.state === 'failed' || job.state === 'blocked'
-                      ? `<span class="badge badge-warn">${esc(tr('actionFailed'))}</span>`
-                      : `<span class="badge badge-muted">v${esc(uiState.data.pluginVersion || FALLBACK_VERSION)}</span>`;
-
-        const defaultOpen = Boolean(hasUpdate || isUpdating || (isInstalledDone && !calloutDismissed) || job.state === 'failed' || job.state === 'pending' || job.state === 'blocked' || uSt.state === 'failed');
-
-        let jobNoticeHtml = '';
-        if (isLiveReloaded) {
-          jobNoticeHtml = `<div class="notice notice-ok notice-stack mt-2" role="status">
-            <span><strong>${esc(tr('updaterLiveReloadedTitle', { ver: installedTargetVer || latestVer }))}</strong></span>
-            <span>${esc(tr('updaterLiveReloadedHint'))}</span>
-          </div>`;
-        } else if (isInstalledDone && !calloutDismissed) {
-          jobNoticeHtml = `<div class="notice notice-ok notice-stack mt-2" role="status">
-            <span><strong>${esc(tr('updaterSucceededTitle', { ver: installedTargetVer || latestVer }))}</strong></span>
-            <span>${esc(tr('updaterSucceededHint'))}</span>
-            <div class="slot-actions">
-              <button type="button" class="btn btn-sm btn-primary" ${idAttrs('btn-dismiss-update-callout')}>${esc(tr('updaterLater'))}</button>
-              <button type="button" class="btn btn-sm btn-ghost" ${idAttrs('btn-hard-reload-ui')}>${esc(tr('updaterReloadNow'))}</button>
-            </div>
-          </div>`;
-        } else if (job.state === 'pending') {
-          const timeText = typeof job.availableAt === 'number' ? formatLocalTimestamp(job.availableAt) : '';
-          jobNoticeHtml = `<div class="notice warn mt-2" role="status"><span>${esc(
-            timeText
-              ? tr('updaterPendingUntil', { ver: job.targetVersion || latestVer, time: timeText })
-              : tr('updaterPendingGeneric', { ver: job.targetVersion || latestVer }),
-          )}</span></div>`;
-        } else if (job.state === 'blocked') {
-          jobNoticeHtml = `<div class="notice ${job.code === 'syncing' ? '' : 'warn '}mt-2" role="${job.code === 'syncing' ? 'status' : 'alert'}"><span>${esc(
-            job.code === 'syncing'
-              ? tr('updaterBlockedSyncing', { ver: job.targetVersion || latestVer, registry: job.registry || 'registry' })
-              : tr('updaterBlockedUnreachable', { registry: job.registry || 'source' }),
-          )}</span></div>`;
-        } else if (job.state === 'failed') {
-          const errText =
-            job.code === 'local_checkout'
-              ? tr('updaterLocalCheckoutHint')
-              : job.code === 'sha_mismatch'
-                ? tr('updaterErrShaMismatch')
-                : tr('updaterErrInstallFailed');
-          jobNoticeHtml = `<div class="notice warn notice-err mt-2" role="alert"><span>${esc(errText)}</span></div>`;
-        }
-
-        const localCheckoutHint =
-          install.kind === 'link'
-            ? `<div class="muted mt-2">${esc(tr('updaterLocalCheckoutHint'))}</div>`
-            : '';
-
-        return `
-          <section class="card">
-            <details data-details-id="updater-panel" data-default-open="${defaultOpen ? '1' : '0'}" ${defaultOpen ? 'open' : ''}>
-              <summary>${esc(tr('updaterSummary'))} ${statusBadge} ${profileBadge}</summary>
-              <div class="inline-form mt-3">
-                <div class="field field-grow-2">
-                  <label>${esc(tr('updaterRepoLabel'))}</label>
-                  <input type="text" ${idAttrs("updater-repo")} value="${esc(uCfg.repo || '')}" placeholder="${esc(uCfg.defaultRepo || 'EncoTime/Model_Scheduler_DSH')}" />
-                </div>
-                <button type="button" class="btn btn-sm" ${idAttrs("btn-save-updater")}>${esc(tr('save'))}</button>
-                <button type="button" class="btn btn-sm" ${idAttrs("btn-check-update")} ${isUpdating || uiState.updateChecking ? 'disabled' : ''}>${esc(tr('topCheckUpdate'))}</button>
-                ${canAutoUpdate && (!isInstalledDone || hasNewerBeyondInstalled) ? `<button type="button" class="btn btn-sm btn-primary" ${idAttrs("btn-apply-update")} ${isUpdating || !hasUpdate || isConfigLockedByActiveRun() ? 'disabled' : ''}>${esc(isUpdating ? tr('topUpdating') : tr('updaterApply'))}</button>` : ''}
-                ${releaseUrl ? `<button type="button" class="btn btn-sm" ${idAttrs("btn-open-release")} data-open-release="${esc(releaseUrl)}">GitHub Release</button>` : ''}
-                <button type="button" class="btn btn-sm btn-ghost" ${idAttrs("btn-reload-ui")}>${esc(tr('updaterReloadUi'))}</button>
-              </div>
-              ${jobNoticeHtml}
-              ${localCheckoutHint}
-              ${job.log ? `<pre class="log-pre mt-2" data-log-pre-id="updater-log">${esc(translateUpdaterLog(job.log))}</pre>` : ''}
-              ${npmCmd && !canAutoUpdate ? `<div class="notice notice-stack mt-2">
-                <span>${esc(tr('updaterManualFallbackHint'))}</span>
-                <div class="cmd-row">
-                  <code class="mono cmd-code">${esc(npmCmd)}</code>
-                  <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(npmCmd)}">${esc(tr('copyCommand'))}</button>
-                </div>
-              </div>` : ''}
-              ${statusMsg ? `<div class="muted mt-2">${esc(translateServerMessage(uiState.lang, statusMsg))}</div>` : ''}
-            </details>
-          </section>`;
-      })()}
+      ${runsExt?.renderUpdaterSection ? runsExt.renderUpdaterSection(extCtx) : ''}
 
       <footer class="tab-footer">
         <span>${esc(tr('contactDev'))}</span>
@@ -757,7 +646,7 @@ export function createRunsTab(ctx) {
       }
       uiState.selectedRunTaskKey = nextKey;
       render({ preserveView: true });
-      const detail = panelRoot.querySelector('[data-scroll-${idAttrs("runs-task-detail")}]');
+      const detail = panelRoot.querySelector('[data-scroll-id="runs-task-detail"]');
       if (detail) {
         detail.scrollTop = 0;
         detail.dispatchEvent(new Event('scroll'));
@@ -975,120 +864,8 @@ export function createRunsTab(ctx) {
     });
   });
 
-  byId('btn-save-updater')?.addEventListener('click', async (ev) => {
-    const startTab = uiState.tab;
-    const repo = byId('updater-repo')?.value.trim() || '';
-    await runMutation(ev.currentTarget, async (epoch) => {
-      const res = await callTool('app_save_updater', { repo });
-      if (epoch !== uiState.stateEpoch) return;
-      uiState.data.config = res.config;
-      uiState.data.updaterStatus = res.updaterStatus;
-      showToast(tr('toastUpdaterSaved'));
-      renderAfterMutation(startTab);
-    });
-  });
-
-  byId('btn-check-update')?.addEventListener('click', async (ev) => {
-    const btn = ev.currentTarget;
-    if (btn.disabled || uiState.updateChecking) return;
-    uiState.updateChecking = true;
-    btn.disabled = true;
-    if (topUpdateBtn) topUpdateBtn.disabled = true;
-    const epoch = uiState.stateEpoch;
-    try {
-      const res = await callTool('app_check_update', {});
-      if (epoch === uiState.stateEpoch) {
-        uiState.data.updaterStatus = res.updaterStatus;
-        const hasUpd = Boolean(res.updaterStatus?.hasUpdate || res.updaterStatus?.state === 'update_available');
-        showToast(hasUpd ? tr('updaterAvailable', { ver: res.updaterStatus.latestVersion }) : (res.updaterStatus?.error || tr('updaterUpToDate')));
-        if (uiState.dragging) {
-          uiState.pendingRenderAfterDrag = true;
-          syncHeaderHealth();
-        } else if (uiState.inFlightMutations > 0 || uiState.editingSlot || isEditingFormInput()) {
-          uiState.pendingRenderAfterEdit = true;
-          syncHeaderHealth();
-        } else {
-          render({ preserveView: true });
-        }
-      }
-    } catch (e) {
-      if (epoch === uiState.stateEpoch) showToast(e?.message || tr('actionFailed'));
-    } finally {
-      uiState.updateChecking = false;
-      const isRunning = false;
-      if (btn.isConnected) btn.disabled = isRunning;
-      const liveCheckBtn = byId('btn-check-update');
-      if (liveCheckBtn && liveCheckBtn !== btn) liveCheckBtn.disabled = isRunning;
-      if (topUpdateBtn) topUpdateBtn.disabled = false;
-    }
-  });
-
-  const showApplyUpdateToast = (job) => {
-    const last = job?.state === 'failed' ? String(job.log || '').trim().split(/\r?\n/u).pop() : '';
-    showToast(job?.state === 'failed' ? translateUpdaterLog(last) || tr('actionFailed') : tr('toastUpdateStarted'));
-  };
-
-  byId('btn-apply-update')?.addEventListener('click', async (ev) => {
-    const startTab = uiState.tab;
-    uiState.dismissedUpdateCallout = false;
-    uiState.dismissedUpdateVersion = '';
-    writeDismissedUpdateVersion('');
-    await runMutation(
-      ev.currentTarget,
-      async (epoch) => {
-        const res = await callTool('app_apply_update', {});
-        if (epoch !== uiState.stateEpoch) return;
-        uiState.data.updaterStatus = res.updaterStatus;
-        showApplyUpdateToast(res.updaterStatus?.job);
-        ensureUpdatePolling();
-        syncHeaderHealth();
-        renderAfterMutation(startTab);
-      },
-      { configLockedAction: true },
-    );
-  });
-
-  byId('btn-hard-reload-ui')?.addEventListener('click', () => {
-    const ver = String(uiState.data?.updaterStatus?.job?.targetVersion || '').trim();
-    uiState.dismissedUpdateCallout = true;
-    if (ver) {
-      uiState.dismissedUpdateVersion = ver;
-      writeDismissedUpdateVersion(ver);
-    }
-    window.location.reload();
-  });
-
-  byId('btn-dismiss-update-callout')?.addEventListener('click', () => {
-    const ver = String(uiState.data?.updaterStatus?.job?.targetVersion || '').trim();
-    uiState.dismissedUpdateCallout = true;
-    if (ver) {
-      uiState.dismissedUpdateVersion = ver;
-      writeDismissedUpdateVersion(ver);
-    }
-    render({ preserveView: true });
-  });
-
-  byId('btn-reload-ui')?.addEventListener('click', async (ev) => {
-    const btn = ev.currentTarget;
-    btn.disabled = true;
-    try {
-      const needsReopen = Boolean(uiState.data?.updaterStatus?.job?.restartRequired);
-      const res = await refreshStateAfterUpdate();
-      if (res?.stale) return;
-      if (res && res.ok === false) {
-        showToast(res.error || tr('actionFailed'));
-      } else {
-        showToast(needsReopen ? tr('toastUpdateReopenPanel') : tr('toastStateRefreshed'));
-      }
-    } finally {
-      if (btn.isConnected) btn.disabled = false;
-    }
-  });
-
-  byId('btn-open-release')?.addEventListener('click', (ev) => {
-    const url = ev.currentTarget.dataset.openRelease || '';
-    if (url) return openExternalUrl(url);
-  });
+  const runsExt = typeof extensions !== 'undefined' ? extensions?.runs : null;
+  const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation, isConfigLockedByActiveRun, isEditingFormInput, formatLocalTimestamp, openExternalUrl, copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog, syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast, writeDismissedUpdateVersion, topUpdateBtn, FALLBACK_VERSION, panelRoot };
   panelRoot.querySelectorAll('[data-copy-cli-cmd]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const cmd = btn.dataset.copyCliCmd || '';
@@ -1097,8 +874,11 @@ export function createRunsTab(ctx) {
       showToast(ok ? tr('toastCommandCopied') : selectCopyShortcutToast());
     });
   });
+  runsExt?.bindUpdaterEvents?.(extCtx);
   byId('btn-open-github')?.addEventListener('click', () => {
-    const repo = uiState.data?.updaterStatus?.repo || uiState.data?.config?.updater?.defaultRepo || 'EncoTime/Model_Scheduler_DSH';
+    const repo = runsExt?.getRepoSlug
+      ? runsExt.getRepoSlug(uiState.data)
+      : (uiState.data?.updaterStatus?.effectiveRepo || uiState.data?.updaterStatus?.repo || 'EncoTime/Model_Scheduler');
     return openExternalUrl(`https://github.com/${repo}`);
   });
   }

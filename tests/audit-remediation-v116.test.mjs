@@ -290,7 +290,7 @@ test('F-03, F-04, F-06 & UI/Notices consistency checks', async () => {
     'getSlotStatusBadge must enforce PackyCode restricted group CLI requirement',
   );
   const homebrewHandlerStart = appSrc.indexOf(
-    "document.getElementById('chk-prefer-homebrew')?.addEventListener('change'",
+    "byId('chk-prefer-homebrew')?.addEventListener('change'",
   );
   assert.notEqual(homebrewHandlerStart, -1, 'Homebrew toggle handler must exist');
   const homebrewHandlerSrc = appSrc.slice(homebrewHandlerStart, homebrewHandlerStart + 800);

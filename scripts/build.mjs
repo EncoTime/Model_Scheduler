@@ -1,7 +1,7 @@
 /**
  * Build & Deploy Pipeline for Model_Scheduler.
  * - Bundles src/server/index.mjs into a standalone single ESM file (zero runtime node_modules)
- * - Bundles src/ui/app.js + styles.css + index.html into a single CSP-compliant app.html
+ * - Bundles adapters/agy/src/ui/app.js + layered CSS + index.html into a single CSP-compliant app.html
  * - Copies plugin/ metadata, subagents, and on-demand skill into dist/plugin/
  * - With --deploy, atomically syncs dist/plugin/ to ~/.gemini/config/plugins/model-scheduler/
  *   without touching ${PLUGIN_DATA} (config.json / secrets.json).
@@ -68,8 +68,8 @@ async function validateVersionParity() {
   const storeSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'store.mjs'), 'utf8');
   const storeProfileSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'store-profile.mjs'), 'utf8');
   const diagSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'diagnostics.mjs'), 'utf8');
-  const uiHtml = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
-  const uiJs = await readFile(join(rootDir, 'src', 'ui', 'app.js'), 'utf8');
+  const uiHtml = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
+  const uiJs = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'app.js'), 'utf8');
 
   const serverVer = /export const PLUGIN_VERSION = '([^']+)'/u.exec(serverSrc)?.[1] || '';
   const storeProfileVer = /defaultPluginVersion:\s*'([^']+)'/u.exec(storeProfileSrc)?.[1] || '';
@@ -91,9 +91,9 @@ async function validateVersionParity() {
   if (storeValidateVer !== expected) mismatches.push(`packages/core/src/store.mjs:_validateBackupPayload (${storeValidateVer})`);
   if (storeImportVer !== expected) mismatches.push(`packages/core/src/store.mjs:importSafeConfig (${storeImportVer})`);
   if (diagVer !== expected) mismatches.push(`packages/core/src/diagnostics.mjs (${diagVer})`);
-  if (htmlVer !== expected) mismatches.push(`src/ui/index.html (${htmlVer})`);
-  if (appVer !== expected) mismatches.push(`src/ui/app.js:App (${appVer})`);
-  if (fallbackVer !== expected) mismatches.push(`src/ui/app.js:FALLBACK_VERSION (${fallbackVer})`);
+  if (htmlVer !== expected) mismatches.push(`adapters/agy/src/ui/index.html (${htmlVer})`);
+  if (appVer !== expected) mismatches.push(`adapters/agy/src/ui/app.js:App (${appVer})`);
+  if (fallbackVer !== expected) mismatches.push(`adapters/agy/src/ui/app.js:FALLBACK_VERSION (${fallbackVer})`);
 
   const lockPath = join(rootDir, 'package-lock.json');
   if (existsSync(lockPath)) {
@@ -121,7 +121,7 @@ async function validateLocales() {
 
 async function buildUiHtml() {
   const jsBuild = await esbuild.build({
-    entryPoints: [join(rootDir, 'src', 'ui', 'app.js')],
+    entryPoints: [join(rootDir, 'adapters', 'agy', 'src', 'ui', 'app.js')],
     bundle: true,
     format: 'esm',
     platform: 'browser',
@@ -139,7 +139,7 @@ async function buildUiHtml() {
   ]);
   const rawCss = `${tokensCss}\n${baseCss}`;
   const cssCode = (await esbuild.transform(rawCss, { loader: 'css', minify: true, charset: 'utf8' })).code.trim();
-  const template = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
+  const template = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
 
   const html = template
     .replace('/* __INLINE_CSS__ */', () => cssCode)

@@ -22,6 +22,7 @@ export function createProvidersTab(ctx) {
     isPackyRestrictedGroupUi,
     openExternalUrl,
     panelRoot,
+    platformProfile,
     providerUsesClaudeFlagsUi,
     providerUsesSandboxUi,
     render,
@@ -1091,15 +1092,16 @@ export function createProvidersTab(ctx) {
         if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
         if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
         delete uiState.selectedModelsDraft[pid];
+        const defaultProviderId = (typeof platformProfile !== 'undefined' && platformProfile?.builtinProviderId) || 'agy';
         if (
           uiState.selectedProvider === pid ||
           !(res.config?.providers && Object.hasOwn(res.config.providers, uiState.selectedProvider))
         ) {
-          uiState.selectedProvider = 'dsh';
+          uiState.selectedProvider = defaultProviderId;
         }
         showToast(tr('toastProviderDeleted'));
         const userNavigatedAndEditing =
-          (uiState.tab !== startTab || uiState.selectedProvider !== 'dsh') &&
+          (uiState.tab !== startTab || uiState.selectedProvider !== defaultProviderId) &&
           (isEditingFormInput() || uiState.editingSlot || uiState.dragging);
         if (!userNavigatedAndEditing) {
           render();

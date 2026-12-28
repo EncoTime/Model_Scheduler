@@ -763,17 +763,17 @@ test('Option A Colab Sub-Tab Workbench and normalized CSS design system invarian
   assert.ok(renderFnSlice.includes('syncColabTabVisibility();'), 'render() must call syncColabTabVisibility()');
 });
 
-test('src/ui/app.js imports all 9 modular tab files under src/ui/tabs/', async () => {
+test('packages/ui/src/controller.js imports all 9 modular tab files under packages/ui/src/tabs/', async () => {
   assert.equal(UI_TAB_MODULE_FILES.length, 9);
-  const entrySrc = await readFile(resolve('src/ui/app.js'), 'utf8');
+  const entrySrc = await readFile(resolve('packages/ui/src/controller.js'), 'utf8');
   for (const rel of UI_TAB_MODULE_FILES) {
     assert.equal(existsSync(resolve(rel)), true, `missing tab module ${rel}`);
-    const base = rel.replace('src/ui/', './');
-    assert.equal(entrySrc.includes(base), true, `src/ui/app.js must import ${base}`);
+    const base = rel.replace('packages/ui/src/', './');
+    assert.equal(entrySrc.includes(base), true, `packages/ui/src/controller.js must import ${base}`);
   }
 
   // Ensure Google Drive ADC login command includes required cloud-platform + drive.file scopes
-  const colabTabSrc = await readFile(resolve('src/ui/tabs/colab.js'), 'utf8');
+  const colabTabSrc = await readFile(resolve('packages/ui/src/tabs/colab.js'), 'utf8');
   for (const scope of [
     'https://www.googleapis.com/auth/cloud-platform',
     'https://www.googleapis.com/auth/drive.file',

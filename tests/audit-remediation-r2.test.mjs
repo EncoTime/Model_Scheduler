@@ -533,9 +533,9 @@ test('R2 P1-9..P1-13 & P2: UI CSS and render/state guards are wired cleanly', as
   const appJs = await readUiAppSource();
 
   // P1-12: #model-catalog-body vertical flex gap
-  assert.match(css, /#model-catalog-body\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*12px/su);
+  assert.match(css, /(?:\[data-id="model-catalog-body"\]|#model-catalog-body)\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*12px/su);
   // P1-9: live DOM lookup for #btn-load-packy-groups
-  assert.ok(appJs.includes("const liveBtn = document.getElementById('btn-load-packy-groups');"));
+  assert.ok(appJs.includes("const liveBtn = byId('btn-load-packy-groups');"));
   // P1-10: loadRecentLogs guards entry render
   assert.match(appJs, /const loadRecentLogs = async[\s\S]{0,400}uiState\.inFlightMutations === 0/su);
   // P1-11: pendingToolResult gated on inFlightMutations === 0

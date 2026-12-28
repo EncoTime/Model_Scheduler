@@ -474,7 +474,7 @@ export function createColabTab(ctx) {
                    sec: ((execRes.durationMs || 0) / 1000).toFixed(1),
                  }),
            )}</div>
-           <pre class="log-pre" data-log-pre-${idAttrs("colab-exec-out")}>${esc(
+           <pre class="log-pre" data-log-pre-id="colab-exec-out">${esc(
              [execRes.stdout, execRes.stderr ? `[stderr]\n${execRes.stderr}` : '', !execRes.stdout && !execRes.stderr && execRes.error ? execRes.error : '']
                .filter(Boolean)
                .join('\n') || '(empty)',

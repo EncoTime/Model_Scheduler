@@ -141,7 +141,7 @@ test('computeRefreshButtonView prioritizes loading, unavailable, cooling, then i
 });
 
 test('index.html wires the topbar refresh button and matches package version', async () => {
-  const html = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
+  const html = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.ok(html.includes(`id="plugin-version">v${pkg.version}<`));
   assert.ok(
@@ -553,7 +553,8 @@ test('bumpStateEpoch increments both stateEpoch and runsReqSeq and all mutations
   let panelAriaLabelledBy = null;
   const setTab = new Function(
     'uiState',
-    'document',
+    'qsa',
+    'domId',
     'panelRoot',
     'render',
     'callTool',
@@ -565,7 +566,8 @@ test('bumpStateEpoch increments both stateEpoch and runsReqSeq and all mutations
     `${setTabSrc}; return setTab;`,
   )(
     tabUiState,
-    { querySelectorAll: () => [] },
+    () => [],
+    (n) => n,
     { setAttribute: (k, v) => { if (k === 'aria-labelledby') panelAriaLabelledBy = v; } },
     () => { renderCount += 1; },
     () => new Promise((resolve) => pending.push(resolve)),
@@ -757,6 +759,9 @@ test('renderKeysTab uses __subscriptions__ synthetic ID to avoid colliding with 
     'isPackyRestrictedGroupUi',
     'isConfigLockedByActiveRun',
     'renderRunningLockBanner',
+    'idAttrs',
+    'domId',
+    'extensions',
     `${keysSrc}; return renderKeysTab;`,
   )(
     uiState,
@@ -769,6 +774,9 @@ test('renderKeysTab uses __subscriptions__ synthetic ID to avoid colliding with 
     () => false,
     () => false,
     () => '',
+    (n) => `id="${n}" data-id="${n}"`,
+    (n) => n,
+    {},
   );
 
   const html = renderKeysTab();
@@ -1463,7 +1471,7 @@ test('toSafeDomId is collision-free for punctuation and underscores', async () =
 });
 
 test('main tabs wire stable id, aria-controls, and aria-labelledby updates in index.html and setTab', async () => {
-  const html = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
+  const html = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
   const tabs = ['routing', 'providers', 'keys', 'clis', 'triggers', 'backup', 'runs', 'language'];
   for (const tab of tabs) {
     assert.match(
@@ -1476,7 +1484,7 @@ test('main tabs wire stable id, aria-controls, and aria-labelledby updates in in
 
   const app = await readUiAppSource();
   const setTabSrc = extractFunctionSource(app, 'function setTab(');
-  assert.ok(setTabSrc.includes("panelRoot.setAttribute('aria-labelledby', `tab-${tabName}`);"));
+  assert.ok(setTabSrc.includes("panelRoot.setAttribute('aria-labelledby', domId(`tab-${tabName}`));"));
 });
 
 test('cooldown tick optimization skips SVG markup generation unless transitioning state', async () => {
@@ -1527,14 +1535,14 @@ test('cooldown tick optimization skips SVG markup generation unless transitionin
   };
   let renderIconCalls = 0;
   const patchFn = new Function(
-    'document',
+    'qsa',
     'REFRESH_BTN_CONFIG',
     'getRefreshButtonView',
     'renderRefreshViewIcon',
     'esc',
     `${patchSrc}; return patchRefreshButtons;`,
   )(
-    { querySelectorAll: () => [btn] },
+    () => [btn],
     { 'btn-refresh-all': { key: 'all' } },
     ({ includeIconHtml }) =>
       computeRefreshButtonView({
@@ -1677,6 +1685,7 @@ test('active-run config lock banner and disabled controls across routing, provid
       'providerUsesClaudeFlagsUi', 'providerUsesSandboxUi', 'isRunnerOptionDisabledUi',
       'isPackyConsoleUrlUi', 'isDuplicateProviderName', 'renderWireOptions',
       'countEligibleStageModelsUi', 'normalizeUiConcurrency', 'translateServerMessage', 'getValidPackyGroups',
+      'idAttrs', 'domId', 'byId', 'qs', 'qsa', 'platformProfile', 'extensions', 'openExternalUrl', 'panelRoot',
       `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
        return { isConfigLockedByActiveRun, renderRunningLockBanner, renderRoutingTab, renderProvidersTab, renderKeysTab, renderBackupTab };`,
     )(
@@ -1688,6 +1697,9 @@ test('active-run config lock banner and disabled controls across routing, provid
       (slot) => (slot.providerId === 'openai' ? '<button type="button" data-clear-cooldown="openai">clear</button>' : ''),
       () => false, () => false, () => '', () => '', () => false, () => true, () => false, () => false, () => false, () => '<option value="chat">Chat</option>',
       () => 2, (n) => Number(n) || 2, (_l, m) => m, () => [],
+      (n) => `id="${n}" data-id="${n}"`, (n) => n, () => null, () => null, () => [],
+      { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] },
+      {}, () => {}, null,
     );
 
   // Locked state (2 active runs)
@@ -2010,9 +2022,9 @@ test('resolveCopyBaseUrlTarget copies custom value when filled, falls back to de
 
   // Both edit and add provider forms must expose the copy button and data-default-url attribute
   assert.match(appSrc, /data-copy-baseurl="add-prov-baseurl"/u);
-  assert.match(appSrc, /id="add-prov-baseurl"[^>]*data-default-url="/u);
+  assert.match(appSrc, /(?:id="add-prov-baseurl"|idAttrs\(["']add-prov-baseurl["']\))[^>]*data-default-url="/u);
   assert.match(appSrc, /data-copy-baseurl="prov-baseurl"/u);
-  assert.match(appSrc, /id="prov-baseurl"[^>]*data-default-url="/u);
+  assert.match(appSrc, /(?:id="prov-baseurl"|idAttrs\(["']prov-baseurl["']\))[^>]*data-default-url="/u);
 });
 
 test('openUpdaterEntry navigates to runs tab, expands updater-panel, scrolls into view, and topUpdateTo uses clear copy', async () => {
@@ -2368,8 +2380,9 @@ test('renderClisTab disables install buttons and Homebrew switch while config is
   const makeRenderer = (locked) =>
     new Function(
       'uiState', 'tr', 'esc', 'isConfigLockedByActiveRun', 'renderRunningLockBanner', 'formatCliJobStateI18n',
+      'idAttrs', 'domId', 'platformProfile',
       `${clisTabSrc}; return renderClisTab;`,
-    )(uiState, tr, esc, () => locked, () => '', () => 'idle');
+    )(uiState, tr, esc, () => locked, () => '', () => 'idle', (n) => `id="${n}" data-id="${n}"`, (n) => n, { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] });
 
   const lockedHtml = makeRenderer(true)();
   assert.match(lockedHtml, /data-cli-install="codex"[^>]*disabled/u, 'install button must be disabled while a run locks the config');
@@ -2384,7 +2397,7 @@ test('renderClisTab disables install buttons and Homebrew switch while config is
   assert.match(installHandler, /runMutation\(/u);
   assert.match(installHandler, /configLockedAction: true/u);
   assert.match(installHandler, /epoch !== uiState\.stateEpoch/u);
-  const homebrewHandler = extractEventHandlerSource(appSrc, "document.getElementById('chk-prefer-homebrew')");
+  const homebrewHandler = extractEventHandlerSource(appSrc, "byId('chk-prefer-homebrew')");
   assert.match(homebrewHandler, /configLockedAction: true/u);
   assert.match(homebrewHandler, /epoch !== uiState\.stateEpoch/u);
 });
@@ -2394,7 +2407,7 @@ test('copy buttons fall back to copyTextToClipboard and CLI/update handlers guar
 
   // Sandboxed iframe fallback: no raw navigator.clipboard.writeText in copy handlers
   for (const btnId of ['btn-copy-export', 'btn-copy-diag']) {
-    const handler = extractEventHandlerSource(appSrc, `document.getElementById('${btnId}')?.addEventListener('click'`);
+    const handler = extractEventHandlerSource(appSrc, `byId('${btnId}')?.addEventListener('click'`);
     assert.match(handler, /copyTextToClipboard\(/u, `${btnId} must copy via copyTextToClipboard`);
     assert.doesNotMatch(handler, /navigator\.clipboard\.writeText/u, `${btnId} must not call raw navigator.clipboard.writeText`);
     assert.match(handler, /if \(copied\) \{/u);
@@ -2408,13 +2421,13 @@ test('copy buttons fall back to copyTextToClipboard and CLI/update handlers guar
   assert.match(runDetectHelper, /reqSeq === uiState\.cliDetectReqSeq/u);
   assert.match(runDetectHelper, /if \(btn\.isConnected\) btn\.disabled = false;/u);
   for (const marker of [
-    "document.getElementById('btn-detect-all-clis')",
-    "document.getElementById('btn-check-latest-clis')",
+    "byId('btn-detect-all-clis')",
+    "byId('btn-check-latest-clis')",
   ]) {
     const handler = extractEventHandlerSource(appSrc, marker);
     assert.match(handler, /runCliDetectAction\(/u, `${marker} must delegate to runCliDetectAction`);
   }
-  const updateHandler = extractEventHandlerSource(appSrc, "document.getElementById('btn-check-update')?.addEventListener('click'");
+  const updateHandler = extractEventHandlerSource(appSrc, "byId('btn-check-update')?.addEventListener('click'");
   assert.match(updateHandler, /const epoch = uiState\.stateEpoch;/u);
   assert.match(updateHandler, /epoch === uiState\.stateEpoch/u);
   assert.match(updateHandler, /if \(btn\.isConnected\) btn\.disabled =/u);
@@ -2422,7 +2435,7 @@ test('copy buttons fall back to copyTextToClipboard and CLI/update handlers guar
   const detectHandler = extractEventHandlerSource(appSrc, "panelRoot.querySelectorAll('[data-cli-detect]')");
   assert.match(detectHandler, /runCliDetectAction\(/u);
 
-  const packyHandler = extractEventHandlerSource(appSrc, "document.getElementById('btn-load-packy-groups')");
+  const packyHandler = extractEventHandlerSource(appSrc, "byId('btn-load-packy-groups')");
   assert.match(packyHandler, /const epoch = uiState\.stateEpoch;/u);
   assert.match(packyHandler, /epoch === uiState\.stateEpoch/u);
   assert.match(packyHandler, /uiState\.packyCatalogLoading = false;/u);

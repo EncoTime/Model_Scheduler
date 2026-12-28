@@ -1,27 +1,10 @@
 /**
- * Model Scheduler DSH — Unified 9-Tab Web Client Console Controller
- * Visual & functional parity with Antigravity Model Scheduler, adapted for:
- *   - Multi-instance DOM scoping (`main` + `sidebar.right.pane.tab` simultaneously)
- *   - DeepSeek Harness authenticated RPC transport (`/model-scheduler`)
- *   - DSH builtin provider, native Plan Mode auto-yield, read-only ReleaseChecker
+ * Unified 9-Tab Model Scheduler Console Controller.
+ * Platform-agnostic: host transport, theming, locale lifecycle, and platform-specific
+ * tab extensions are injected via { hostBridge, platformProfile, i18n, extensions, scoped }.
  */
 
-import {
-  DEFAULT_FALLBACK_LANGUAGE,
-  HOST_LANGUAGE_PREF,
-  SUPPORTED_LANGUAGES,
-  VALID_LANGUAGE_SET,
-  formatCliJobStateI18n,
-  formatFailureKindI18n,
-  formatQuotaWindowI18n,
-  formatResetCountdownI18n,
-  getHtmlLang,
-  getLocalizedLanguageName,
-  pickFirstValidLocale,
-  resolveUiLanguageFromLocale,
-  t,
-  translateServerMessage,
-} from './i18n.js';
+import { createDomScope } from '#ui/dom-scope.js';
 import { groupRunsIntoTasks } from '#ui/run-groups.js';
 import {
   REFRESH_COOLDOWN_MS,
@@ -41,20 +24,38 @@ import { createRunsTab } from './tabs/runs.js';
 import { createLanguageTab } from './tabs/language.js';
 import { createTriggersTab } from './tabs/triggers.js';
 
-export const FALLBACK_VERSION = '0.1.11';
-let instanceSeq = 0;
-
-export function mountConsole(rootEl, hostBridge = {}) {
+export function mountConsole(rootEl, options = {}) {
   if (!rootEl) {
     return { dispose() {} };
   }
-  const uidPrefix = `ms-${++instanceSeq}-`;
-  const domId = (name) => `${uidPrefix}${name}`;
-  const idAttrs = (name) => `id="${uidPrefix}${name}" data-id="${name}"`;
-  const escapeDataId = (name) => String(name ?? "").replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
-  const byId = (name) => rootEl.querySelector(`[data-id="${escapeDataId(name)}"]`);
-  const qs = (sel) => rootEl.querySelector(sel);
-  const qsa = (sel) => rootEl.querySelectorAll(sel);
+  const {
+    hostBridge = {},
+    platformProfile = {},
+    i18n = {},
+    extensions: extensionsOption = {},
+    scoped = true,
+  } = options;
+  const {
+    DEFAULT_FALLBACK_LANGUAGE,
+    HOST_LANGUAGE_PREF,
+    SUPPORTED_LANGUAGES,
+    VALID_LANGUAGE_SET,
+    formatCliJobStateI18n,
+    formatFailureKindI18n,
+    formatQuotaWindowI18n,
+    formatResetCountdownI18n,
+    getHtmlLang,
+    getLocalizedLanguageName,
+    pickFirstValidLocale,
+    resolveUiLanguageFromLocale,
+    t,
+    translateServerMessage,
+  } = i18n;
+  const FALLBACK_VERSION = String(platformProfile.fallbackVersion || '0.0.0');
+  const builtinProviderId = String(platformProfile.builtinProviderId || 'agy');
+  const dismissedUpdateStorageKey = String(platformProfile.dismissedUpdateStorageKey || 'ms_dismissed_update_ver');
+  let extensions = typeof extensionsOption === 'object' && extensionsOption ? extensionsOption : {};
+  const { domId, idAttrs, byId, qs, qsa } = createDomScope(rootEl, { scoped });
 
   let disposed = false;
   const globalCleanupFns = [];
@@ -67,17 +68,23 @@ export function mountConsole(rootEl, hostBridge = {}) {
     globalCleanupFns.push(() => document.removeEventListener(type, fn, opts));
   };
 
-  rootEl.classList.add("ms-root", "ms-dsh-root");
-  if (typeof HTMLInputElement !== "undefined") {
-    rootEl.dataset.nativeSwitch = String("switch" in HTMLInputElement.prototype);
+  if (Array.isArray(platformProfile.rootClasses) && platformProfile.rootClasses.length > 0) {
+    rootEl.classList.add(...platformProfile.rootClasses);
   }
-  rootEl.innerHTML = `
+  const hasNativeSwitch = typeof HTMLInputElement !== "undefined" && "switch" in HTMLInputElement.prototype;
+  if (platformProfile.langTarget === 'document' && typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.nativeSwitch = String(hasNativeSwitch);
+  } else {
+    rootEl.dataset.nativeSwitch = String(hasNativeSwitch);
+  }
+  if (platformProfile.renderShell) {
+    rootEl.innerHTML = `
     <div class="shell">
       <header class="topbar">
         <div class="brand">
           <span class="brand-dot" ${idAttrs("global-health-dot")} title="Status"></span>
           <h1 class="brand-title">Model Scheduler</h1>
-          <span class="version-pill" ${idAttrs("plugin-version")}>v0.1.5</span>
+          <span class="version-pill" ${idAttrs("plugin-version")}>v${esc(FALLBACK_VERSION)}</span>
         </div>
         <div class="topbar-actions">
           <button type="button" class="btn btn-ghost btn-sm" ${idAttrs("btn-top-update")}>Check Updates</button>
@@ -103,12 +110,14 @@ export function mountConsole(rootEl, hostBridge = {}) {
 
       <div ${idAttrs("toast")} class="toast" role="status" aria-live="polite"></div>
     </div>`;
+  }
 
 
 function resolveHostLang(rawLocale = '') {
   const candidate = pickFirstValidLocale(
     rawLocale,
     typeof hostBridge.getHostLocale === 'function' ? hostBridge.getHostLocale() : '',
+    uiState?.latestHostLocale,
     typeof navigator !== 'undefined' ? navigator.language : '',
     typeof navigator !== 'undefined' ? navigator.languages : null,
   );
@@ -135,7 +144,7 @@ function writeCachedLang(lang) {
 
 function readDismissedUpdateVersion() {
   try {
-    return String(window.sessionStorage?.getItem('ms_dsh_dismissed_update_ver') || '').trim();
+    return String(window.sessionStorage?.getItem(dismissedUpdateStorageKey) || '').trim();
   } catch {
     return '';
   }
@@ -144,22 +153,29 @@ function readDismissedUpdateVersion() {
 function writeDismissedUpdateVersion(ver) {
   try {
     const clean = String(ver || '').trim();
-    if (clean) window.sessionStorage?.setItem('ms_dsh_dismissed_update_ver', clean);
-    else window.sessionStorage?.removeItem('ms_dsh_dismissed_update_ver');
+    if (clean) window.sessionStorage?.setItem(dismissedUpdateStorageKey, clean);
+    else window.sessionStorage?.removeItem(dismissedUpdateStorageKey);
   } catch {
     // ignore
   }
 }
 
-const initialLangPref = hostBridge.initialLang && (hostBridge.initialLang === 'host' || VALID_LANGUAGE_SET.has(hostBridge.initialLang))
+const initialLangPref = hostBridge.initialLang && (hostBridge.initialLang === HOST_LANGUAGE_PREF || VALID_LANGUAGE_SET.has(hostBridge.initialLang))
   ? hostBridge.initialLang
   : readCachedLang();
 
 const uiState = {
   langPref: initialLangPref,
-  lang: initialLangPref === 'host' ? resolveHostLang() : initialLangPref,
+  lang: initialLangPref === HOST_LANGUAGE_PREF ? resolveUiLanguageFromLocale(
+    pickFirstValidLocale(
+      typeof hostBridge.getHostLocale === 'function' ? hostBridge.getHostLocale() : '',
+      typeof navigator !== 'undefined' ? navigator.language : '',
+      typeof navigator !== 'undefined' ? navigator.languages : null,
+    ),
+    DEFAULT_FALLBACK_LANGUAGE,
+  ) : initialLangPref,
   tab: hostBridge.initialTab || 'routing',
-  selectedProvider: 'dsh',
+  selectedProvider: builtinProviderId,
   selectedKeyPool: null,
   providerPickerMode: null, // null | 'list' | 'form'
   providerPickerSearch: '',
@@ -177,7 +193,6 @@ const uiState = {
   importText: '',
   importFeedback: null, // { ok: boolean, message: string }
   quotaLoading: false,
-  dshQuotaLoading: false,
   opencodeQuotaLoading: false,
   colabQuotaLoading: false,
   colabOverviewLoading: false,
@@ -243,6 +258,7 @@ const uiState = {
   keyTesting: false,
   routingSaving: false,
   langSwitching: false,
+  latestHostLocale: '',
   triggerMutating: false,
   newTriggerDraft: '',
   updateChecking: false,
@@ -253,14 +269,13 @@ const uiState = {
   pendingRenderAfterDrag: false,
   connected: false,
   allRefreshing: false,
-  refreshCooldowns: { all: 0, dsh: 0, agy: 0, opencode: 0, colab: 0, providers: 0, logs: 0 },
+  refreshCooldowns: { all: 0, agy: 0, opencode: 0, colab: 0, providers: 0, logs: 0 },
   refreshCooldownTimer: null,
   stateEpoch: 0,
   runsReqSeq: 0,
   keysReqSeq: 0,
   cliDetectReqSeq: 0,
   providerQuotaReqSeq: 0,
-  dshQuotaReqSeq: 0,
   agyQuotaReqSeq: 0,
   opencodeQuotaReqSeq: 0,
   colabQuotaReqSeq: 0,
@@ -288,11 +303,6 @@ const REFRESH_BTN_CONFIG = {
     key: 'all',
     idleKey: 'topRefresh',
     loadingKey: 'refreshing',
-  },
-  'btn-refresh-dsh-quota': {
-    key: 'dsh',
-    idleKey: 'queryBalance',
-    loadingKey: 'queryingBalance',
   },
   'btn-refresh-quota': {
     key: 'agy',
@@ -376,7 +386,7 @@ function startRefreshCooldown(keys, durationMs = REFRESH_COOLDOWN_MS) {
 
 function isRefreshLoadingForKey(key) {
   if (key === 'all') return uiState.allRefreshing === true;
-  if (key === 'dsh') return uiState.dshQuotaLoading === true;
+  if (extensions?.isExtraRefreshLoading?.(key, uiState)) return true;
   if (key === 'agy') return uiState.quotaLoading === true;
   if (key === 'opencode') return uiState.opencodeQuotaLoading === true;
   if (key === 'colab') return uiState.colabQuotaLoading === true || uiState.colabOverviewLoading === true;
@@ -386,7 +396,7 @@ function isRefreshLoadingForKey(key) {
 }
 
 function getRefreshButtonView({ id, key, unavailable = false, now = Date.now(), includeIconHtml = true }) {
-  const cfg = REFRESH_BTN_CONFIG[id] || {};
+  const cfg = (typeof extensions !== 'undefined' && extensions?.extraRefreshButtons?.[id]) || REFRESH_BTN_CONFIG[id] || {};
   const resolvedKey = key || cfg.key || '';
   const idleLabel = cfg.idleKey ? tr(cfg.idleKey) : tr('topRefresh');
   const loadingLabel = cfg.loadingKey ? tr(cfg.loadingKey) : tr('refreshing');
@@ -413,7 +423,7 @@ function renderRefreshViewIcon(view) {
 }
 
 function renderRefreshButtonMarkup({ id, key, className = '', unavailable = false }) {
-  const cfg = REFRESH_BTN_CONFIG[id] || {};
+  const cfg = (typeof extensions !== 'undefined' && extensions?.extraRefreshButtons?.[id]) || REFRESH_BTN_CONFIG[id] || {};
   const resolvedKey = key || cfg.key || '';
   const view = getRefreshButtonView({ id, key: resolvedKey, unavailable });
   const classes = ['btn', 'btn-sm', 'btn-refresh', className, view.cooling ? 'is-cooling' : '']
@@ -437,7 +447,7 @@ function renderRefreshButtonMarkup({ id, key, className = '', unavailable = fals
 function patchRefreshButtons(now = Date.now()) {
   qsa('[data-refresh-key]').forEach((btn) => {
     const id = btn.dataset.id || btn.id || '';
-    const cfg = REFRESH_BTN_CONFIG[id] || {};
+    const cfg = (typeof extensions !== 'undefined' && extensions?.extraRefreshButtons?.[id]) || REFRESH_BTN_CONFIG[id] || {};
     const key = btn.dataset.refreshKey || cfg.key || '';
     if (!key) return;
     const unavailable = btn.dataset.refreshUnavailable === '1';
@@ -582,10 +592,10 @@ function formatQuotaGroupName(name) {
 
 function syncLangFromConfig(config) {
   const cfgLang = config?.uiLanguage;
-  if (cfgLang === 'host') {
-    uiState.langPref = 'host';
+  if (cfgLang === HOST_LANGUAGE_PREF) {
+    uiState.langPref = HOST_LANGUAGE_PREF;
     uiState.lang = resolveHostLang();
-    writeCachedLang('host');
+    writeCachedLang(HOST_LANGUAGE_PREF);
   } else if (cfgLang && VALID_LANGUAGE_SET.has(cfgLang)) {
     uiState.langPref = cfgLang;
     uiState.lang = cfgLang;
@@ -602,7 +612,11 @@ function syncStaticChrome({ force = false } = {}) {
     return;
   }
   uiState.lastChromeLang = uiState.lang;
-  rootEl.lang = getHtmlLang(uiState.lang);
+  if (platformProfile.langTarget === 'document' && typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = getHtmlLang(uiState.lang);
+  } else {
+    rootEl.lang = getHtmlLang(uiState.lang);
+  }
   if (healthDotEl) healthDotEl.title = tr('healthTitle');
   patchRefreshButtons();
   const tabbarEl = qs('.tabbar');
@@ -754,64 +768,6 @@ async function fetchProviderQuotas({
       patchRefreshButtons();
     }
     if (!stale && typeof onDone === 'function') onDone('providers', updated);
-  }
-  return updated;
-}
-
-async function fetchDshQuota({
-  forceRefresh = false,
-  silent = true,
-  suppressRender = false,
-  startCooldownOnFinish = !silent,
-  onDone = null,
-} = {}) {
-  if (uiState.dshQuotaLoading && !forceRefresh) return false;
-  const relevantTabs = ['routing', 'keys'];
-  const mySeq = (uiState.dshQuotaReqSeq = (uiState.dshQuotaReqSeq || 0) + 1);
-  uiState.dshQuotaLoading = true;
-  if (suppressRender) patchRefreshButtons();
-  else if (canSafeBackgroundRender(relevantTabs)) render({ preserveView: true });
-  else patchRefreshButtons();
-  const epoch = uiState.stateEpoch;
-  let updated = false;
-  let stale = false;
-  let clearedLoading = false;
-  try {
-    const res = await callTool('app_refresh_dsh_quota', { forceRefresh });
-    if (epoch !== uiState.stateEpoch || mySeq !== uiState.dshQuotaReqSeq) {
-      stale = true;
-      return false;
-    }
-    if (uiState.data) {
-      uiState.data.dshQuota = res.dshQuota;
-      const failedCachedRefresh = forceRefresh && res.fetchedFresh === false && Boolean(res.refreshError);
-      updated = Boolean(res.dshQuota?.ok) && !failedCachedRefresh;
-    }
-    if (!silent) {
-      if (forceRefresh && !updated && res.refreshError) {
-        showToast(translateServerMessage(uiState.lang, res.refreshError));
-      } else {
-        showToast(updated ? tr('toastDshQuotaRefreshed') : tr('toastQuotaChecked'));
-      }
-    }
-  } catch (e) {
-    if (epoch !== uiState.stateEpoch || mySeq !== uiState.dshQuotaReqSeq) {
-      stale = true;
-      return false;
-    }
-    if (!silent) showToast(e?.message || tr('actionFailed'));
-  } finally {
-    if (mySeq === uiState.dshQuotaReqSeq) {
-      uiState.dshQuotaLoading = false;
-      clearedLoading = true;
-    }
-    if (!stale && updated && forceRefresh && startCooldownOnFinish) startRefreshCooldown('dsh');
-    if (!suppressRender && (!stale || (clearedLoading && relevantTabs.includes(uiState.tab)))) {
-      deferOrRenderForTabs(relevantTabs);
-    } else {
-      patchRefreshButtons();
-    }
-    if (!stale && typeof onDone === 'function') onDone('dsh', updated);
   }
   return updated;
 }
@@ -1392,30 +1348,11 @@ async function callTool(name, args = {}) {
     const entry = {
       run: async () => {
         try {
-          if (typeof hostBridge.callRpc !== 'function') {
+          if (typeof hostBridge.callTool !== 'function') {
             throw new Error(tr('actionFailed'));
           }
-          const raw = await hostBridge.callRpc(name, args);
-          if (raw && typeof raw === 'object' && 'value' in raw) {
-            if (raw.ok === false) {
-              const errMsg = raw.error?.message || raw.error || tr('actionFailed');
-              const err = new Error(typeof errMsg === 'string' ? errMsg : tr('actionFailed'));
-              if (raw.error?.code) err.code = raw.error.code;
-              if (Array.isArray(raw.error?.activeRuns)) err.activeRuns = raw.error.activeRuns;
-              reject(err);
-              return;
-            }
-            resolve(raw.value ?? {});
-            return;
-          }
-          if (raw && typeof raw === 'object' && raw.ok === false && raw.error) {
-            const err = new Error(typeof raw.error === 'string' ? raw.error : tr('actionFailed'));
-            if (raw.code) err.code = raw.code;
-            if (Array.isArray(raw.activeRuns)) err.activeRuns = raw.activeRuns;
-            reject(err);
-            return;
-          }
-          resolve(raw ?? {});
+          const res = await hostBridge.callTool(name, args);
+          resolve(res ?? {});
         } catch (err) {
           reject(err);
         }
@@ -1428,23 +1365,7 @@ async function callTool(name, args = {}) {
 }
 
 function normalizeStatePayload(raw) {
-  if (!raw || typeof raw !== 'object') return raw;
-  return {
-    ...raw,
-    providerTemplates: raw.providerTemplates || raw.templates || [],
-    wireApiOptions: raw.wireApiOptions || raw.wireApis || [],
-    packyMeta: raw.packyMeta || (raw.packyLinks ? {
-      consoleUrl: raw.packyLinks.console,
-      docsUrl: raw.packyLinks.docs,
-      monitorUrl: raw.packyLinks.monitor,
-      pricingUrl: raw.packyLinks.pricing,
-    } : {
-      docsUrl: 'https://docs.packyapi.ai/',
-      pricingUrl: 'https://www.packyapi.ai/pricing',
-      monitorUrl: 'https://check.linux.do/group/Packy',
-      consoleUrl: 'https://www.packyapi.ai',
-    }),
-  };
+  return typeof hostBridge.normalizeStatePayload === 'function' ? hostBridge.normalizeStatePayload(raw) : raw;
 }
 
 function bumpStateEpoch() {
@@ -1616,23 +1537,24 @@ function syncHeaderHealth({ withChrome = false } = {}) {
   healthDotEl.className = `brand-dot ${anyInstalled && !hasCooldown ? 'ok' : 'warn'}`;
 
   if (topUpdateBtn) {
-    topUpdateBtn.hidden = false;
-    const uSt = uiState.data.updaterStatus || {};
-    const job = uSt.job || {};
-    const hasUpdate = Boolean(uSt.hasUpdate || uSt.state === 'update_available' || uSt.lastCheck?.hasUpdate);
-    const latestVer = uSt.latestVersion || uSt.lastCheck?.latestVersion || '';
-    if (job.state === 'running') {
-      topUpdateBtn.textContent = tr('topUpdating');
-      topUpdateBtn.title = '';
-      topUpdateBtn.className = 'btn btn-primary btn-sm';
-    } else if (hasUpdate && latestVer && job.state !== 'succeeded') {
-      topUpdateBtn.textContent = tr('topUpdateTo');
-      topUpdateBtn.title = `v${latestVer}`;
-      topUpdateBtn.className = 'btn btn-primary btn-sm';
+    if (typeof extensions?.syncTopUpdateButton === 'function') {
+      extensions.syncTopUpdateButton(topUpdateBtn, uiState, tr);
     } else {
-      topUpdateBtn.textContent = tr('topCheckUpdate');
-      topUpdateBtn.title = '';
-      topUpdateBtn.className = 'btn btn-ghost btn-sm';
+      const chk = uiState.data.updaterStatus?.lastCheck;
+      const job = uiState.data.updaterStatus?.job;
+      if (job?.state === 'running') {
+        topUpdateBtn.textContent = tr('topUpdating');
+        topUpdateBtn.title = '';
+        topUpdateBtn.className = 'btn btn-primary btn-sm';
+      } else if (chk?.hasUpdate && chk.latestVersion) {
+        topUpdateBtn.textContent = tr('topUpdateTo');
+        topUpdateBtn.title = `v${chk.latestVersion}`;
+        topUpdateBtn.className = 'btn btn-primary btn-sm';
+      } else {
+        topUpdateBtn.textContent = tr('topCheckUpdate');
+        topUpdateBtn.title = '';
+        topUpdateBtn.className = 'btn btn-ghost btn-sm';
+      }
     }
   }
 }
@@ -1646,7 +1568,8 @@ function isEditingFormInput() {
     return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(type);
   }
   if (tag === 'SELECT') {
-    return el.dataset?.id !== 'log-filter-cat' && el.dataset?.id !== 'log-filter-level';
+    const elId = el.dataset?.id || el.id;
+    return elId !== 'log-filter-cat' && elId !== 'log-filter-level';
   }
   return tag === 'TEXTAREA';
 }
@@ -1677,11 +1600,13 @@ async function refreshStateAfterUpdate() {
 
 async function openExternalUrl(url) {
   if (!url || !/^https:\/\//iu.test(url)) return;
-  try {
-    const win = window.open(url, '_blank', 'noopener,noreferrer');
-    if (win) return;
-  } catch {
-    // Fall through to clipboard fallback
+  if (typeof hostBridge.openExternalUrl === 'function') {
+    try {
+      const opened = await hostBridge.openExternalUrl(url);
+      if (opened) return;
+    } catch {
+      // Fall through to clipboard fallback
+    }
   }
   const copied = await copyTextToClipboard(url);
   showToast(copied ? tr('toastRepoCopied', { url }) : url);
@@ -1784,41 +1709,29 @@ function ensureUpdatePolling() {
           if (st !== 'running') {
             clearInterval(uiState.updatePollTimer);
             uiState.updatePollTimer = null;
-            if (st === 'succeeded' && res.updaterStatus.job?.liveReloaded && !res.updaterStatus.job?.restartRequired) {
-              showToast(tr('updaterLiveReloadedTitle', { ver: res.updaterStatus.job.targetVersion || '' }));
-              void refreshStateAfterUpdate();
-            } else if (st === 'succeeded' && res.updaterStatus.job?.restartRequired) {
-              showToast(tr('updaterSucceededTitle', { ver: res.updaterStatus.job.targetVersion || '' }));
-            } else if (st === 'pending') {
-              showToast(tr('updaterPendingBadge'));
-            } else if (st === 'blocked') {
-              showToast(
-                res.updaterStatus.job?.code === 'syncing'
-                  ? tr('updaterBlockedSyncing', { ver: res.updaterStatus.job.targetVersion || '', registry: res.updaterStatus.job.registry || '' })
-                  : tr('updaterBlockedUnreachable', { registry: res.updaterStatus.job?.registry || '' }),
-              );
-            } else if (st === 'failed') {
-              showToast(tr('updaterErrInstallFailed'));
+            if (typeof extensions?.onUpdaterPollDone === 'function') {
+              await extensions.onUpdaterPollDone(res.updaterStatus, { refreshStateAfterUpdate, showToast, tr });
+            } else if (st === 'succeeded') {
+              const refreshRes = await refreshStateAfterUpdate();
+              if (refreshRes?.stale) return;
+              if (refreshRes && refreshRes.ok === false) {
+                showToast(refreshRes.error || tr('actionFailed'));
+              } else {
+                showToast(tr('toastUpdateReopenPanel'));
+              }
             }
           }
         }
       } catch (err) {
         if (!uiState.data || epoch !== uiState.stateEpoch) return;
         uiState.updatePollErrors++;
-        // Tolerate brief RPC reconnect windows while pluginManager + HMR hot-reloads the Host plugin
-        if (uiState.updatePollErrors >= 12) {
+        const handled = typeof extensions?.onUpdaterPollError === 'function'
+          ? await extensions.onUpdaterPollError(err, uiState.updatePollErrors, { callTool, uiState, refreshStateAfterUpdate, showToast, tr, clearTimer: () => { clearInterval(uiState.updatePollTimer); uiState.updatePollTimer = null; } })
+          : false;
+        if (!handled && uiState.updatePollErrors >= (extensions?.updatePollMaxErrors || 3)) {
           clearInterval(uiState.updatePollTimer);
           uiState.updatePollTimer = null;
           showToast(err?.message || tr('actionFailed'));
-        } else if (uiState.updatePollErrors >= 2) {
-          // Probe state directly in case the new Host instance already mounted cleanly
-          const probe = await callTool('app_get_state', { refreshClis: false, includeStatic: false }).catch(() => null);
-          if (probe?.pluginVersion && uiState.data?.pluginVersion && probe.pluginVersion !== uiState.data.pluginVersion) {
-            clearInterval(uiState.updatePollTimer);
-            uiState.updatePollTimer = null;
-            await refreshStateAfterUpdate();
-            showToast(tr('updaterLiveReloadedTitle', { ver: probe.pluginVersion }));
-          }
         }
       } finally {
         uiState.updatePollInFlight = false;
@@ -2560,15 +2473,16 @@ function getSlotStatusBadge(slot, stage = 'plan') {
     };
   }
 
+  if (typeof extensions !== 'undefined' && typeof extensions?.getCustomSlotStatusBadge === 'function') {
+    const custom = extensions.getCustomSlotStatusBadge(slot, stage, provider, data, { cliDisplayName, isKeyUsableUi, tr, esc });
+    if (custom) return custom;
+  }
+
   // Subscription provider: Antigravity always uses agy CLI;
-  // OpenCode Go uses opencode CLI, or direct HTTP in plan/direct stage if personal API key is configured.
+  // OpenCode Go uses opencode CLI, or direct HTTP in plan stage if personal API key is configured.
   if (provider.kind === 'subscription') {
     const cliId = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : 'agy';
-    if (stage === 'direct' && cliId === 'agy') {
-      const label = tr('directAgyUnsupportedBadge');
-      return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
-    }
-    const requested = stage === 'direct' ? 'auto' : slot.runner || 'auto';
+    const requested = slot.runner || 'auto';
     if (requested !== 'auto' && requested !== cliId && !(cliId === 'opencode' && stage === 'plan' && requested === 'http')) {
       const label = `${cliDisplayName(cliId)} · ${tr('badgeSubCli')}`;
       return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
@@ -2578,15 +2492,11 @@ function getSlotStatusBadge(slot, stage = 'plan') {
         ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
         : [];
     const ocHasKey = ocKeys.some((k) => isKeyUsableUi(k));
-    if (cliId === 'opencode' && stage === 'direct' && !ocHasKey) {
-      const label = ocKeys.length === 0 ? tr('noKeyConfigured') : tr('noUsableKey');
-      return { state: 'err', title: label, html: `<span class="badge ${ocKeys.length === 0 ? 'badge-warn' : 'badge-err'}">${esc(label)}</span>` };
-    }
     if (cliId === 'opencode' && stage === 'plan' && requested === 'http' && !ocHasKey) {
       const label = ocKeys.length === 0 ? tr('noKeyConfigured') : tr('noUsableKey');
       return { state: 'err', title: label, html: `<span class="badge ${ocKeys.length === 0 ? 'badge-warn' : 'badge-err'}">${esc(label)}</span>` };
     }
-    if (cliId !== 'dsh' && stage !== 'direct' && !data.clis?.[cliId]?.installed) {
+    if (cliId !== 'dsh' && !data.clis?.[cliId]?.installed) {
       if (cliId === 'opencode' && stage === 'plan' && ocHasKey) {
         if (!(slot.model || provider.defaultModel)) {
           const label = tr('noModelSelected');
@@ -2962,12 +2872,40 @@ function clearActivePointerDragCleanup(fn) {
   if (activePointerDragCleanup === fn) activePointerDragCleanup = null;
 }
 
+const showApplyUpdateToast = (job) => {
+  const last = job?.state === 'failed' ? String(job.log || '').trim().split(/\r?\n/u).pop() : '';
+  showToast(job?.state === 'failed' ? translateUpdaterLog(last) || tr('actionFailed') : tr('toastUpdateStarted'));
+};
+
+if (typeof extensionsOption === 'function') {
+  extensions = extensionsOption({
+    byId, domId, idAttrs, qs, qsa, panelRoot, topUpdateBtn, FALLBACK_VERSION,
+    uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation,
+    deferOrRenderForTabs, canSafeBackgroundRender, patchRefreshButtons, startRefreshCooldown,
+    getRefreshCooldownMs, renderRefreshButtonMarkup, formatQueryTime, formatMoney,
+    formatLocalTimestamp, isConfigLockedByActiveRun, isEditingFormInput, openExternalUrl,
+    copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog,
+    syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast,
+    writeDismissedUpdateVersion, bumpStateEpoch, filterStaleIncomingCooldowns,
+  }) || {};
+}
+if (Array.isArray(extensions?.extraRefreshCooldownKeys)) {
+  for (const k of extensions.extraRefreshCooldownKeys) {
+    if (k && !Object.hasOwn(uiState.refreshCooldowns, k)) uiState.refreshCooldowns[k] = 0;
+  }
+}
+
 const tabCtx = {
   byId,
   domId,
   idAttrs,
   qs,
   qsa,
+  HOST_LANGUAGE_PREF,
+  extensions,
+  hostBridge,
+  platformProfile,
+  showApplyUpdateToast,
   COLAB_AUTH_WAIT_ERROR_CODES,
   FALLBACK_VERSION,
   GRIP_ICON_SVG,
@@ -2996,7 +2934,6 @@ const tabCtx = {
   ensureUpdatePolling,
   esc,
   escapeAttrSelectorValue,
-  fetchDshQuota,
   fetchAgyQuota,
   fetchColabFiles,
   fetchColabOverview,
@@ -3832,6 +3769,9 @@ function openUpdaterEntry() {
 }
 
 topUpdateBtn?.addEventListener('click', async () => {
+  if (typeof extensions?.onTopUpdateClick === 'function') {
+    return extensions.onTopUpdateClick({ topUpdateBtn, openUpdaterEntry });
+  }
   const uSt = uiState.data?.updaterStatus;
   if (uSt?.job?.state === 'running' || uSt?.hasUpdate || uSt?.state === 'update_available' || uSt?.lastCheck?.hasUpdate) {
     openUpdaterEntry();
@@ -3847,8 +3787,8 @@ topUpdateBtn?.addEventListener('click', async () => {
     const res = await callTool('app_check_update', {});
     if (epoch !== uiState.stateEpoch) return;
     if (uiState.data) uiState.data.updaterStatus = res.updaterStatus;
-    const hasUpd = Boolean(res.updaterStatus?.hasUpdate || res.updaterStatus?.state === 'update_available');
-    const msg = hasUpd ? tr('updaterAvailable', { ver: res.updaterStatus.latestVersion }) : (res.updaterStatus?.error || tr('updaterUpToDate'));
+    const hasUpd = Boolean(res.updaterStatus?.hasUpdate || res.updaterStatus?.state === 'update_available' || res.updaterStatus?.lastCheck?.hasUpdate);
+    const msg = res.updaterStatus?.lastCheck?.message || (hasUpd ? tr('updaterAvailable', { ver: res.updaterStatus.latestVersion }) : (res.updaterStatus?.error || tr('toastCheckDone')));
     showToast(msg);
     if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
       if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
@@ -3883,9 +3823,10 @@ function collectEligibleQuotaTasks({ forceRefresh = false, onTaskDone = null } =
     startCooldownOnFinish: forceRefresh,
     onDone: onTaskDone,
   };
-  if (!forceRefresh || getRefreshCooldownMs('dsh') <= 0) {
-    tasks.push(fetchDshQuota(taskOpts));
-    keys.push('dsh');
+  if (typeof extensions !== 'undefined' && typeof extensions?.collectExtraQuotaTasks === 'function') {
+    const extra = extensions.collectExtraQuotaTasks({ forceRefresh, taskOpts, uiState, getRefreshCooldownMs });
+    if (Array.isArray(extra?.tasks)) tasks.push(...extra.tasks);
+    if (Array.isArray(extra?.keys)) keys.push(...extra.keys);
   }
   if (uiState.data?.clis?.agy?.installed && (!forceRefresh || getRefreshCooldownMs('agy') <= 0)) {
     tasks.push(fetchAgyQuota(taskOpts));
@@ -3934,7 +3875,7 @@ async function triggerBackgroundQuotaSync() {
   const { tasks } = collectEligibleQuotaTasks({ forceRefresh: false });
   if (tasks.length === 0) return;
 
-  const prevDsh = uiState.data?.dshQuota;
+  const prevExtra = extensions?.snapshotExtraQuota ? extensions.snapshotExtraQuota(uiState) : null;
   const prevAgy = uiState.data?.agyQuota;
   const prevOc = uiState.data?.opencodeQuota;
   const prevColab = uiState.data?.colabQuota;
@@ -3942,7 +3883,7 @@ async function triggerBackgroundQuotaSync() {
   const settled = await Promise.allSettled(tasks);
   const anyUpdated = settled.some((r) => r.status === 'fulfilled' && r.value === true);
   const snapshotChanged =
-    uiState.data?.dshQuota !== prevDsh ||
+    Boolean(extensions?.hasExtraQuotaChanged?.(prevExtra, uiState)) ||
     uiState.data?.agyQuota !== prevAgy ||
     uiState.data?.opencodeQuota !== prevOc ||
     uiState.data?.colabQuota !== prevColab ||
@@ -4083,6 +4024,7 @@ addDocListener("visibilitychange", () => {
       ensureActiveRunPolling();
       ensureColabAuthPolling();
       handleColabReturnFocus();
+      applyLiveHostLocaleIfFollowing();
     }
   }
 });
@@ -4146,6 +4088,14 @@ async function boot() {
     panelRoot?.setAttribute("aria-labelledby", domId(`tab-${uiState.tab}`));
   }
   try {
+    if (!uiState.connected && typeof hostBridge.connect === 'function') {
+      const initialHostLocale = await hostBridge.connect();
+      if (disposed) return;
+      uiState.connected = true;
+      const validLoc = pickFirstValidLocale(initialHostLocale);
+      if (validLoc) uiState.latestHostLocale = validLoc;
+      applyLiveHostLocaleIfFollowing(validLoc);
+    }
     if (!uiState.data) {
       const epoch = bumpStateEpoch();
       const fresh = await callTool("app_get_state", { refreshClis: false });
@@ -4227,18 +4177,51 @@ if (typeof hostBridge.onReconnect === "function") {
   });
 }
 
+function applyLiveHostLocaleIfFollowing(rawLocale = '') {
+  if (disposed || uiState.langPref !== HOST_LANGUAGE_PREF) return;
+  const nextLang = resolveHostLang(rawLocale);
+  if (nextLang === uiState.lang) return;
+  uiState.lang = nextLang;
+  if (uiState.data && !uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
+    render({ preserveView: true });
+  } else {
+    syncStaticChrome();
+    if (uiState.data) {
+      syncHeaderHealth();
+      if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
+      else uiState.pendingRenderAfterEdit = true;
+    }
+  }
+}
+
+addWindowListener("languagechange", () => {
+  applyLiveHostLocaleIfFollowing();
+});
+if (!scoped) {
+  addWindowListener("pagehide", cleanupPageResources);
+  addWindowListener("beforeunload", cleanupPageResources);
+}
+
 let unsubHostLocale = null;
 if (typeof hostBridge.onHostLocaleChange === "function") {
   unsubHostLocale = hostBridge.onHostLocaleChange((nextRawLocale) => {
-    if (disposed || uiState.langPref !== 'host') return;
-    const nextLang = resolveHostLang(nextRawLocale);
-    if (nextLang !== uiState.lang) {
-      uiState.lang = nextLang;
-      if (uiState.data && !uiState.dragging && !uiState.editingSlot && !isEditingFormInput()) {
-        render({ preserveView: true });
-      } else {
-        syncStaticChrome();
+    const valid = pickFirstValidLocale(nextRawLocale);
+    if (valid) uiState.latestHostLocale = valid;
+    applyLiveHostLocaleIfFollowing(valid || nextRawLocale);
+  });
+}
+
+let unsubToolResult = null;
+if (typeof hostBridge.onToolResult === "function") {
+  unsubToolResult = hostBridge.onToolResult((result) => {
+    if (disposed) return;
+    if (result?.structuredContent?.config) {
+      if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
+        uiState.pendingToolResult = result;
+        if (!uiState.dragging) uiState.pendingRenderAfterEdit = true;
+        return;
       }
+      applyIncomingToolResult(result);
     }
   });
 }
@@ -4259,6 +4242,9 @@ return {
     }
     if (typeof unsubHostLocale === "function") {
       try { unsubHostLocale(); } catch { /* ignore */ }
+    }
+    if (typeof unsubToolResult === "function") {
+      try { unsubToolResult(); } catch { /* ignore */ }
     }
   },
 };

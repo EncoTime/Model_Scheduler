@@ -201,13 +201,13 @@ test('C2-R17 i18n P2-1 & P2-2: symmetric quota multiplier rejection & anchored d
 test('C2-R17 UI P2-3 & P2-4: mergeRunningCliJobs Object.hasOwn & optional chaining on form inputs', () => {
   const appSrc = readUiAppSourceSync();
   assert.match(appSrc, /if\s*\(\s*uiState\.data\.clis\s*&&\s*Object\.hasOwn\(uiState\.data\.clis,\s*id\)\s*&&\s*uiState\.data\.clis\[id\]\s*\)/u);
-  assert.match(appSrc, /const enabledEl = document\.getElementById\('prov-enabled'\);/u);
-  assert.match(appSrc, /const modelEl = document\.getElementById\('prov-model'\);/u);
-  assert.match(appSrc, /const timeoutEl = document\.getElementById\('prov-timeout'\);/u);
+  assert.match(appSrc, /const enabledEl = (?:byId|document\.getElementById)\('prov-enabled'\);/u);
+  assert.match(appSrc, /const modelEl = (?:byId|document\.getElementById)\('prov-model'\);/u);
+  assert.match(appSrc, /const timeoutEl = (?:byId|document\.getElementById)\('prov-timeout'\);/u);
   assert.match(appSrc, /if \(!enabledEl \|\| !modelEl \|\| !timeoutEl\) return;/u);
-  assert.match(appSrc, /document\.getElementById\('new-key-label'\)\?\.value \?\? ''/u);
-  assert.match(appSrc, /document\.getElementById\('new-key-secret'\)\?\.value \?\? ''/u);
-  assert.match(appSrc, /document\.getElementById\('bulk-keys-text'\)\?\.value \?\? ''/u);
+  assert.match(appSrc, /(?:byId|document\.getElementById)\('new-key-label'\)\?\.value \?\? ''/u);
+  assert.match(appSrc, /(?:byId|document\.getElementById)\('new-key-secret'\)\?\.value \?\? ''/u);
+  assert.match(appSrc, /(?:byId|document\.getElementById)\('bulk-keys-text'\)\?\.value \?\? ''/u);
 });
 
 // ---------- Hooks (P1-1, P1-2, P2-1..P2-3) ----------

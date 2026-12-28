@@ -40,14 +40,14 @@ async function verifyDshVersionParity() {
   const storeProfileSrc = await readFile(join(dshRoot, 'src', 'store-profile.mjs'), 'utf8');
   const quotaSrc = await readFile(join(dshRoot, 'src', 'dsh-quota.mjs'), 'utf8');
   const releaseSrc = await readFile(join(dshRoot, 'src', 'release-check.mjs'), 'utf8');
-  const clientSrc = await readFile(join(dshRoot, 'src', 'client', 'console-controller.js'), 'utf8');
+  const clientSrc = await readFile(join(dshRoot, 'src', 'client', 'dsh-extensions.js'), 'utf8');
 
   const checks = [
     ['host/service.mjs', /export const PLUGIN_VERSION = '([^']+)'/u.exec(serviceSrc)?.[1]],
     ['store-profile.mjs', /defaultPluginVersion:\s*'([^']+)'/u.exec(storeProfileSrc)?.[1]],
     ['dsh-quota.mjs', /pluginVersion = '([^']+)'/u.exec(quotaSrc)?.[1]],
     ['release-check.mjs', /currentVersion = '([^']+)'/u.exec(releaseSrc)?.[1]],
-    ['client/console-controller.js', /export const FALLBACK_VERSION = '([^']+)'/u.exec(clientSrc)?.[1]],
+    ['client/dsh-extensions.js', /export const FALLBACK_VERSION = '([^']+)'/u.exec(clientSrc)?.[1]],
   ];
   const mismatches = checks.filter(([, ver]) => ver !== expected).map(([name, ver]) => `${name} (${ver || 'missing'})`);
   if (mismatches.length > 0) {

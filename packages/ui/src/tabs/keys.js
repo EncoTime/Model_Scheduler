@@ -11,6 +11,7 @@ export function createKeysTab(ctx) {
     clearActivePointerDragCleanup,
     cliDisplayName,
     esc,
+    extensions,
     flushDeferredDragUpdates,
     flushDeferredEditUpdates,
     formatMoney,
@@ -40,12 +41,14 @@ export function createKeysTab(ctx) {
     const lockBanner = renderRunningLockBanner();
     const allProviders = Object.values(config.providers || {}).filter((p) => p && typeof p === 'object');
     const keyCapableProviders = allProviders.filter((p) => p.kind === 'payg' || p.cli === 'opencode');
-    const subProviders = [
-      ...(config.providers?.dsh?.id === 'dsh' ? [config.providers.dsh] : []),
-      ...(config.providers?.agy?.id === 'agy' ? [config.providers.agy] : []),
-    ];
+    const keysExt = typeof extensions !== 'undefined' ? extensions?.keys : null;
+    const subProviders = keysExt?.getSubscriptionProviders
+      ? keysExt.getSubscriptionProviders(config)
+      : (config.providers?.agy?.id === 'agy' ? [config.providers.agy] : []);
 
-    const subLabel = subProviders.length > 1 ? tr('subChannelsMultiTab') : tr('subChannelsTab');
+    const subLabel = keysExt?.getSubscriptionsTabLabel
+      ? keysExt.getSubscriptionsTabLabel(subProviders)
+      : tr('subChannelsTab');
     const pools = [
       ...keyCapableProviders.map((p) => ({ id: p.id, label: p.name })),
       { id: '__subscriptions__', label: subLabel },
@@ -63,27 +66,12 @@ export function createKeysTab(ctx) {
       .join('');
 
     if (uiState.selectedKeyPool === '__subscriptions__') {
-      const dshQuota = uiState.data.dshQuota || null;
       const subRows = subProviders
         .map((p) => {
-          const isDsh = p.cli === 'dsh';
-          const installed = isDsh ? (clis?.dsh?.installed !== false) : Boolean(clis?.[p.cli]?.installed);
-          let extraBadges = '';
-          let metaText = '';
-          if (isDsh && dshQuota) {
-            if (dshQuota.ok) {
-              const primaryWallet = Array.isArray(dshQuota.wallets) ? dshQuota.wallets[0] : null;
-              if (primaryWallet && typeof primaryWallet.total === 'number' && Number.isFinite(primaryWallet.total)) {
-                extraBadges += `<span class="badge badge-info">${esc(formatMoney(primaryWallet.total, primaryWallet.currency || 'CNY'))}</span>`;
-              }
-              metaText =
-                dshQuota.authMode === 'api_key'
-                  ? tr('dshApiKeyAccountNote')
-                  : [dshQuota.profile?.name, dshQuota.profile?.contact].filter(Boolean).join(' · ');
-            } else if (dshQuota.errorCode === 'not_signed_in') {
-              extraBadges += `<span class="badge badge-warn">${esc(tr('dshNotSignedInBadge'))}</span>`;
-            }
-          }
+          const rowMeta = keysExt?.getSubscriptionRowMeta ? keysExt.getSubscriptionRowMeta(p, uiState.data) : null;
+          const installed = typeof rowMeta?.installed === 'boolean' ? rowMeta.installed : Boolean(clis?.[p.cli]?.installed);
+          const extraBadges = rowMeta?.extraBadges || '';
+          const metaText = rowMeta?.metaText || '';
           return `
             <div class="slot-row">
               <div class="slot-main">

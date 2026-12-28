@@ -8,7 +8,13 @@
  */
 
 import React from 'react';
-import { mountConsole } from './console-controller.js';
+import * as dshI18n from './i18n.js';
+import {
+  DSH_PLATFORM_PROFILE,
+  createDshExtensions,
+  normalizeDshStatePayload,
+} from './dsh-extensions.js';
+import { mountConsole } from '#ui/controller.js';
 
 export const PANEL_ID = 'model-scheduler';
 export const TAB_ID = 'dsh-model-scheduler/console';
@@ -38,15 +44,43 @@ function createConsoleComponent(ctx, surface) {
       el.className = 'ms-root ms-dsh-root';
       el.dataset.surface = surface;
       const handle = mountConsole(el, {
-        callRpc: (endpoint, payload) =>
-          ctx.connection.rpc.call(RPC_CHANNEL, endpoint, payload),
-        onReconnect: (cb) =>
-          typeof ctx.on === 'function' ? ctx.on('connection/reset', cb) : () => {},
-        getHostLocale: () => ctx.locale?.getLocale?.() || '',
-        onHostLocaleChange: (cb) =>
-          typeof ctx.on === 'function'
-            ? ctx.on('locale/change', (snap) => cb(snap?.active || ''))
-            : () => {},
+        hostBridge: {
+          async callTool(endpoint, payload) {
+            const raw = await ctx.connection.rpc.call(RPC_CHANNEL, endpoint, payload);
+            if (raw && typeof raw === 'object' && 'value' in raw) {
+              if (raw.ok === false) {
+                const errMsg = raw.error?.message || raw.error || 'Action failed';
+                const err = new Error(typeof errMsg === 'string' ? errMsg : 'Action failed');
+                if (raw.error?.code) err.code = raw.error.code;
+                if (Array.isArray(raw.error?.activeRuns)) err.activeRuns = raw.error.activeRuns;
+                throw err;
+              }
+              return raw.value ?? {};
+            }
+            if (raw && typeof raw === 'object' && raw.ok === false && raw.error) {
+              const err = new Error(typeof raw.error === 'string' ? raw.error : 'Action failed');
+              if (raw.code) err.code = raw.code;
+              if (Array.isArray(raw.activeRuns)) err.activeRuns = raw.activeRuns;
+              throw err;
+            }
+            return raw ?? {};
+          },
+          normalizeStatePayload: normalizeDshStatePayload,
+          openExternalUrl(url) {
+            return Boolean(window.open(url, '_blank', 'noopener,noreferrer'));
+          },
+          onReconnect: (cb) =>
+            typeof ctx.on === 'function' ? ctx.on('connection/reset', cb) : () => {},
+          getHostLocale: () => ctx.locale?.getLocale?.() || '',
+          onHostLocaleChange: (cb) =>
+            typeof ctx.on === 'function'
+              ? ctx.on('locale/change', (snap) => cb(snap?.active || ''))
+              : () => {},
+        },
+        platformProfile: DSH_PLATFORM_PROFILE,
+        i18n: dshI18n,
+        extensions: createDshExtensions,
+        scoped: true,
       });
       return () => handle.dispose();
     }, []);

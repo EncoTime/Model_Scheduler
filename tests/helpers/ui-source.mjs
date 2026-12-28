@@ -7,18 +7,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..', '..');
 
 export const UI_TAB_MODULE_FILES = Object.freeze([
-  'src/ui/tabs/language.js',
-  'src/ui/tabs/routing.js',
-  'src/ui/tabs/colab.js',
-  'src/ui/tabs/backup.js',
-  'src/ui/tabs/providers.js',
-  'src/ui/tabs/keys.js',
-  'src/ui/tabs/clis.js',
-  'src/ui/tabs/triggers.js',
-  'src/ui/tabs/runs.js',
+  'packages/ui/src/tabs/language.js',
+  'packages/ui/src/tabs/routing.js',
+  'packages/ui/src/tabs/colab.js',
+  'packages/ui/src/tabs/backup.js',
+  'packages/ui/src/tabs/providers.js',
+  'packages/ui/src/tabs/keys.js',
+  'packages/ui/src/tabs/clis.js',
+  'packages/ui/src/tabs/triggers.js',
+  'packages/ui/src/tabs/runs.js',
 ]);
 
-export const UI_SOURCE_FILES = Object.freeze(['src/ui/app.js', ...UI_TAB_MODULE_FILES]);
+export const UI_SOURCE_FILES = Object.freeze([
+  'adapters/agy/src/ui/app.js',
+  'adapters/agy/src/ui/agy-extensions.js',
+  'packages/ui/src/controller.js',
+  ...UI_TAB_MODULE_FILES,
+]);
 export const UI_STYLE_FILES = Object.freeze([
   'adapters/agy/src/ui/tokens.css',
   'packages/ui/src/styles/base.css',

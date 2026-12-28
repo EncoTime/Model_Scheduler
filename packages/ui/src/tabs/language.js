@@ -5,6 +5,7 @@ export function createLanguageTab(ctx) {
     idAttrs,
     qs,
     qsa,
+    HOST_LANGUAGE_PREF,
     SUPPORTED_LANGUAGES,
     VALID_LANGUAGE_SET,
     bumpStateEpoch,
@@ -29,11 +30,11 @@ export function createLanguageTab(ctx) {
 
   function renderLanguageTab() {
     const langPref = uiState.langPref || uiState.lang;
-    const isFollowHost = langPref === 'host';
+    const isFollowHost = langPref === HOST_LANGUAGE_PREF;
     const hostResolvedId = typeof resolveHostLang === 'function' ? resolveHostLang() : uiState.lang;
     const hostResolvedName = getLocalizedLanguageName(uiState.lang, hostResolvedId);
     const followHostHtml = `
-        <button type="button" class="lang-option ${isFollowHost ? 'active' : ''}" data-select-lang="host" aria-pressed="${isFollowHost}"${uiState.langSwitching ? ' disabled' : ''}>
+        <button type="button" class="lang-option ${isFollowHost ? 'active' : ''}" data-select-lang="${esc(HOST_LANGUAGE_PREF)}" aria-pressed="${isFollowHost}"${uiState.langSwitching ? ' disabled' : ''}>
           <div>
             <div class="lang-option-title">${esc(tr('langFollowHostTitle'))}</div>
             <div class="lang-option-sub">${esc(tr('langFollowHostSub', { lang: hostResolvedName }))}</div>
@@ -68,12 +69,12 @@ export function createLanguageTab(ctx) {
   panelRoot.querySelectorAll('[data-select-lang]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextPref = btn.dataset.selectLang;
-      if (!nextPref || (nextPref !== 'host' && !VALID_LANGUAGE_SET.has(nextPref))) return;
+      if (!nextPref || (nextPref !== HOST_LANGUAGE_PREF && !VALID_LANGUAGE_SET.has(nextPref))) return;
       const curPref = uiState.langPref || uiState.lang;
       if (curPref === nextPref || uiState.langSwitching) return;
       const prevPref = curPref;
       const prevLang = uiState.lang;
-      const nextLang = nextPref === 'host'
+      const nextLang = nextPref === HOST_LANGUAGE_PREF
         ? (typeof resolveHostLang === 'function' ? resolveHostLang() : prevLang)
         : nextPref;
       let rolledBack = false;

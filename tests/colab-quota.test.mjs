@@ -359,7 +359,7 @@ test('CLI_SPECS.colab is optional with version subcommand and fetchPyPiLatestVer
   assert.deepEqual(Object.keys(CLI_SPECS).slice(0, 2), ['agy', 'colab']);
 
   const appSrc = await readUiAppSource();
-  assert.match(appSrc, /CLI_DISPLAY_ORDER\s*=\s*\['agy',\s*'colab',\s*'codex',\s*'claude',\s*'opencode',\s*'dsh'\]/u);
+  assert.match(appSrc, /['"]agy['"],\s*['"]colab['"],\s*['"]codex['"],\s*['"]claude['"],\s*['"]opencode['"],\s*['"]dsh['"]/u);
   assert.equal(appSrc.includes('data-copy-cli-cmd="${esc(c.installHint)}"'), false);
 
   const ver = await fetchPyPiLatestVersion('google-colab-cli', {
@@ -704,7 +704,7 @@ test('UI wires bounded Colab auth-watch polling and focus auto-refresh', async (
     'async function probeColabStatus(',
     'async function probeColabAuthReady()',
     'function handleColabReturnFocus()',
-    "window.addEventListener('focus', handleColabReturnFocus);",
+    'addWindowListener("focus", handleColabReturnFocus);',
     'data-colab-login-cmd="1"',
     'stopColabAuthPolling();',
     'background: true',
@@ -717,7 +717,7 @@ test('UI wires bounded Colab auth-watch polling and focus auto-refresh', async (
     'uiState.confirmDeleteColabPath = null;',
     'const colabSignedIn = Boolean(colabInstalled && colabQuota?.ok);',
     'const createDisabled = !colabSignedIn || busy;',
-    'id="btn-colab-create"${createDisabled ? \' disabled\' : \'\'}',
+    '${idAttrs("btn-colab-create")}${createDisabled ? \' disabled\' : \'\'}',
   ]) {
     assert.ok(appSrc.includes(snippet), `src/ui/app.js missing ${snippet}`);
   }

@@ -1352,8 +1352,8 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   assert.match(appJs, /detail\.scrollTop\s*=\s*0;\s*detail\.dispatchEvent\(new Event\('scroll'\)\);/s);
   assert.match(appJs, /cleanupCustomVScrollbars\(\);\s*if \(uiState\.tab === 'routing'\)/s);
   assert.match(appJs, /bindPanelEvents\(\);\s*bindCustomVScrollbars\(panelRoot\);/s);
-  assert.match(appJs, /window\.addEventListener\('pagehide',\s*cleanupPageResources\)/);
-  assert.match(appJs, /window\.addEventListener\('beforeunload',\s*cleanupPageResources\)/);
+  assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]pagehide['"],\s*cleanupPageResources\)/);
+  assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]beforeunload['"],\s*cleanupPageResources\)/);
 });
 
 test('groupRunsIntoTasks tracks normalized unique pluginVersions and latestPluginVersion per session and task block', () => {
@@ -1849,6 +1849,32 @@ test('active runs banner renders multi-branch targets and sameActiveRunBranches 
     'renderRunTaskDetail',
     'tr',
     'esc',
+    'byId',
+    'domId',
+    'idAttrs',
+    'qs',
+    'qsa',
+    'extensions',
+    'callTool',
+    'runMutation',
+    'showToast',
+    'render',
+    'renderAfterMutation',
+    'isConfigLockedByActiveRun',
+    'isEditingFormInput',
+    'formatLocalTimestamp',
+    'openExternalUrl',
+    'copyTextToClipboard',
+    'selectCopyShortcutToast',
+    'translateServerMessage',
+    'translateUpdaterLog',
+    'syncHeaderHealth',
+    'ensureUpdatePolling',
+    'refreshStateAfterUpdate',
+    'showApplyUpdateToast',
+    'writeDismissedUpdateVersion',
+    'topUpdateBtn',
+    'panelRoot',
     `${renderRunsTabSrc}; return renderRunsTab;`,
   )(
     uiState,
@@ -1864,6 +1890,32 @@ test('active runs banner renders multi-branch targets and sameActiveRunBranches 
     () => '',
     (k) => k,
     escForTest,
+    () => null,
+    (n) => n,
+    (n) => `id="${n}" data-id="${n}"`,
+    () => null,
+    () => [],
+    {},
+    async () => ({}),
+    async () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => false,
+    () => false,
+    () => '',
+    () => {},
+    async () => true,
+    () => '',
+    (_l, m) => m,
+    (m) => m,
+    () => {},
+    () => {},
+    async () => ({}),
+    () => {},
+    () => {},
+    null,
+    null,
   );
 
   const html = renderRunsTab();

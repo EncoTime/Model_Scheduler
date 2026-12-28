@@ -93,7 +93,7 @@ test('Triggers tab wires native Orchestrator auto-yield switch and styles', asyn
   const appSource = await readUiAppSource();
   const stylesSource = await readUiStylesSource();
 
-  assert.match(appSource, /id="toggle-yield-orchestrator"/);
+  assert.match(appSource, /(?:id="toggle-yield-orchestrator"|idAttrs\(['"]toggle-yield-orchestrator['"]\))/);
   assert.match(appSource, /role="switch"/);
   assert.match(appSource, /aria-describedby="hint-yield-orchestrator"/);
   assert.match(appSource, /data-orchestrator-mode=/);
@@ -125,25 +125,25 @@ test('Triggers tab wires native Orchestrator auto-yield switch and styles', asyn
   assert.ok(fnEndMatch, 'Could not locate end of renderTriggersTab()');
   const renderTriggersTabSource = appSource.slice(fnStart, fnStart + fnEndMatch.index + fnEndMatch[0].length);
 
-  assert.match(renderTriggersTabSource, /data-orchestrator-mode="\$\{esc\(triggerMode\)\}"/u);
-  assert.match(renderTriggersTabSource, /orchestratorYield/u);
-
-  const triggerModeCardMatch = /<section class="card">[\s\S]*?<\/section>/u.exec(renderTriggersTabSource);
-  assert.ok(triggerModeCardMatch, 'Expected Trigger Mode card section in renderTriggersTab()');
-  const triggerModeCard = triggerModeCardMatch[0];
-
+  assert.match(renderTriggersTabSource, /triggersExt\?\.renderModeCardExtra/u);
   assert.match(
-    triggerModeCard,
-    /<p class="trigger-mode-hint">[\s\S]*?<\/p>\s*<div class="trigger-orchestrator-row">/u,
-    'Orchestrator yield row must render unconditionally inside the Trigger Mode card',
+    renderTriggersTabSource,
+    /<p class="trigger-mode-hint">[\s\S]*?<\/p>\s*\$\{triggersExt\?\.renderModeCardExtra[^}]*\}\s*<\/section>/u,
+    'Trigger Mode card must invoke renderModeCardExtra unconditionally as its last direct child',
   );
-  assert.match(
-    triggerModeCard,
-    /<div class="trigger-orchestrator-row">[\s\S]*?<\/div>\s*<\/section>$/u,
-    'Orchestrator yield row must be the last direct child of the Trigger Mode card',
-  );
+
+  // Extract AGY extension renderModeCardExtra() and verify the Orchestrator row renders unconditionally.
+  const extFnStart = appSource.indexOf('renderModeCardExtra(_extCtx, triggerMode)');
+  assert.notEqual(extFnStart, -1, 'Expected renderModeCardExtra() in AGY UI extensions');
+  const extFnEnd = appSource.indexOf('setControlsDisabled(', extFnStart);
+  assert.ok(extFnEnd > extFnStart, 'Could not locate end of renderModeCardExtra()');
+  const renderModeCardExtraSource = appSource.slice(extFnStart, extFnEnd);
+
+  assert.match(renderModeCardExtraSource, /data-orchestrator-mode="\$\{esc\(triggerMode\)\}"/u);
+  assert.match(renderModeCardExtraSource, /orchestratorYield/u);
+  assert.match(renderModeCardExtraSource, /<div class="trigger-orchestrator-row">/u);
   assert.doesNotMatch(
-    triggerModeCard,
+    renderModeCardExtraSource,
     /triggerMode\s*===\s*['"]global['"]\s*\?\s*`[\s\S]*?trigger-orchestrator-row/u,
     "Orchestrator yield row must not be gated by triggerMode === 'global'",
   );

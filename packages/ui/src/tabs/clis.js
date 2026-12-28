@@ -14,6 +14,7 @@ export function createClisTab(ctx) {
     formatCliJobStateI18n,
     isConfigLockedByActiveRun,
     panelRoot,
+    platformProfile,
     render,
     renderRunningLockBanner,
     runMutation,
@@ -28,7 +29,7 @@ export function createClisTab(ctx) {
   // ================= TAB 4: CLI TOOLS =================
 
   function renderClisTab() {
-    const CLI_DISPLAY_ORDER = ['dsh', 'agy', 'colab', 'codex', 'claude', 'opencode'];
+    const CLI_DISPLAY_ORDER = (typeof platformProfile !== 'undefined' && Array.isArray(platformProfile?.cliDisplayOrder)) ? platformProfile.cliDisplayOrder : ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'];
     const clis = Object.values(uiState.data.clis || {}).filter((c) => c && typeof c === 'object').sort((a, b) => {
       const ia = CLI_DISPLAY_ORDER.indexOf(a.id);
       const ib = CLI_DISPLAY_ORDER.indexOf(b.id);
