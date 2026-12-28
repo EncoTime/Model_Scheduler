@@ -4,18 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { classifyFailure, FAILURE_KINDS } from '../src/server/failures.mjs';
-import { fetchAgyUsageFromCli, parseAgyErrorStderr, parseAgyOutput, runAgyTask } from '../src/server/runners/agy-runner.mjs';
-import { resolveChildTimeoutBudget } from '../src/server/runners/base.mjs';
-import { parseClaudeOutput, runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { runCodexTask } from '../src/server/runners/codex-runner.mjs';
+import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
+import { fetchAgyUsageFromCli, parseAgyErrorStderr, parseAgyOutput, runAgyTask } from '#core/runners/agy-runner.mjs';
+import { resolveChildTimeoutBudget } from '#core/runners/base.mjs';
+import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { runCodexTask } from '#core/runners/codex-runner.mjs';
 import {
   buildOpencodeHeadlessConfig,
   extractOpencodeOutput,
   resolveOpencodeModelArg,
   runOpencodeTask,
-} from '../src/server/runners/opencode-runner.mjs';
+} from '#core/runners/opencode-runner.mjs';
 
 function argAfter(args, flag) {
   const idx = args.indexOf(flag);

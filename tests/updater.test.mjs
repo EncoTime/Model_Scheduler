@@ -7,9 +7,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { syncDeployedTriggers } from '../scripts/build.mjs';
-import { buildIsolatedRunnerEnv } from '../src/server/runners/base.mjs';
+import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
-import { createZipBuffer } from '../src/server/zip-util.mjs';
+import { createZipBuffer } from '#agy/zip-util.mjs';
 import {
   checkGithubRelease,
   copyTreeWithRetry,
@@ -23,7 +23,7 @@ import {
   pathsOverlap,
   PluginUpdater,
   verifySha256,
-} from '../src/server/updater.mjs';
+} from '#agy/updater.mjs';
 
 test('parseGithubRepo validates owner/repo and full GitHub URLs', () => {
   assert.equal(parseGithubRepo('EncoTime/Model_Scheduler'), 'EncoTime/Model_Scheduler');
@@ -112,7 +112,7 @@ test('compliance hardening: third-party runner env strips host tokens and shippe
   assert.equal(env.OPENCODE_API_KEY, undefined);
 
   const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const updaterSrc = await readFile(join(rootDir, 'src', 'server', 'updater.mjs'), 'utf8');
+  const updaterSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'updater.mjs'), 'utf8');
   const buildSrc = await readFile(join(rootDir, 'scripts', 'build.mjs'), 'utf8');
   for (const src of [updaterSrc, buildSrc]) {
     assert.ok(!src.includes('exa.language_server_pb'));

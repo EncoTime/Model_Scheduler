@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { parseSafeHttpUrl } from '../src/server/store.mjs';
-import { parseClaudeOutput } from '../src/server/runners/claude-runner.mjs';
-import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '../src/server/opencode-quota.mjs';
-import { clearPackyPricingCache, fetchPackyPricingCatalog } from '../src/server/packycode.mjs';
-import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '../src/server/catalog.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { parseSafeHttpUrl } from '#agy/store.mjs';
+import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
+import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
+import { clearPackyPricingCache, fetchPackyPricingCatalog } from '#core/packycode.mjs';
+import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
 import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 

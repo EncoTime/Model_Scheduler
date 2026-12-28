@@ -5,17 +5,17 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { parseSafeHttpUrl, SchedulerStore } from '../src/server/store.mjs';
-import { queryKeyBalance, queryNewApiSystemBalance, queryPackyTokenUsage } from '../src/server/balance.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { fetchHttpModels, parseAgyModelsOutput, parseOpencodeModelsOutput } from '../src/server/catalog.mjs';
-import { extractPackyCatalogSummary } from '../src/server/packycode.mjs';
-import { decodeSkillFrontmatterDescription } from '../src/server/triggers.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { parseSafeHttpUrl, SchedulerStore } from '#agy/store.mjs';
+import { queryKeyBalance, queryNewApiSystemBalance, queryPackyTokenUsage } from '#core/balance.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { fetchHttpModels, parseAgyModelsOutput, parseOpencodeModelsOutput } from '#core/catalog.mjs';
+import { extractPackyCatalogSummary } from '#core/packycode.mjs';
+import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
 import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

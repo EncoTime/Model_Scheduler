@@ -5,16 +5,16 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { fetchHttpModels } from '../src/server/catalog.mjs';
-import { parseClaudeOutput, runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { runOpencodeTask } from '../src/server/runners/opencode-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { hasMeaningfulErrorValue } from '../src/server/runners/base.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { fetchHttpModels } from '#core/catalog.mjs';
+import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { runOpencodeTask } from '#core/runners/opencode-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { hasMeaningfulErrorValue } from '#core/runners/base.mjs';
 import { formatQuotaWindowI18n, translateServerMessage } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

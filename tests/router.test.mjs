@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { AgyQuotaCache } from '../src/server/agy-quota.mjs';
+import { AgyQuotaCache } from '#core/agy-quota.mjs';
 import {
   DEFAULT_ENSEMBLE_QUORUM_GRACE_MS,
   ModelRouter,
@@ -18,9 +18,9 @@ import {
   normalizeWorkspaceKey,
   resolveRuntimeRunner,
   workspacesOverlap,
-} from '../src/server/router.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+} from '#core/router.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 
 test('router skips exhausted agy quota, fails over across payg keys, and respects preferredProvider override', async () => {
   const prevDepth = process.env.MODEL_SCHEDULER_DEPTH;

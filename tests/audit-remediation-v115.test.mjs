@@ -10,23 +10,23 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
 import {
   collectVersionManagerNodeBins,
   locateCliBinary,
   planCliInstall,
-} from '../src/server/cli-manager.mjs';
-import { MAX_CONTENT_HASH_FILES } from '../src/server/git-handoff.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { isValidLogDir, PluginLogger } from '../src/server/logger.mjs';
-import { runAgyTask, sweepStaleAgyTmp } from '../src/server/runners/agy-runner.mjs';
-import { resolveHostDataSurface, SchedulerStore } from '../src/server/store.mjs';
+} from '#core/cli-manager.mjs';
+import { MAX_CONTENT_HASH_FILES } from '#core/git-handoff.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { isValidLogDir, PluginLogger } from '#core/logger.mjs';
+import { runAgyTask, sweepStaleAgyTmp } from '#core/runners/agy-runner.mjs';
+import { resolveHostDataSurface, SchedulerStore } from '#agy/store.mjs';
 import {
   buildSkillDescription,
   MAX_SKILL_DESCRIPTION_LENGTH,
-} from '../src/server/triggers.mjs';
-import { PluginUpdater } from '../src/server/updater.mjs';
-import { createZipFromDirectory } from '../src/server/zip-util.mjs';
+} from '#agy/triggers.mjs';
+import { PluginUpdater } from '#agy/updater.mjs';
+import { createZipFromDirectory } from '#agy/zip-util.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -422,7 +422,8 @@ test('100% of server Chinese messages translate in non-Chinese UI, THIRD_PARTY_N
       else if (ent.name.endsWith('.mjs')) serverFiles.push(p);
     }
   };
-  await walk(join(rootDir, 'src', 'server'));
+  await walk(join(rootDir, 'packages', 'core', 'src'));
+  await walk(join(rootDir, 'adapters', 'agy', 'src'));
 
   const zhLiteralRe = /(['"`])([^'"`\r\n]*[\u4e00-\u9fff][^'"`\r\n]*)\1/gu;
   const untranslated = [];

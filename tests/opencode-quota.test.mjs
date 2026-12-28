@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
 import {
   fetchOpencodeGoUsage,
   fetchOpencodeModelEfforts,
@@ -12,7 +12,7 @@ import {
   OpencodeQuotaCache,
   OPENCODE_GO_USAGE_URL,
   parseOpencodeUsageJson,
-} from '../src/server/opencode-quota.mjs';
+} from '#core/opencode-quota.mjs';
 
 test('OpenCode Go /v1/usage parser, HTTP client, TTL cache, and disk persistence', async () => {
   const parsed = parseOpencodeUsageJson({

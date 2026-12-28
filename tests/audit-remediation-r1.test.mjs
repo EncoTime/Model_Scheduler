@@ -6,17 +6,17 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { parseAgyModelsOutput } from '../src/server/catalog.mjs';
-import { CliManager, compareSemver } from '../src/server/cli-manager.mjs';
-import { classifyFailure } from '../src/server/failures.mjs';
-import { buildHandoffPromptSection, computeGitChangesSinceBaseline } from '../src/server/git-handoff.mjs';
-import { isValidLogDir } from '../src/server/logger.mjs';
-import { containsSecretFragment, createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
-import { ModelRouter } from '../src/server/router.mjs';
-import { runOpencodeTask, resolveOpencodeModelArg } from '../src/server/runners/opencode-runner.mjs';
-import { countEligibleStageModels, SchedulerStore } from '../src/server/store.mjs';
-import { PluginUpdater, checkGithubRelease } from '../src/server/updater.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { parseAgyModelsOutput } from '#core/catalog.mjs';
+import { CliManager, compareSemver } from '#core/cli-manager.mjs';
+import { classifyFailure } from '#core/failures.mjs';
+import { buildHandoffPromptSection, computeGitChangesSinceBaseline } from '#core/git-handoff.mjs';
+import { isValidLogDir } from '#core/logger.mjs';
+import { containsSecretFragment, createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import { ModelRouter } from '#core/router.mjs';
+import { runOpencodeTask, resolveOpencodeModelArg } from '#core/runners/opencode-runner.mjs';
+import { countEligibleStageModels, SchedulerStore } from '#agy/store.mjs';
+import { PluginUpdater, checkGithubRelease } from '#agy/updater.mjs';
 import { formatFailureKindI18n, translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 

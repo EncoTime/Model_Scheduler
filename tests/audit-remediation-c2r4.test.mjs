@@ -5,20 +5,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { fetchHttpModels, parseAgyModelsOutput } from '../src/server/catalog.mjs';
-import { isValidLogDir } from '../src/server/logger.mjs';
+import { fetchHttpModels, parseAgyModelsOutput } from '#core/catalog.mjs';
+import { isValidLogDir } from '#core/logger.mjs';
 import {
   containsSecretFragment,
   createDeltaRedactor,
   redactSecrets,
   SECRET_FRAGMENT_RE,
-} from '../src/server/redactor.mjs';
-import { runAgyTask } from '../src/server/runners/agy-runner.mjs';
-import { parseClaudeOutput, runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseDshOutput, runDshTask } from '../src/server/runners/dsh-runner.mjs';
-import { extractOpencodeOutput, runOpencodeTask } from '../src/server/runners/opencode-runner.mjs';
-import { createZipBuffer, extractZipBuffer } from '../src/server/zip-util.mjs';
+} from '#core/redactor.mjs';
+import { runAgyTask } from '#core/runners/agy-runner.mjs';
+import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseDshOutput, runDshTask } from '#core/runners/dsh-runner.mjs';
+import { extractOpencodeOutput, runOpencodeTask } from '#core/runners/opencode-runner.mjs';
+import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
 function streamChunks(chunks) {

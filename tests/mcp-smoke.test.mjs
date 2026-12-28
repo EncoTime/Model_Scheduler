@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { createSchedulerServer, PLUGIN_VERSION } from '../src/server/index.mjs';
+import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bundledServer = join(rootDir, 'dist', 'plugin', 'server', 'index.mjs');

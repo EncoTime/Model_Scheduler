@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor, redactSecrets, redactWithVariants } from '../src/server/redactor.mjs';
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { extractSemver } from '../src/server/cli-manager.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { parseClaudeOutput } from '../src/server/runners/claude-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
+import { createDeltaRedactor, redactSecrets, redactWithVariants } from '#core/redactor.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { extractSemver } from '#core/cli-manager.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

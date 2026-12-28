@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { containsSecretFragment, createDeltaRedactor, maskKey, redactSecrets } from '../src/server/redactor.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { containsSecretFragment, createDeltaRedactor, maskKey, redactSecrets } from '#core/redactor.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 
 test('maskKey hides middle characters cleanly', () => {
   assert.equal(maskKey('sk-1234567890abcdef'), 'sk-***cdef');

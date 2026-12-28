@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { isValidLogDir, PluginLogger } from '../src/server/logger.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { isValidLogDir, PluginLogger } from '#core/logger.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 
 test('PluginLogger filters by level, redacts secrets, rotates/prunes files older than retentionHours, and supports category filtering', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ms-logger-test-'));

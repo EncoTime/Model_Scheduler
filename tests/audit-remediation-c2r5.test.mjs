@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { fetchHttpModels, parseAgyModelsOutput } from '../src/server/catalog.mjs';
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { parseClaudeOutput, runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseDshOutput, runDshTask } from '../src/server/runners/dsh-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
+import { fetchHttpModels, parseAgyModelsOutput } from '#core/catalog.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseDshOutput, runDshTask } from '#core/runners/dsh-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 

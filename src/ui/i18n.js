@@ -11,7 +11,7 @@ import {
   parseLocaleTag,
   pickFirstValidLocale,
   resolveUiLanguageFromLocale,
-} from '../shared/locale.mjs';
+} from '#core/shared/locale.mjs';
 import localeMeta from './locales/index.json' with { type: 'json' };
 import en from './locales/en.json' with { type: 'json' };
 import ja from './locales/ja.json' with { type: 'json' };

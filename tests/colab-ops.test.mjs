@@ -25,8 +25,8 @@ import {
   validateColabRemotePath,
   validateColabSessionName,
   validateColabStopTarget,
-} from '../src/server/colab-ops.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
+} from '#core/colab-ops.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 test('colab-ops validators enforce safe session names, endpoints, and remote paths', () => {

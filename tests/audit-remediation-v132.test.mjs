@@ -4,20 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ProviderBalanceCache, queryKeyBalance, queryNewApiSystemBalance } from '../src/server/balance.mjs';
-import { validateConfiguredCliPath } from '../src/server/cli-manager.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { isValidLogDir } from '../src/server/logger.mjs';
+import { ProviderBalanceCache, queryKeyBalance, queryNewApiSystemBalance } from '#core/balance.mjs';
+import { validateConfiguredCliPath } from '#core/cli-manager.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
+import { isValidLogDir } from '#core/logger.mjs';
 import {
   extractPackyCatalogSummary,
   getPackyGroupCompliance,
   isPackyCodeProvider,
   isPackyConsoleUrl,
-} from '../src/server/packycode.mjs';
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
-import { resolveRuntimeRunner } from '../src/server/router.mjs';
-import { quoteCmdArg } from '../src/server/runners/base.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+} from '#core/packycode.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import { resolveRuntimeRunner } from '#core/router.mjs';
+import { quoteCmdArg } from '#core/runners/base.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 
 // ---- P0 Tests ----
 
@@ -273,15 +273,15 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { classifyFailure, FAILURE_KINDS } from '../src/server/failures.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { fetchWithRetry } from '../src/server/net-retry.mjs';
+import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { fetchWithRetry } from '#core/net-retry.mjs';
 import {
   filterGitChangesByTargetFiles,
   ModelRouter,
   normalizeTargetFiles,
   normalizeWorkspaceKey,
-} from '../src/server/router.mjs';
+} from '#core/router.mjs';
 
 test('P1-A: active-run lock blocks app_cli_set_path/uninstall/apply_update and skips config.json write in app_fetch_models/app_test_key', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ms-p1a-lock-'));
@@ -528,11 +528,11 @@ test('P1-A (M4, M5, M6, M7, M8): failures ordering & explicit aborted=false, non
 
 // ---- P1-B Tests (Runners) ----
 
-import { runAgyTask } from '../src/server/runners/agy-runner.mjs';
-import { buildIsolatedRunnerEnv, nextRecursionDepth, runChildProcess } from '../src/server/runners/base.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { applyThinkingParams, buildGeminiRequest, runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
+import { runAgyTask } from '#core/runners/agy-runner.mjs';
+import { buildIsolatedRunnerEnv, nextRecursionDepth, runChildProcess } from '#core/runners/base.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { applyThinkingParams, buildGeminiRequest, runHttpTask } from '#core/runners/http-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
 
 test('P1-B (base.mjs): nextRecursionDepth handles malformed env, isolated env strips extended third-party keys, throwing onProgress is safe', async () => {
   assert.equal(nextRecursionDepth({ MODEL_SCHEDULER_DEPTH: 'abc' }), '1');
@@ -784,19 +784,19 @@ console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', respo
 
 // ---- P1-C Tests (CLI Manager, Store, Catalog, Logger, Balance/Quotas, Updater, Zip) ----
 
-import { AgyQuotaCache, matchQuotaGroup, parseAgyUsageJson } from '../src/server/agy-quota.mjs';
-import { fetchHttpModels } from '../src/server/catalog.mjs';
+import { AgyQuotaCache, matchQuotaGroup, parseAgyUsageJson } from '#core/agy-quota.mjs';
+import { fetchHttpModels } from '#core/catalog.mjs';
 import {
   checkDshNodeVersionWarning,
   extractSemver,
   planCliInstall,
   resolveNpmExecution,
-} from '../src/server/cli-manager.mjs';
-import { normalizeLoggingConfig, PluginLogger } from '../src/server/logger.mjs';
-import { OpencodeQuotaCache } from '../src/server/opencode-quota.mjs';
-import { normalizeMaxParallel } from '../src/server/store.mjs';
-import { isAllowedGithubUrl, parseGithubRepo, PluginUpdater } from '../src/server/updater.mjs';
-import { createZipBuffer, extractZipBuffer } from '../src/server/zip-util.mjs';
+} from '#core/cli-manager.mjs';
+import { normalizeLoggingConfig, PluginLogger } from '#core/logger.mjs';
+import { OpencodeQuotaCache } from '#core/opencode-quota.mjs';
+import { normalizeMaxParallel } from '#agy/store.mjs';
+import { isAllowedGithubUrl, parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
+import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
 
 test('P1-C (cli-manager): resolveNpmExecution uses sibling node, planCliInstall protects custom agy, dsh warns on Node 23.x, extractSemver trims trailing dot', async () => {
   assert.equal(extractSemver('v1.2.3-beta.'), '1.2.3-beta');

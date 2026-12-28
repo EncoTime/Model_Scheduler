@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ModelRouter, extractTaskTitle, extractWorkspaceName, sanitizeConversationId } from '../src/server/router.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { ModelRouter, extractTaskTitle, extractWorkspaceName, sanitizeConversationId } from '#core/router.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import { PAIRING_WINDOW_MS, groupRunsIntoSessions, groupRunsIntoTasks } from '../src/ui/run-groups.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 

@@ -7,11 +7,11 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { validateConfiguredCliPath } from '../src/server/cli-manager.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { isValidLogDir } from '../src/server/logger.mjs';
-import { containsSecretFragment } from '../src/server/redactor.mjs';
+import { validateConfiguredCliPath } from '#core/cli-manager.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { isValidLogDir } from '#core/logger.mjs';
+import { containsSecretFragment } from '#core/redactor.mjs';
 import {
   computeKeyOutcomeCounts,
   countEligibleStageModels,
@@ -28,8 +28,8 @@ import {
   SchedulerStore,
   VALID_IMPLEMENT_MODES,
   VALID_PLAN_MODES,
-} from '../src/server/store.mjs';
-import { validateTriggerPhrase } from '../src/server/triggers.mjs';
+} from '#agy/store.mjs';
+import { validateTriggerPhrase } from '#agy/triggers.mjs';
 
 test('default config contains only Antigravity with empty defaultModel and supports dynamic templates + unique names', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ms-dyn-test-'));
@@ -2048,7 +2048,7 @@ test('3rd-pass store & MCP fixes: immutable templateId/subscription cli, validat
 
 test('Round 1 server & MCP Apps contracts: resource _meta.ui, cachedUiHtml size invalidation, quota refreshError, and uncached homebrewAvailable', async () => {
   const { writeFile, utimes } = await import('node:fs/promises');
-  const { CliManager } = await import('../src/server/cli-manager.mjs');
+  const { CliManager } = await import('#core/cli-manager.mjs');
   const dir = await mkdtemp(join(tmpdir(), 'ms-store-r1-'));
   const prevNoSync = process.env.MODEL_SCHEDULER_NO_SKILL_SYNC;
   process.env.MODEL_SCHEDULER_NO_SKILL_SYNC = '1';
@@ -2195,7 +2195,7 @@ test('Round 3 MCP & store guards: pre-aborted signal, blank task/spec, UNC works
 });
 
 test('Round 5 store fixes: SSRF/userinfo/control URL blocks, OpenCode single-subscription, null secret key sanitize, corrupt repair, cooldown/penalizeKey, and agy collision guard', async () => {
-  const { parseSafeHttpUrl, resolveHostDataSurface, resolveSlotCooldownModelKey } = await import('../src/server/store.mjs');
+  const { parseSafeHttpUrl, resolveHostDataSurface, resolveSlotCooldownModelKey } = await import('#agy/store.mjs');
   const dir = await mkdtemp(join(tmpdir(), 'ms-store-r5-'));
   try {
     // 1. SSRF / userinfo / control chars

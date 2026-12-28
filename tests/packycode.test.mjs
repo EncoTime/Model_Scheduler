@@ -6,9 +6,9 @@ import test from 'node:test';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { ProviderBalanceCache, queryNewApiSystemBalance } from '../src/server/balance.mjs';
-import { classifyFailure, FAILURE_KINDS } from '../src/server/failures.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
+import { ProviderBalanceCache, queryNewApiSystemBalance } from '#core/balance.mjs';
+import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
 import {
   buildPackyOpencodeProviderOptions,
   clearPackyPricingCache,
@@ -18,11 +18,11 @@ import {
   getPackyGroupCompliance,
   isPackyCodeProvider,
   isPackyConsoleUrl,
-} from '../src/server/packycode.mjs';
-import { findProviderTemplate } from '../src/server/provider-templates.mjs';
-import { ModelRouter, resolveRuntimeRunner } from '../src/server/router.mjs';
-import { buildIsolatedRunnerEnv } from '../src/server/runners/base.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+} from '#core/packycode.mjs';
+import { findProviderTemplate } from '#core/provider-templates.mjs';
+import { ModelRouter, resolveRuntimeRunner } from '#core/router.mjs';
+import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 
 test('P0-1: PackyCode restricted groups (cc / codex / codex-sale) strictly block direct HTTP fallback', async () => {
   const missingCliManager = {

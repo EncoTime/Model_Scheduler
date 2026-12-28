@@ -5,22 +5,22 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { fetchHttpModels } from '../src/server/catalog.mjs';
-import { fetchOpencodeGoUsage } from '../src/server/opencode-quota.mjs';
-import { clearPackyPricingCache, fetchPackyPricingCatalog } from '../src/server/packycode.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { fetchHttpModels } from '#core/catalog.mjs';
+import { fetchOpencodeGoUsage } from '#core/opencode-quota.mjs';
+import { clearPackyPricingCache, fetchPackyPricingCatalog } from '#core/packycode.mjs';
 import {
   extractDeepErrorCode,
   extractDeepErrorStatus,
   extractErrorArrayText,
-} from '../src/server/runners/base.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { buildDshPatchYaml, parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { parseClaudeOutput, runClaudeTask } from '../src/server/runners/claude-runner.mjs';
+} from '#core/runners/base.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { buildDshPatchYaml, parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { parseClaudeOutput, runClaudeTask } from '#core/runners/claude-runner.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

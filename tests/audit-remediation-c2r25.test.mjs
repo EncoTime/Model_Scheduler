@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { queryKeyBalance, resolveBalanceRequestTarget } from '../src/server/balance.mjs';
-import { extractDeepErrorMessage } from '../src/server/runners/base.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { buildDshPatchYaml, parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { queryKeyBalance, resolveBalanceRequestTarget } from '#core/balance.mjs';
+import { extractDeepErrorMessage } from '#core/runners/base.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { buildDshPatchYaml, parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');

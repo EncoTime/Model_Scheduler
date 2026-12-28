@@ -5,18 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { matchQuotaGroup } from '../src/server/agy-quota.mjs';
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { fetchHttpModels, normalizeBaseUrl } from '../src/server/catalog.mjs';
-import { CLI_SPECS, planCliInstall, planCliUninstall } from '../src/server/cli-manager.mjs';
-import { OpencodeModelEffortsCache } from '../src/server/opencode-quota.mjs';
-import { findProviderTemplate, PROVIDER_TEMPLATES, resolveTemplateDefaultBaseUrl } from '../src/server/provider-templates.mjs';
-import { runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { runCodexTask } from '../src/server/runners/codex-runner.mjs';
-import { buildDshPatchYaml, mapEffortToDsh, runDshTask, sweepStaleDshTmp } from '../src/server/runners/dsh-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { resolveOpencodeModelArg, runOpencodeTask } from '../src/server/runners/opencode-runner.mjs';
-import { OFFICIAL_BASE_URLS, parseSafeHttpUrl, SchedulerStore } from '../src/server/store.mjs';
+import { matchQuotaGroup } from '#core/agy-quota.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { fetchHttpModels, normalizeBaseUrl } from '#core/catalog.mjs';
+import { CLI_SPECS, planCliInstall, planCliUninstall } from '#core/cli-manager.mjs';
+import { OpencodeModelEffortsCache } from '#core/opencode-quota.mjs';
+import { findProviderTemplate, PROVIDER_TEMPLATES, resolveTemplateDefaultBaseUrl } from '#core/provider-templates.mjs';
+import { runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { runCodexTask } from '#core/runners/codex-runner.mjs';
+import { buildDshPatchYaml, mapEffortToDsh, runDshTask, sweepStaleDshTmp } from '#core/runners/dsh-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { resolveOpencodeModelArg, runOpencodeTask } from '#core/runners/opencode-runner.mjs';
+import { OFFICIAL_BASE_URLS, parseSafeHttpUrl, SchedulerStore } from '#agy/store.mjs';
 
 test('dsh-runner: maps effort, isolates DSH_HOME, writes --patch overlay disabling session-title-llm, and sweeps stale dirs', async () => {
   assert.deepEqual(mapEffortToDsh('none'), { reasoningEffort: 'off', thinking: 'disabled' });
@@ -814,7 +814,7 @@ test('Batch 2 dsh-runner: buildDshPatchYaml emits maxTokens: 65536 for non-deeps
 });
 
 test('Round 5 provider-templates fixes: minimax-token-plan responses mapping, deep-freeze, and case-insensitive lookup', async () => {
-  const { PROVIDER_TEMPLATES, resolveTemplateDefaultBaseUrl } = await import('../src/server/provider-templates.mjs');
+  const { PROVIDER_TEMPLATES, resolveTemplateDefaultBaseUrl } = await import('#core/provider-templates.mjs');
   assert.equal(resolveTemplateDefaultBaseUrl(findProviderTemplate('minimax-token-plan'), 'responses'), 'https://api.minimaxi.com/v1');
   assert.equal(resolveTemplateDefaultBaseUrl(findProviderTemplate('minimax-token-plan-global'), 'responses'), 'https://api.minimax.io/v1');
   assert.equal(Object.isFrozen(PROVIDER_TEMPLATES[0]), true);
@@ -823,7 +823,7 @@ test('Round 5 provider-templates fixes: minimax-token-plan responses mapping, de
 });
 
 test('Round 7 http-runner compliance: fail-closed SSRF/empty Gemini modelId, Input should be & Budget 0 retries, thinking filter, refusal HTTP_200_TERMINAL, and >8MiB CLIENT_ERROR', async () => {
-  const { classifyFailure, FAILURE_KINDS } = await import('../src/server/failures.mjs');
+  const { classifyFailure, FAILURE_KINDS } = await import('#core/failures.mjs');
   let called = false;
   const badUrlRes = await runHttpTask({
     baseUrl: 'http://169.254.169.254/latest/meta-data',

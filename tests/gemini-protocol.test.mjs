@@ -4,22 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { fetchHttpModels, normalizeBaseUrl } from '../src/server/catalog.mjs';
+import { fetchHttpModels, normalizeBaseUrl } from '#core/catalog.mjs';
 import {
   extractPackyCatalogSummary,
   getPackyGroupCompliance,
   mapPackyEndpointsToWireApis,
   PACKYCODE_GROUP_DEFAULTS,
-} from '../src/server/packycode.mjs';
-import { findProviderTemplate, PROVIDER_TEMPLATES, WIRE_API_OPTIONS } from '../src/server/provider-templates.mjs';
-import { getPreferredCliCandidates, resolveRuntimeRunner } from '../src/server/router.mjs';
+} from '#core/packycode.mjs';
+import { findProviderTemplate, PROVIDER_TEMPLATES, WIRE_API_OPTIONS } from '#core/provider-templates.mjs';
+import { getPreferredCliCandidates, resolveRuntimeRunner } from '#core/router.mjs';
 import {
   buildGeminiRequest,
   isChatProtocolUnsupportedForGemini,
   resolveGeminiFallbackBaseUrl,
   runHttpTask,
-} from '../src/server/runners/http-runner.mjs';
-import { getEffectiveBaseUrl, SchedulerStore } from '../src/server/store.mjs';
+} from '#core/runners/http-runner.mjs';
+import { getEffectiveBaseUrl, SchedulerStore } from '#agy/store.mjs';
 
 const GEMINI_NATIVE_BASE = 'https://generativelanguage.googleapis.com';
 const GEMINI_OPENAI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';

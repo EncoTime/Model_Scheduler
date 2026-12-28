@@ -11,14 +11,14 @@ import {
   normalizeBaseUrl,
   parseAgyModelsOutput,
   parseOpencodeModelsOutput,
-} from '../src/server/catalog.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
+} from '#core/catalog.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
 import {
   buildHandoffPromptSection,
   captureGitBaseline,
   computeGitChangesSinceBaseline,
   parsePorcelainZ,
-} from '../src/server/git-handoff.mjs';
+} from '#core/git-handoff.mjs';
 
 const execFileAsync = promisify(execFile);
 

@@ -21,7 +21,7 @@ import {
   resolveNpmExecution,
   resolveNpmRunner,
   validateConfiguredCliPath,
-} from '../src/server/cli-manager.mjs';
+} from '#core/cli-manager.mjs';
 
 let _canCreateFileSymlink = null;
 async function canCreateFileSymlink() {

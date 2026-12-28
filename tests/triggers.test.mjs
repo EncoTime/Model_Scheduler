@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { buildDiagnosticsReport } from '#agy/diagnostics.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import {
   DEFAULT_TRIGGER_ID,
   DEFAULT_TRIGGER_PHRASE,
@@ -23,7 +23,7 @@ import {
   skillFrontmatterIncludesPhrase,
   syncSkillTriggers,
   validateTriggerPhrase,
-} from '../src/server/triggers.mjs';
+} from '#agy/triggers.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -3102,7 +3102,7 @@ test('round 9 fixes: static SKILL.md parity, inter-agent SYSTEM_MESSAGE, strict 
       createDefaultTriggers(),
     );
     assert.equal((bodylessUpdated.match(/^---$/gm) || []).length, 2);
-    const norm = (await import('../src/server/triggers.mjs')).normalizeTriggers([
+    const norm = (await import('#agy/triggers.mjs')).normalizeTriggers([
       { id: 'dup', phrase: 'alpha', enabled: true },
       { id: 'dup', phrase: 'beta', enabled: true },
     ]);

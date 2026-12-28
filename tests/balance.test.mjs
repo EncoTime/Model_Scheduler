@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ProviderBalanceCache, queryKeyBalance, queryPackyTokenUsage } from '../src/server/balance.mjs';
-import { findProviderTemplate } from '../src/server/provider-templates.mjs';
+import { ProviderBalanceCache, queryKeyBalance, queryPackyTokenUsage } from '#core/balance.mjs';
+import { findProviderTemplate } from '#core/provider-templates.mjs';
 
 test('PackyCode template is registered with https://cf.api.fan default Base URL', () => {
   const tpl = findProviderTemplate('packycode');

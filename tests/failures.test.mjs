@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { classifyFailure, FAILURE_KINDS, parseResetTimeIso, parseRetryAfterMs } from '../src/server/failures.mjs';
+import { classifyFailure, FAILURE_KINDS, parseResetTimeIso, parseRetryAfterMs } from '#core/failures.mjs';
 
 test('400 / model_not_found and HTTP 404 route not found are client_error (never cli_missing)', () => {
   const res = classifyFailure({ status: 400, message: 'invalid_request_error: model_not_found' });

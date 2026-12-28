@@ -5,23 +5,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { parseAgyModelsOutput, verifyAuthenticatedKeyEndpoint } from '../src/server/catalog.mjs';
-import { extractSemver } from '../src/server/cli-manager.mjs';
-import { isValidLogDir } from '../src/server/logger.mjs';
-import { fetchWithRetry } from '../src/server/net-retry.mjs';
+import { parseAgyModelsOutput, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
+import { extractSemver } from '#core/cli-manager.mjs';
+import { isValidLogDir } from '#core/logger.mjs';
+import { fetchWithRetry } from '#core/net-retry.mjs';
 import {
   containsSecretFragment,
   createDeltaRedactor,
   redactSecrets,
   safeShortMessage,
   sliceUtf16Safe,
-} from '../src/server/redactor.mjs';
-import { extractTaskTitle, extractWorkspaceName, ModelRouter, sanitizeConversationId } from '../src/server/router.mjs';
-import { killProcessTree, runChildProcess } from '../src/server/runners/base.mjs';
-import { parseClaudeOutput } from '../src/server/runners/claude-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { decodeSkillFrontmatterDescription, rewriteSkillFrontmatter } from '../src/server/triggers.mjs';
-import { PluginUpdater } from '../src/server/updater.mjs';
+} from '#core/redactor.mjs';
+import { extractTaskTitle, extractWorkspaceName, ModelRouter, sanitizeConversationId } from '#core/router.mjs';
+import { killProcessTree, runChildProcess } from '#core/runners/base.mjs';
+import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { decodeSkillFrontmatterDescription, rewriteSkillFrontmatter } from '#agy/triggers.mjs';
+import { PluginUpdater } from '#agy/updater.mjs';
 import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
@@ -422,7 +422,7 @@ test('C2-R1 router P1-2 & base P1-3: _runRace draining-slot registration during 
       [
         '--input-type=module',
         '-e',
-        `import { killProcessTree } from './src/server/runners/base.mjs'; await killProcessTree(${child.pid}); console.log('KILLED');`,
+        `import { killProcessTree } from './packages/core/src/runners/base.mjs'; await killProcessTree(${child.pid}); console.log('KILLED');`,
       ],
       { encoding: 'utf8', timeout: 5000 },
     );

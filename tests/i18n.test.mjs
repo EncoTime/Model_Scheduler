@@ -11,7 +11,7 @@ import {
   VALID_UI_LANGUAGE_PREFS,
   parseLocaleTag,
   resolveUiLanguageFromLocale,
-} from '../src/server/store.mjs';
+} from '#agy/store.mjs';
 import {
   getHtmlLang,
   getLocalizedLanguageName,

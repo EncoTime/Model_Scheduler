@@ -7,22 +7,22 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
 import {
   CLI_SPECS,
   CliManager,
   fetchPyPiLatestVersion,
   planCliInstall,
   planCliUninstall,
-} from '../src/server/cli-manager.mjs';
+} from '#core/cli-manager.mjs';
 import {
   ColabQuotaCache,
   fetchColabUsageFromCli,
   parseColabUsageOutput,
-} from '../src/server/colab-quota.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { createSchedulerServer, PLUGIN_VERSION } from '../src/server/index.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+} from '#core/colab-quota.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
+import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import { t, translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 

@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
-import { CliManager, planCliInstall } from '../src/server/cli-manager.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { PluginLogger } from '../src/server/logger.mjs';
-import { buildIsolatedRunnerEnv } from '../src/server/runners/base.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
+import { CliManager, planCliInstall } from '#core/cli-manager.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { PluginLogger } from '#core/logger.mjs';
+import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -237,7 +237,7 @@ test('P2: Third-party runner env strips Bedrock/Vertex/Foundry/OpenAI org vars a
     assert.equal(isolated[forbidden], undefined, `${forbidden} must be stripped from third-party runner env`);
   }
 
-  const baseSrc = await readFile(join(rootDir, 'src', 'server', 'runners', 'base.mjs'), 'utf8');
+  const baseSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'runners', 'base.mjs'), 'utf8');
   assert.ok(baseSrc.includes("'/d', '/s', '/v:off', '/c'"), 'Windows cmd.exe invocation must pass /v:off');
 });
 
@@ -308,7 +308,7 @@ test('F-03, F-04, F-06 & UI/Notices consistency checks', async () => {
     'THIRD_PARTY_NOTICES.md must reflect MIT / Apache-2.0 transition license for ext-apps',
   );
 
-  const updaterSrc = await readFile(join(rootDir, 'src', 'server', 'updater.mjs'), 'utf8');
+  const updaterSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'updater.mjs'), 'utf8');
   assert.equal(updaterSrc.includes('Customizations'), false, 'updater.mjs must use current Plugins UI terminology');
   for (const lang of ['zh', 'en', 'ko', 'ja', 'ru', 'la']) {
     const loc = await readFile(join(rootDir, 'src', 'ui', 'locales', `${lang}.json`), 'utf8');

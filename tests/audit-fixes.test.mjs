@@ -14,22 +14,22 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import { syncDeployedTriggers } from '../scripts/build.mjs';
-import { AgyQuotaCache, parseAgyUsageJson } from '../src/server/agy-quota.mjs';
-import { CliManager, compareSemver, locateCliBinary } from '../src/server/cli-manager.mjs';
+import { AgyQuotaCache, parseAgyUsageJson } from '#core/agy-quota.mjs';
+import { CliManager, compareSemver, locateCliBinary } from '#core/cli-manager.mjs';
 import {
   captureGitBaseline,
   computeGitChangesSinceBaseline,
   parsePorcelainZ,
-} from '../src/server/git-handoff.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { PluginLogger } from '../src/server/logger.mjs';
-import { ModelRouter } from '../src/server/router.mjs';
-import { buildAgyIsolatedEnv } from '../src/server/runners/base.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { syncSkillTriggers } from '../src/server/triggers.mjs';
-import { PluginUpdater } from '../src/server/updater.mjs';
-import { createZipBuffer } from '../src/server/zip-util.mjs';
+} from '#core/git-handoff.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { PluginLogger } from '#core/logger.mjs';
+import { ModelRouter } from '#core/router.mjs';
+import { buildAgyIsolatedEnv } from '#core/runners/base.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { syncSkillTriggers } from '#agy/triggers.mjs';
+import { PluginUpdater } from '#agy/updater.mjs';
+import { createZipBuffer } from '#agy/zip-util.mjs';
 
 const execFileAsync = promisify(execFile);
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');

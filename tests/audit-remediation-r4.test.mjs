@@ -6,11 +6,11 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { checkGithubRelease, PluginUpdater } from '../src/server/updater.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { checkGithubRelease, PluginUpdater } from '#agy/updater.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');

@@ -11,7 +11,7 @@ import {
   DEFAULT_MAX_ZIP_TOTAL_BYTES,
   extractZipBuffer,
   extractZipFile,
-} from '../src/server/zip-util.mjs';
+} from '#agy/zip-util.mjs';
 
 test('zip-util round-trips directories with nested & Unicode files cleanly', async () => {
   const work = await mkdtemp(join(tmpdir(), 'ms-zip-test-'));

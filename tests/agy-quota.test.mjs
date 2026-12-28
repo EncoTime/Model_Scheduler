@@ -9,7 +9,7 @@ import {
   matchQuotaGroup,
   parseAgyUsageDetails,
   parseAgyUsageJson,
-} from '../src/server/agy-quota.mjs';
+} from '#core/agy-quota.mjs';
 
 test('parseAgyUsageJson parses quota buckets and evaluates reserve gate accurately', () => {
   const sample = JSON.stringify({

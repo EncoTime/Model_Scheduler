@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
 
 function streamChunks(chunks, secrets = []) {
   const r = createDeltaRedactor(secrets);

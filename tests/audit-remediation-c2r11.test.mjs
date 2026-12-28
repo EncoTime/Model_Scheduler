@@ -5,24 +5,24 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import {
   queryKeyBalance,
   queryNewApiSystemBalance,
   queryPackyTokenUsage,
-} from '../src/server/balance.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { buildIsolatedRunnerEnv } from '../src/server/runners/base.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { parseAgyModelsOutput, parseOpencodeModelsOutput } from '../src/server/catalog.mjs';
-import { matchQuotaGroup } from '../src/server/agy-quota.mjs';
-import { parseOpencodeUsageJson } from '../src/server/opencode-quota.mjs';
-import { extractPackyCatalogSummary } from '../src/server/packycode.mjs';
-import { decodeSkillFrontmatterDescription } from '../src/server/triggers.mjs';
+} from '#core/balance.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { parseAgyModelsOutput, parseOpencodeModelsOutput } from '#core/catalog.mjs';
+import { matchQuotaGroup } from '#core/agy-quota.mjs';
+import { parseOpencodeUsageJson } from '#core/opencode-quota.mjs';
+import { extractPackyCatalogSummary } from '#core/packycode.mjs';
+import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
 import { formatQuotaWindowI18n, getLocalizedLanguageName } from '../src/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 

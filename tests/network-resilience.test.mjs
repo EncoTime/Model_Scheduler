@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { fetchHttpModels } from '../src/server/catalog.mjs';
-import { classifyFailure, FAILURE_KINDS } from '../src/server/failures.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { fetchHttpModels } from '#core/catalog.mjs';
+import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
 import {
   abortableSleep,
   computeJitteredDelayMs,
@@ -16,12 +16,12 @@ import {
   formatNetworkError,
   isRetryableHttpStatus,
   isRetryableNetworkError,
-} from '../src/server/net-retry.mjs';
-import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '../src/server/opencode-quota.mjs';
-import { ModelRouter } from '../src/server/router.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { checkGithubRelease } from '../src/server/updater.mjs';
+} from '#core/net-retry.mjs';
+import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
+import { ModelRouter } from '#core/router.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { checkGithubRelease } from '#agy/updater.mjs';
 
 function resetSocket(req) {
   if (typeof req.socket?.resetAndDestroy === 'function') {

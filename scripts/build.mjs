@@ -20,9 +20,10 @@ import {
   createZipFromDirectory,
   DEFAULT_MAX_ZIP_ENTRIES,
   DEFAULT_MAX_ZIP_TOTAL_BYTES,
-} from '../src/server/zip-util.mjs';
-import { hasCustomTriggers, resolveOrchestratorYieldForMode, syncSkillTriggers } from '../src/server/triggers.mjs';
-import { copyTreeWithRetry, MAX_UPDATE_ARCHIVE_BYTES, pathsOverlap } from '../src/server/updater.mjs';
+} from '#agy/zip-util.mjs';
+import { hasCustomTriggers, resolveOrchestratorYieldForMode, syncSkillTriggers } from '#agy/triggers.mjs';
+import { copyTreeWithRetry, MAX_UPDATE_ARCHIVE_BYTES, pathsOverlap } from '#agy/updater.mjs';
+import { verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = join(rootDir, 'dist');
@@ -62,17 +63,19 @@ async function validateVersionParity() {
     throw new Error(`Invalid SemVer version in package.json: "${expected}"`);
   }
   const manifest = JSON.parse(await readFile(join(rootDir, 'plugin', 'plugin.json'), 'utf8'));
-  const serverSrc = await readFile(join(rootDir, 'src', 'server', 'index.mjs'), 'utf8');
-  const storeSrc = await readFile(join(rootDir, 'src', 'server', 'store.mjs'), 'utf8');
-  const diagSrc = await readFile(join(rootDir, 'src', 'server', 'diagnostics.mjs'), 'utf8');
+  const serverSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'index.mjs'), 'utf8');
+  const storeSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'store.mjs'), 'utf8');
+  const storeProfileSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'store-profile.mjs'), 'utf8');
+  const diagSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'diagnostics.mjs'), 'utf8');
   const uiHtml = await readFile(join(rootDir, 'src', 'ui', 'index.html'), 'utf8');
   const uiJs = await readFile(join(rootDir, 'src', 'ui', 'app.js'), 'utf8');
 
   const serverVer = /export const PLUGIN_VERSION = '([^']+)'/u.exec(serverSrc)?.[1] || '';
-  const storeExportVer = /exportSafeConfig\(pluginVersion = '([^']+)'\)/u.exec(storeSrc)?.[1] || '';
-  const storePluginVer = /pluginVersion: String\(pluginVersion \|\| '([^']+)'\)/u.exec(storeSrc)?.[1] || '';
-  const storeValidateVer = /_validateBackupPayload\(raw, currentPluginVersion = '([^']+)'\)/u.exec(storeSrc)?.[1] || '';
-  const storeImportVer = /async importSafeConfig\(raw, \{ currentPluginVersion = '([^']+)' \} = \{\}\)/u.exec(storeSrc)?.[1] || '';
+  const storeProfileVer = /defaultPluginVersion:\s*'([^']+)'/u.exec(storeProfileSrc)?.[1] || '';
+  const storeExportVer = /exportSafeConfig\(pluginVersion = DEFAULT_VERSION\)/u.test(storeSrc) ? storeProfileVer : (/exportSafeConfig\(pluginVersion = '([^']+)'\)/u.exec(storeSrc)?.[1] || '');
+  const storePluginVer = /pluginVersion: String\(pluginVersion \|\| DEFAULT_VERSION\)/u.test(storeSrc) ? storeProfileVer : (/pluginVersion: String\(pluginVersion \|\| '([^']+)'\)/u.exec(storeSrc)?.[1] || '');
+  const storeValidateVer = /_validateBackupPayload\(raw, currentPluginVersion = DEFAULT_VERSION\)/u.test(storeSrc) ? storeProfileVer : (/_validateBackupPayload\(raw, currentPluginVersion = '([^']+)'\)/u.exec(storeSrc)?.[1] || '');
+  const storeImportVer = /async importSafeConfig\(raw, \{ currentPluginVersion = DEFAULT_VERSION \} = \{\}\)/u.test(storeSrc) ? storeProfileVer : (/async importSafeConfig\(raw, \{ currentPluginVersion = '([^']+)' \} = \{\}\)/u.exec(storeSrc)?.[1] || '');
   const diagVer = /pluginVersion = '([^']+)'/u.exec(diagSrc)?.[1] || '';
   const htmlVer = /id="plugin-version">v([^<]+)</u.exec(uiHtml)?.[1] || '';
   const appVer = /new App\(\{\s*name:\s*'Model_Scheduler',\s*version:\s*'([^']+)'/u.exec(uiJs)?.[1] || '';
@@ -80,12 +83,13 @@ async function validateVersionParity() {
 
   const mismatches = [];
   if (manifest.version !== expected) mismatches.push(`plugin/plugin.json (${manifest.version})`);
-  if (serverVer !== expected) mismatches.push(`src/server/index.mjs (${serverVer})`);
-  if (storeExportVer !== expected) mismatches.push(`src/server/store.mjs:exportSafeConfig (${storeExportVer})`);
-  if (storePluginVer !== expected) mismatches.push(`src/server/store.mjs:pluginVersion (${storePluginVer})`);
-  if (storeValidateVer !== expected) mismatches.push(`src/server/store.mjs:_validateBackupPayload (${storeValidateVer})`);
-  if (storeImportVer !== expected) mismatches.push(`src/server/store.mjs:importSafeConfig (${storeImportVer})`);
-  if (diagVer !== expected) mismatches.push(`src/server/diagnostics.mjs (${diagVer})`);
+  if (serverVer !== expected) mismatches.push(`adapters/agy/src/index.mjs (${serverVer})`);
+  if (storeProfileVer !== expected) mismatches.push(`adapters/agy/src/store-profile.mjs (${storeProfileVer})`);
+  if (storeExportVer !== expected) mismatches.push(`packages/core/src/store.mjs:exportSafeConfig (${storeExportVer})`);
+  if (storePluginVer !== expected) mismatches.push(`packages/core/src/store.mjs:pluginVersion (${storePluginVer})`);
+  if (storeValidateVer !== expected) mismatches.push(`packages/core/src/store.mjs:_validateBackupPayload (${storeValidateVer})`);
+  if (storeImportVer !== expected) mismatches.push(`packages/core/src/store.mjs:importSafeConfig (${storeImportVer})`);
+  if (diagVer !== expected) mismatches.push(`packages/core/src/diagnostics.mjs (${diagVer})`);
   if (htmlVer !== expected) mismatches.push(`src/ui/index.html (${htmlVer})`);
   if (appVer !== expected) mismatches.push(`src/ui/app.js:App (${appVer})`);
   if (fallbackVer !== expected) mismatches.push(`src/ui/app.js:FALLBACK_VERSION (${fallbackVer})`);
@@ -171,7 +175,7 @@ async function buildServerBundle() {
   await mkdir(outServerDir, { recursive: true });
 
   await esbuild.build({
-    entryPoints: [join(rootDir, 'src', 'server', 'index.mjs')],
+    entryPoints: [join(rootDir, 'adapters', 'agy', 'src', 'index.mjs')],
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -192,7 +196,7 @@ async function buildColabDriveCliScript() {
   const outScriptsDir = join(distPluginDir, 'scripts');
   await mkdir(outScriptsDir, { recursive: true });
   await esbuild.build({
-    entryPoints: [join(rootDir, 'src', 'server', 'colab-drive-cli.mjs')],
+    entryPoints: [join(rootDir, 'adapters', 'agy', 'src', 'colab-drive-cli.mjs')],
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -381,8 +385,10 @@ async function main() {
     buildColabDriveCliScript(),
   ]);
 
+  const boundary = await verifyAgyBoundary({ distPluginDir });
   console.log(`Validated version -> v${version} (package.json / plugin.json / server / UI synced)`);
   console.log(`Validated locales -> ${localeStats.langCount} languages x ${localeStats.keyCount} keys (0 missing)`);
+  console.log(`Validated AGY boundary -> ${boundary.scannedFiles} files scanned (0 violations)`);
   console.log(`Built Model_Scheduler plugin bundle -> ${distPluginDir}`);
   console.log(`  UI single-file size: ${(uiBytes / 1024).toFixed(1)} KiB`);
 

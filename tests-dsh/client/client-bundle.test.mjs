@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import test from 'node:test';
+
+import { verifyLocales } from '#compliance/verify-locales.mjs';
+import { verifyStyleRules } from '#compliance/verify-style-rules.mjs';
+import { groupRunsIntoTasks } from '#dsh/client/run-groups.js';
+import { getCooldownRemainingMs } from '#dsh/client/refresh-cooldown.js';
+
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+test('6-locale dictionaries and DSH web-styling rules pass static checks', async () => {
+  const loc = await verifyLocales({ localesDir: join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales') });
+  assert.equal(loc.langCount, 6);
+  assert.ok(loc.keyCount > 500);
+  const style = await verifyStyleRules({ cssPath: join(rootDir, 'adapters', 'dsh', 'src', 'client', 'styles', 'console.css'), clientDir: join(rootDir, 'adapters', 'dsh', 'src', 'client') });
+  assert.equal(style.ok, true);
+});
+
+test('run-groups prefers sessionId and falls back to conversationId', () => {
+  const groups = groupRunsIntoTasks([
+    { id: 'r1', sessionId: 'sess-alpha', stage: 'plan', status: 'succeeded', hostProfile: 'desktop', startedAt: '2026-12-27T10:00:00.000Z', durationMs: 1200 },
+    { id: 'r2', conversationId: 'sess-alpha', stage: 'implement', status: 'succeeded', hostProfile: 'web', startedAt: '2026-12-27T10:01:00.000Z', durationMs: 3400 },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].totalRuns, 2);
+});
+
+test('refresh cooldown computes remaining time cleanly', () => {
+  const now = Date.now();
+  assert.ok(getCooldownRemainingMs(now + 5000, now) >= 4900);
+  assert.equal(getCooldownRemainingMs(now - 10, now), 0);
+});
+
+test('built lib/client.js conforms to DSH lazy-CJS ModuleLoader contract and registers all slots', async () => {
+  const bundle = await readFile(join(rootDir, 'dist', 'dsh', 'lib', 'client.js'), 'utf8');
+  let registered = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry) {
+          registered = entry;
+        },
+      },
+    },
+    globalThis: {},
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bundle, sandbox, { filename: 'lib/client.js' });
+
+  assert.ok(registered, 'ModuleLoader.load must be called');
+  assert.equal(registered.id, 'dsh-model-scheduler');
+  const meta = registered.meta();
+  const cssText = meta.stylesheets['console.css'].text();
+  assert.ok(cssText.includes('.ms-dsh-root'), 'compiled CSS must be exposed in meta.stylesheets');
+  assert.ok(cssText.includes('.ms-dsh-root .shell'), 'compiled CSS must include unified shell layout');
+
+  const mod = registered.factory((id) => {
+    if (id === 'react') {
+      return {
+        createElement: (type, props, ...children) => ({ type, props, children }),
+        useRef: (v) => ({ current: v }),
+        useEffect: () => {},
+      };
+    }
+    throw new Error(`Unexpected external require: ${id}`);
+  });
+
+  const slots = [];
+  const rightTabs = [];
+  const disposers = [];
+  const mockCtx = {
+    locale: {
+      register: () => () => {},
+      bind: () => (k) => k,
+    },
+    slots: {
+      inject: (_name, fn) => fn(),
+      register: (spec) => {
+        slots.push(spec);
+        return () => {};
+      },
+    },
+    get: (key) => {
+      if (key === 'sidebarRightTabs') {
+        return {
+          register: (def) => {
+            rightTabs.push(def);
+            return () => {};
+          },
+        };
+      }
+      return undefined;
+    },
+    effect: (fn) => {
+      const d = fn();
+      if (typeof d === 'function') disposers.push(d);
+    },
+  };
+
+  mod.apply(mockCtx);
+  assert.ok(slots.some((s) => s.name === 'sidebar.panellist' && s.id === 'model-scheduler'));
+  assert.ok(slots.some((s) => s.name === 'main' && s.key === 'model-scheduler'));
+  assert.ok(slots.some((s) => s.name === 'sidebar.right.pane.tab' && s.key === 'dsh-model-scheduler/console'));
+  assert.ok(slots.some((s) => s.name === 'plugins.bundle.config' && s.key === 'dsh-model-scheduler'));
+  assert.ok(slots.some((s) => s.name === 'tool.call.toolview' && s.key === 'run_detail_plan'));
+  assert.ok(slots.some((s) => s.name === 'tool.call.toolview' && s.key === 'run_code_implement'));
+  assert.equal(rightTabs.length, 1);
+  assert.equal(rightTabs[0].kind, 'model-scheduler');
+  for (const d of disposers) d();
+});

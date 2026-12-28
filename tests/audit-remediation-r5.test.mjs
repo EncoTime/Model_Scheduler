@@ -6,10 +6,10 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { PluginUpdater } from '../src/server/updater.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { PluginUpdater } from '#agy/updater.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hookScript = join(rootDir, 'plugin', 'scripts', 'trigger-hook.mjs');

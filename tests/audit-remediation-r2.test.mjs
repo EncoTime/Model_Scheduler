@@ -6,14 +6,14 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ProviderBalanceCache, queryKeyBalance } from '../src/server/balance.mjs';
-import { CliManager } from '../src/server/cli-manager.mjs';
-import { computeGitChangesSinceBaseline, captureGitBaseline } from '../src/server/git-handoff.mjs';
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { ModelRouter } from '../src/server/router.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { checkGithubRelease } from '../src/server/updater.mjs';
+import { ProviderBalanceCache, queryKeyBalance } from '#core/balance.mjs';
+import { CliManager } from '#core/cli-manager.mjs';
+import { computeGitChangesSinceBaseline, captureGitBaseline } from '#core/git-handoff.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { ModelRouter } from '#core/router.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { checkGithubRelease } from '#agy/updater.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -300,7 +300,7 @@ test('R2 P1-2: git-handoff filters brace renames cleanly and omits unfiltered su
     assert.ok(changes.diffStat.includes('src/a.js'), 'newly modified file stat line must be kept');
 
     // Verify exact brace-rename normalization (`{src => }/a.js` & `src/{sub => }/b.js`) in filter logic
-    const ghSrc = await readFile(join(rootDir, 'src', 'server', 'git-handoff.mjs'), 'utf8');
+    const ghSrc = await readFile(join(rootDir, 'packages', 'core', 'src', 'git-handoff.mjs'), 'utf8');
     const filterMatch = ghSrc.match(/if \(rawDiffStat && !truncated\) \{[\s\S]*?\n  \}/);
     assert.ok(filterMatch, 'expected diffStat filter block in git-handoff.mjs');
     const runFilter = new Function(
@@ -366,7 +366,7 @@ test('R2 P1-3 & P2: store rejects duplicate opencode with templateId:"" and norm
 });
 
 test('R2 P1-4: index.mjs caps formatCompletedRunResponse cleanly at 512 KiB without splitting surrogates', async () => {
-  const indexSrc = await readFile(join(rootDir, 'src', 'server', 'index.mjs'), 'utf8');
+  const indexSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'index.mjs'), 'utf8');
   assert.ok(indexSrc.includes('MAX_MCP_RESULT_BYTES = 512 * 1024'));
   assert.ok(indexSrc.includes('sliceUtf8Safe'));
   assert.ok(indexSrc.includes('outputTruncated: true'));

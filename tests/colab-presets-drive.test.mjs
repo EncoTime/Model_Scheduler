@@ -17,22 +17,22 @@ import {
   inferMimeTypeFromPath,
   initiateDriveResumableUpload,
   validateDriveResumableSessionUrl,
-} from '../src/server/colab-drive.mjs';
+} from '#core/colab-drive.mjs';
 import {
   ColabIdleTracker,
   createColabRuntime,
   inspectColabRuntimeBeforeStop,
   isColabCapacityUnavailableError,
-} from '../src/server/colab-ops.mjs';
+} from '#core/colab-ops.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { UI_TAB_MODULE_FILES } from './helpers/ui-source.mjs';
-import { createSchedulerServer, PLUGIN_VERSION } from '../src/server/index.mjs';
+import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
 import {
   COLAB_PRESETS_EXPORT_FORMAT,
   findColabPresetKeywordConflict,
   SchedulerStore,
-} from '../src/server/store.mjs';
+} from '#agy/store.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 

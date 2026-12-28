@@ -8,18 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { collectVersionManagerNodeBins, isNodeInShellPath } from '../src/server/cli-manager.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { createSchedulerServer, PLUGIN_VERSION } from '../src/server/index.mjs';
-import { resolveRuntimeRunner } from '../src/server/router.mjs';
-import { readAgyCliSettings, runAgyTask } from '../src/server/runners/agy-runner.mjs';
-import { buildAgyIsolatedEnv, buildIsolatedRunnerEnv } from '../src/server/runners/base.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
+import { collectVersionManagerNodeBins, isNodeInShellPath } from '#core/cli-manager.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
+import { createSchedulerServer, PLUGIN_VERSION } from '#agy/index.mjs';
+import { resolveRuntimeRunner } from '#core/router.mjs';
+import { readAgyCliSettings, runAgyTask } from '#core/runners/agy-runner.mjs';
+import { buildAgyIsolatedEnv, buildIsolatedRunnerEnv } from '#core/runners/base.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
 import {
   detectInstallChannel,
   detectInstallChannelSync,
   isPluginRootWritable,
-} from '../src/server/updater.mjs';
+} from '#agy/updater.mjs';
 import { formatFailureKindI18n } from '../src/ui/i18n.js';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
@@ -662,10 +662,10 @@ test('router rejects Gemini + explicit CLI, dsh-runner sets 0o700, and http-runn
   assert.equal(res.runnerId, 'codex');
   assert.ok(res.error.includes('Native Gemini REST protocol'));
 
-  const dshSrc = await readFile(join(REPO_ROOT, 'src', 'server', 'runners', 'dsh-runner.mjs'), 'utf8');
+  const dshSrc = await readFile(join(REPO_ROOT, 'packages', 'core', 'src', 'runners', 'dsh-runner.mjs'), 'utf8');
   assert.ok(dshSrc.includes('mkdir(dshScratchBase, { recursive: true, mode: 0o700 })'));
 
-  const httpSrc = await readFile(join(REPO_ROOT, 'src', 'server', 'runners', 'http-runner.mjs'), 'utf8');
+  const httpSrc = await readFile(join(REPO_ROOT, 'packages', 'core', 'src', 'runners', 'http-runner.mjs'), 'utf8');
   assert.ok(httpSrc.includes('4 standard wire APIs'));
   assert.ok(httpSrc.includes('gemini:'));
 });

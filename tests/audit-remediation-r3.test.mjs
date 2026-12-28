@@ -6,14 +6,14 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ProviderBalanceCache, queryKeyBalance } from '../src/server/balance.mjs';
-import { parseAgyModelsOutput } from '../src/server/catalog.mjs';
-import { captureGitBaseline, computeGitChangesSinceBaseline } from '../src/server/git-handoff.mjs';
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { ModelRouter } from '../src/server/router.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { checkGithubRelease, PluginUpdater } from '../src/server/updater.mjs';
+import { ProviderBalanceCache, queryKeyBalance } from '#core/balance.mjs';
+import { parseAgyModelsOutput } from '#core/catalog.mjs';
+import { captureGitBaseline, computeGitChangesSinceBaseline } from '#core/git-handoff.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { ModelRouter } from '#core/router.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { checkGithubRelease, PluginUpdater } from '#agy/updater.mjs';
 import { readUiAppSource } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');

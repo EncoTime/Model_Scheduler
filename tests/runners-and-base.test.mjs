@@ -5,20 +5,20 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
-import { isSameEntryPath } from '../src/server/index.mjs';
-import { parseAgyErrorStderr, parseAgyOutput, readAgyCliSettings, runAgyTask } from '../src/server/runners/agy-runner.mjs';
+import { isSameEntryPath } from '#agy/index.mjs';
+import { parseAgyErrorStderr, parseAgyOutput, readAgyCliSettings, runAgyTask } from '#core/runners/agy-runner.mjs';
 import {
   buildAgyIsolatedEnv,
   buildIsolatedRunnerEnv,
   quoteCmdArg,
   resolveChildTimeoutBudget,
   runChildProcess,
-} from '../src/server/runners/base.mjs';
-import { escapeTomlString, parseCodexNdjson, runCodexTask } from '../src/server/runners/codex-runner.mjs';
-import { runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { parseDshOutput, runDshTask } from '../src/server/runners/dsh-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { extractOpencodeOutput, runOpencodeTask } from '../src/server/runners/opencode-runner.mjs';
+} from '#core/runners/base.mjs';
+import { escapeTomlString, parseCodexNdjson, runCodexTask } from '#core/runners/codex-runner.mjs';
+import { runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { parseDshOutput, runDshTask } from '#core/runners/dsh-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { extractOpencodeOutput, runOpencodeTask } from '#core/runners/opencode-runner.mjs';
 
 test('runChildProcess survives fast-exiting child on large stdin (no unhandled EPIPE) and decodes split UTF-8 cleanly', async () => {
   const work = await mkdtemp(join(tmpdir(), 'ms-base-test-'));
@@ -891,8 +891,8 @@ setTimeout(() => {}, 10_000);
 });
 
 test('runChildProcess stdoutBufferMode=head preserves NUL-delimited prefix and parseAgyOutput clears stale event error on successful result', async () => {
-  const { runChildProcess } = await import('../src/server/runners/base.mjs');
-  const { parseAgyOutput } = await import('../src/server/runners/agy-runner.mjs');
+  const { runChildProcess } = await import('#core/runners/base.mjs');
+  const { parseAgyOutput } = await import('#core/runners/agy-runner.mjs');
   const res = await runChildProcess({
     executable: process.execPath,
     args: ['-e', 'process.stdout.write(Array.from({length: 120}, (_, i) => `?? file_${String(i).padStart(4,"0")}.txt\\0`).join(""));'],

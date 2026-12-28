@@ -7,17 +7,17 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { queryKeyBalance } from '../src/server/balance.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
 import {
   fetchHttpModels,
   normalizeBaseUrl,
   parseAgyModelsOutput,
   parseOpencodeModelsOutput,
   verifyAuthenticatedKeyEndpoint,
-} from '../src/server/catalog.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { findProviderTemplate, PROVIDER_TEMPLATES } from '../src/server/provider-templates.mjs';
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
+} from '#core/catalog.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { findProviderTemplate, PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
 
 test('OpenCode Zen template is registered as PAYG with all 4 wire protocols', () => {
   assert.ok(PROVIDER_TEMPLATES.length >= 36);

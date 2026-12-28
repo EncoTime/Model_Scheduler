@@ -7,15 +7,15 @@ import { performance } from 'node:perf_hooks';
 import vm from 'node:vm';
 import test from 'node:test';
 
-import { createDeltaRedactor, redactSecrets } from '../src/server/redactor.mjs';
-import { extractDeepErrorStatus } from '../src/server/runners/base.mjs';
-import { fetchOpencodeModelEfforts } from '../src/server/opencode-quota.mjs';
-import { parseAgyErrorStderr, parseAgyOutput } from '../src/server/runners/agy-runner.mjs';
-import { extractOpencodeOutput } from '../src/server/runners/opencode-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseClaudeOutput } from '../src/server/runners/claude-runner.mjs';
-import { compareSemver } from '../src/server/cli-manager.mjs';
+import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import { extractDeepErrorStatus } from '#core/runners/base.mjs';
+import { fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
+import { parseAgyErrorStderr, parseAgyOutput } from '#core/runners/agy-runner.mjs';
+import { extractOpencodeOutput } from '#core/runners/opencode-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
+import { compareSemver } from '#core/cli-manager.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 import { readUiAppSourceSync } from './helpers/ui-source.mjs';
 
@@ -211,7 +211,7 @@ test('C2-R35 Runners & Quota: P1-1..P1-5 and P2-1..P2-6', async () => {
   assert.equal(compareSemver('9007199254740993.0.0', '9007199254740992.0.0'), 1);
 
   // P2-6: buildSanitizedCliEnv strips PASSWORD and ACCESS_KEY
-  const cliSrc = readFileSync(join(process.cwd(), 'src', 'server', 'cli-manager.mjs'), 'utf8');
+  const cliSrc = readFileSync(join(process.cwd(), 'packages', 'core', 'src', 'cli-manager.mjs'), 'utf8');
   assert.match(cliSrc, /\(?\?:API_KEY\|TOKEN\|SECRET\|PASSWORD\|ACCESS_KEY\)?\/iu/u);
 });
 

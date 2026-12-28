@@ -1,0 +1,78 @@
+/**
+ * Automated Antigravity Marketplace & compliance boundary scanner.
+ * Ensures the packaged `dist/plugin/` bundle contains ZERO DSH-only code,
+ * ZERO internal host RPC references, and ZERO machine-local absolute paths.
+ */
+
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, extname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.yml', '.yaml']);
+
+export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
+  // DSH-only direct main-chat takeover & host internals (05-spec A1/A2/A5)
+  { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
+  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
+  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
+  { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
+  { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
+  { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
+  { id: 'dsh-hmr-reconcile', pattern: /hmr\.reconcileProfile/u },
+  { id: 'dsh-plugin-manager-update', pattern: /pluginManager\.updateBundle/u },
+  { id: 'dsh-css-token', pattern: /--dsw-alias-/u },
+  { id: 'dsh-module-loader', pattern: /window\.__ModuleLoader__/u },
+  // Restricted internal Antigravity host RPCs
+  { id: 'agy-internal-jetbox', pattern: /\bJetboxWriteState\b/u },
+  { id: 'agy-internal-refresh-mcp', pattern: /\bRefreshMcpServers\b/u },
+  { id: 'agy-internal-delete-plugin', pattern: /\bDeletePlugin\b/u },
+  { id: 'agy-internal-install-custom', pattern: /\bInstallCustomization\b/u },
+  // Machine-local absolute path leaks (open-source redaction)
+  { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
+  { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
+  { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
+]);
+
+async function collectTextFiles(dir, out = []) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectTextFiles(full, out);
+    } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+export async function verifyAgyBoundary({
+  distPluginDir = join(repoRoot, 'dist', 'plugin'),
+} = {}) {
+  const files = await collectTextFiles(distPluginDir);
+  const violations = [];
+
+  for (const file of files) {
+    const content = await readFile(file, 'utf8');
+    const rel = relative(distPluginDir, file);
+    for (const rule of FORBIDDEN_AGY_PATTERNS) {
+      const m = rule.pattern.exec(content);
+      if (m) {
+        violations.push(`${rel}: matched forbidden rule "${rule.id}" (${m[0]})`);
+      }
+    }
+  }
+
+  if (violations.length > 0) {
+    throw new Error(`AGY boundary verification failed:\n  - ${violations.join('\n  - ')}`);
+  }
+  return { ok: true, scannedFiles: files.length };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const dir = process.argv[2] ? resolve(process.argv[2]) : undefined;
+  const res = await verifyAgyBoundary(dir ? { distPluginDir: dir } : {});
+  console.log(`AGY boundary OK (${res.scannedFiles} files scanned, 0 violations)`);
+}

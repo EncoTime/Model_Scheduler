@@ -5,16 +5,16 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { SchedulerStore } from '../src/server/store.mjs';
-import { fetchPackyPricingCatalog, clearPackyPricingCache } from '../src/server/packycode.mjs';
-import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '../src/server/catalog.mjs';
-import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '../src/server/opencode-quota.mjs';
-import { queryKeyBalance } from '../src/server/balance.mjs';
-import { parseClaudeOutput } from '../src/server/runners/claude-runner.mjs';
-import { parseCodexNdjson } from '../src/server/runners/codex-runner.mjs';
-import { parseDshOutput } from '../src/server/runners/dsh-runner.mjs';
-import { decodeSkillFrontmatterDescription } from '../src/server/triggers.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { SchedulerStore } from '#agy/store.mjs';
+import { fetchPackyPricingCatalog, clearPackyPricingCache } from '#core/packycode.mjs';
+import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
+import { fetchOpencodeGoUsage, fetchOpencodeModelEfforts } from '#core/opencode-quota.mjs';
+import { queryKeyBalance } from '#core/balance.mjs';
+import { parseClaudeOutput } from '#core/runners/claude-runner.mjs';
+import { parseCodexNdjson } from '#core/runners/codex-runner.mjs';
+import { parseDshOutput } from '#core/runners/dsh-runner.mjs';
+import { decodeSkillFrontmatterDescription } from '#agy/triggers.mjs';
 import { formatQuotaWindowI18n } from '../src/ui/i18n.js';
 
 const HOOK_SCRIPT = join(process.cwd(), 'plugin', 'scripts', 'trigger-hook.mjs');
@@ -262,7 +262,7 @@ test('C2-R14 YAML P2-1 & byte-parity + i18n P2-4 symmetry', () => {
 
   // Verify trigger-hook.mjs and src/server/triggers.mjs decoders stay byte-identical
   const hookSrc = readFileSync(HOOK_SCRIPT, 'utf8');
-  const trigSrc = readFileSync(join(process.cwd(), 'src', 'server', 'triggers.mjs'), 'utf8');
+  const trigSrc = readFileSync(join(process.cwd(), 'adapters', 'agy', 'src', 'triggers.mjs'), 'utf8');
   const hookDec = hookSrc.match(/function decodeFrontmatterDescription[\s\S]*?\n\}/)?.[0].replace('decodeFrontmatterDescription', 'FN');
   const trigDec = trigSrc.match(/export function decodeSkillFrontmatterDescription[\s\S]*?\n\}/)?.[0].replace('export function decodeSkillFrontmatterDescription', 'function FN');
   assert.equal(hookDec, trigDec, 'YAML frontmatter decoders diverged!');

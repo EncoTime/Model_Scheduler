@@ -10,30 +10,30 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { ProviderBalanceCache } from '../src/server/balance.mjs';
-import { parseAgyModelsOutput, parseOpencodeModelsOutput } from '../src/server/catalog.mjs';
+import { ProviderBalanceCache } from '#core/balance.mjs';
+import { parseAgyModelsOutput, parseOpencodeModelsOutput } from '#core/catalog.mjs';
 import {
   CliManager,
   getEnvValue,
   planCliInstall,
   validateConfiguredCliPath,
-} from '../src/server/cli-manager.mjs';
-import { buildDiagnosticsReport } from '../src/server/diagnostics.mjs';
-import { parseResetTimeIso } from '../src/server/failures.mjs';
-import { captureGitBaseline, computeGitChangesSinceBaseline } from '../src/server/git-handoff.mjs';
-import { createSchedulerServer } from '../src/server/index.mjs';
-import { isValidLogDir, PluginLogger } from '../src/server/logger.mjs';
-import { createDeltaRedactor } from '../src/server/redactor.mjs';
-import { runAgyTask } from '../src/server/runners/agy-runner.mjs';
-import { quoteCmdArg, runChildProcess } from '../src/server/runners/base.mjs';
-import { runClaudeTask } from '../src/server/runners/claude-runner.mjs';
-import { runCodexTask } from '../src/server/runners/codex-runner.mjs';
-import { runDshTask } from '../src/server/runners/dsh-runner.mjs';
-import { runHttpTask } from '../src/server/runners/http-runner.mjs';
-import { runOpencodeTask } from '../src/server/runners/opencode-runner.mjs';
-import { parseSafeHttpUrl, SchedulerStore } from '../src/server/store.mjs';
-import { parseAgyPluginListJson, readBoundedBuffer } from '../src/server/updater.mjs';
-import { createZipBuffer, extractZipBuffer } from '../src/server/zip-util.mjs';
+} from '#core/cli-manager.mjs';
+import { buildDiagnosticsReport } from '#core/diagnostics.mjs';
+import { parseResetTimeIso } from '#core/failures.mjs';
+import { captureGitBaseline, computeGitChangesSinceBaseline } from '#core/git-handoff.mjs';
+import { createSchedulerServer } from '#agy/index.mjs';
+import { isValidLogDir, PluginLogger } from '#core/logger.mjs';
+import { createDeltaRedactor } from '#core/redactor.mjs';
+import { runAgyTask } from '#core/runners/agy-runner.mjs';
+import { quoteCmdArg, runChildProcess } from '#core/runners/base.mjs';
+import { runClaudeTask } from '#core/runners/claude-runner.mjs';
+import { runCodexTask } from '#core/runners/codex-runner.mjs';
+import { runDshTask } from '#core/runners/dsh-runner.mjs';
+import { runHttpTask } from '#core/runners/http-runner.mjs';
+import { runOpencodeTask } from '#core/runners/opencode-runner.mjs';
+import { parseSafeHttpUrl, SchedulerStore } from '#agy/store.mjs';
+import { parseAgyPluginListJson, readBoundedBuffer } from '#agy/updater.mjs';
+import { createZipBuffer, extractZipBuffer } from '#agy/zip-util.mjs';
 import { translateServerMessage } from '../src/ui/i18n.js';
 
 const execFileAsync = promisify(execFile);
