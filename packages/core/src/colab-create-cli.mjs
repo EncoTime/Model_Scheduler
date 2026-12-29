@@ -81,6 +81,12 @@ export async function runColabCreateCli({
   _listSessionsFn = listColabSessions,
 } = {}) {
   const args = parseArgs(argv);
+  if (argv.includes('--help') || argv.includes('-h') || args.help === 'true') {
+    process.stdout.write(
+      'Usage: colab-create-runtime.mjs [--preset <id>] [--data-dir <dir>] [--session <name>] [--accelerator <CPU|T4|L4|A100|H100|V5E1|V6E1>] [--high-mem] [--auto-fallback] [--fallback-chain <spec>] [--auth-mode <oauth2|adc>]\n',
+    );
+    return;
+  }
   const cfg = loadConfig(args['data-dir'], defaultDataDirs);
   const cm = normalizeColabMonitor(cfg.colabMonitor);
   const store = {

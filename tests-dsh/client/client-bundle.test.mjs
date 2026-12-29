@@ -133,9 +133,9 @@ test('DSH extensions show Antigravity quota card when configured and explain AI 
   const ext = createDshExtensions({ uiState: {}, tr: (k) => k });
   assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: false } }, config: { providers: {}, routing: { workflowEnabled: true } } }), false);
   assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: {}, routing: { workflowEnabled: false } } }), true);
-  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: false } }, routing: { workflowEnabled: true } } }), false);
-  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: false } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: false } } }), true);
-  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: true } } }), true);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { kind: 'subscription', cli: 'agy', enabled: false } }, routing: { workflowEnabled: true } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: false } }, config: { providers: { agy: { kind: 'subscription', cli: 'agy', enabled: true } }, routing: { workflowEnabled: false } } }), true);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { kind: 'subscription', cli: 'agy', enabled: true } }, routing: { workflowEnabled: true } } }), true);
 
   const sampleProviders = [{ id: 'dsh', cli: 'dsh' }, { id: 'agy', cli: 'agy' }, { id: 'deepseek', cli: 'auto' }];
   assert.deepEqual(

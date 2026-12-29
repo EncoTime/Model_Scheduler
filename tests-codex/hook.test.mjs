@@ -115,7 +115,10 @@ describe('Codex bundled lifecycle hook script', () => {
         hook_event_name: 'PostToolUse',
         session_id: 's1',
         tool_name: 'mcp__model-scheduler__run_code_implement',
-        tool_response: { isError: false, content: [{ type: 'text', text: 'Done' }] },
+        tool_response: {
+          isError: false,
+          content: [{ type: 'text', text: '[Model Scheduler Stage 3 Implementation] | status=succeeded runId=r-s1\n\nDone' }],
+        },
       },
       env,
     );

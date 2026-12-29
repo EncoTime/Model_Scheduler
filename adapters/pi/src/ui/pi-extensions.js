@@ -2,7 +2,7 @@
  * Pi Coding Agent platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.3.2';
+export const FALLBACK_VERSION = '3.4.0';
 
 export const PI_PLATFORM_PROFILE = Object.freeze({
   id: 'pi',
@@ -37,7 +37,9 @@ export function createPiExtensions(api) {
   return {
     routing: {
       isAgyQuotaVisible(data) {
-        const agyProv = data?.config?.providers?.agy;
+        const agyProv = Object.values(data?.config?.providers || {}).find(
+          (p) => p && typeof p === 'object' && p.kind === 'subscription' && p.cli === 'agy',
+        );
         if (agyProv) return agyProv.enabled !== false;
         return Boolean(data?.clis?.agy?.installed);
       },
@@ -124,7 +126,7 @@ export function createPiExtensions(api) {
             const res = await callTool('app_check_update', {});
             if (epoch === uiState.stateEpoch) {
               uiState.data.updaterStatus = res.updaterStatus;
-              showToast(res.updaterStatus?.lastCheck?.message || tr('toastCheckDone'));
+              showToast(translateServerMessage(uiState.lang, res.updaterStatus?.lastCheck?.message || tr('toastCheckDone')));
               if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
                 if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
                 else uiState.pendingRenderAfterEdit = true;
@@ -174,7 +176,7 @@ export function createPiExtensions(api) {
         const res = await callTool('app_check_update', {});
         if (epoch !== uiState.stateEpoch) return;
         if (uiState.data) uiState.data.updaterStatus = res.updaterStatus;
-        showToast(res.updaterStatus?.lastCheck?.message || tr('toastCheckDone'));
+        showToast(translateServerMessage(uiState.lang, res.updaterStatus?.lastCheck?.message || tr('toastCheckDone')));
         if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) {
           if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
           else uiState.pendingRenderAfterEdit = true;

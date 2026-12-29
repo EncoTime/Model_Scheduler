@@ -51,6 +51,12 @@ export async function runColabDriveCli({
   defaultDataDirs = [],
 } = {}) {
   const args = parseArgs(argv);
+  if (argv.includes('--help') || argv.includes('-h') || args.help === 'true') {
+    process.stdout.write(
+      'Usage: colab-drive-upload.mjs --session <name> --remote-path <path> [--data-dir <dir>] [--name <filename>] [--folder-id <id>] [--folder-name <name>] [--quota-project <id>] [--auth-mode <oauth2|adc>] [--timeout-sec <sec>]\n',
+    );
+    return;
+  }
   const session = String(args.session || '').trim();
   const remotePath = String(args['remote-path'] || '').trim();
   if (!session || !remotePath) {

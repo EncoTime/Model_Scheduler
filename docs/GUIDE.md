@@ -42,8 +42,8 @@
 
 ### 1.1 Four-Step First-Run Loop
 
-1. **Open the console**: Go to **Plugins → Model Scheduler** in the Antigravity desktop sidebar (or the left sidebar / right companion tab in DeepSeek Harness, or type `/ms` in OpenCode). You can also simply say `Open Model Scheduler console` in chat.
-2. **Connect 1–2 providers**: Add your preferred provider in **Providers & Models**, then add an API key in **API Keys** (balances and available models refresh automatically). If you already use an official coding CLI (Antigravity, Codex, OpenCode, DeepSeek), your built-in quota works immediately without extra keys.
+1. **Open the console**: Go to **Plugins → Model Scheduler** in the Antigravity desktop sidebar (or the left sidebar / right companion tab in DeepSeek Harness, or type `/ms` in OpenCode, Pi, or Hermes). You can also simply say `Open Model Scheduler console` in chat.
+2. **Connect 1–2 providers**: Add your preferred provider in **Providers & Models**, then add an API key in **API Keys** (balances and available models refresh automatically). If you already use an official coding CLI (Antigravity, Codex, OpenCode, DeepSeek, Pi), your built-in quota works immediately without extra keys.
 3. **Arrange your queues & import presets**: Order your **Detail Planning** and **Implementation** queues in **Routing & Quotas**, then copy the ready-to-import [6-Preset Core Starter Pack](./TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library.
 4. **Try one prompt**: Say `Use Model Scheduler to diagnose error: find why this project fails to start and fix it` and watch it match **Systematic Debug** automatically.
 
@@ -194,7 +194,7 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 | **Timeout (sec)** | `30`–`1800` (default `300`). | Raise slightly for large planning or refactoring jobs. |
 | **Planning / Implementation Sandbox** | Planning stays read-only; Implementation allows workspace edits. | Recommended defaults protect files during planning. |
 | **API Keys →** | Jumps straight to this provider's pool in the **API Keys** tab. | Handy right after saving a new provider. |
-| **Delete Provider** | Removes a custom/added provider (built-in Antigravity is protected). | Remove queue slots referencing it afterward if needed. |
+| **Delete Provider** | Removes a custom/added provider (built-in Antigravity is protected). | Remove queue slots referencing it afterward if needed. On Hermes Agent (no pre-bound default provider), this tab opens directly to **+ Add Provider**. |
 
 #### 2.2.3 3-Column Model Picker & Bulk Select / Clear Buttons
 
@@ -241,7 +241,7 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 
 #### 2.4.1 One-Click Detect, Install, Upgrade & Uninstall
 
-- **Detect All / Check Updates**: Scans installed official CLIs (Antigravity, Google Colab, Codex, Claude Code, OpenCode, DeepSeek Harness) and checks latest available versions.
+- **Detect All / Check Updates**: Scans installed official CLIs (Antigravity, Google Colab, Codex, Claude Code, OpenCode, DeepSeek Harness, Pi) and checks latest available versions.
 - **Install / Upgrade / Reinstall**: Runs the official installer in the background with expandable live logs.
 - **Detect / Uninstall**: Re-checks a single CLI or uninstalls it with a two-step confirmation button.
 
@@ -342,7 +342,7 @@ Pick a `.json` file or paste backup JSON and click **Verify & Import**. API keys
 
 #### 2.8.3 GitHub Update Source & Verified In-App Upgrades
 
-Expand the updater card at the bottom to check GitHub releases, configure a custom `owner/repo` source, and run checksum-verified background updates.
+Expand the updater card at the bottom to check GitHub releases, configure a custom `owner/repo` source, and run checksum-verified background updates. On Hermes Agent, updates are managed directly via `hermes plugins update model-scheduler` (no in-app update button).
 
 ---
 

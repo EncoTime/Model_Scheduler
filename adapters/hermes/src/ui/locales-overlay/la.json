@@ -1,0 +1,13 @@
+{
+  "foCache": "Memoria mensurae (s)",
+  "subChannelsTab": "Subscriptiones",
+  "subChannelsMultiTab": "Subscriptiones",
+  "updaterSummary": "Versio et renovationes",
+  "updaterApply": "Quaere renovationes",
+  "updaterManualHint": "Ad renovandum hoc mandatum in terminali exsequere:",
+  "timeoutHint": "• Tempus otii: CLI fluens tempus sine exitu numerat et dum operatur extendit\n• Limes: usque ad 2× pro consilio, 3× pro exsecutione (max 1800s)",
+  "triggerModeKeywordsHint": "Tantum cum nuntius verbum excitans activum continet init; colloquia ordinaria in Hermes manent.",
+  "errCustomCannotBindAgy": "Canales proprii ad officiale Antigravity CLI ligari non possunt.",
+  "errCustomOpencodeDisallowed": "Canales pro usu solvendi ad officiale OpenCode CLI ligari non possunt.",
+  "errCustomCannotBindDsh": "Canales proprii ad officiale DeepSeek Harness CLI ligari non possunt."
+}

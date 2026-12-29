@@ -1,11 +1,12 @@
 /**
- * Unified release packer for Model_Scheduler (AGY + DSH + OpenCode + Codex + Pi).
+ * Unified release packer for Model_Scheduler (AGY + DSH + OpenCode + Codex + Pi + Hermes).
  * Produces:
  *   - dist/plugin/ + dist/model-scheduler-plugin.zip
  *   - dist/dsh/ + dist/dsh-model-scheduler-<dshVersion>.tgz
  *   - dist/opencode/ + dist/opencode-model-scheduler-<opencodeVersion>.tgz
  *   - dist/codex/ + dist/codex-marketplace/ + dist/codex-model-scheduler-<codexVersion>.zip
  *   - dist/pi/ + dist/pi-model-scheduler-<piVersion>.tgz
+ *   - dist/hermes/ + dist/hermes-model-scheduler-<hermesVersion>.zip
  *   - dist/SHA256SUMS.txt (unified checksums for all release artifacts)
  */
 
@@ -20,6 +21,7 @@ import { createZipFromDirectory } from '#agy/zip-util.mjs';
 import { verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
 import { verifyCodexBoundary } from '#compliance/verify-codex-boundary.mjs';
 import { verifyDshBoundary } from '#compliance/verify-dsh-boundary.mjs';
+import { verifyHermesBoundary } from '#compliance/verify-hermes-boundary.mjs';
 import { verifyLocales } from '#compliance/verify-locales.mjs';
 import { verifyOpencodeBoundary } from '#compliance/verify-opencode-boundary.mjs';
 import { verifyPiBoundary } from '#compliance/verify-pi-boundary.mjs';
@@ -31,10 +33,11 @@ const dshOnly = process.argv.includes('--dsh-only');
 const opencodeOnly = process.argv.includes('--opencode-only');
 const codexOnly = process.argv.includes('--codex-only');
 const piOnly = process.argv.includes('--pi-only');
+const hermesOnly = process.argv.includes('--hermes-only');
 
-const selectedOnlyFlags = [dshOnly, opencodeOnly, codexOnly, piOnly].filter(Boolean).length;
+const selectedOnlyFlags = [dshOnly, opencodeOnly, codexOnly, piOnly, hermesOnly].filter(Boolean).length;
 if (selectedOnlyFlags > 1) {
-  throw new Error('Pass at most one of --dsh-only, --opencode-only, --codex-only, or --pi-only.');
+  throw new Error('Pass at most one of --dsh-only, --opencode-only, --codex-only, --pi-only, or --hermes-only.');
 }
 
 async function sha256File(filePath) {
@@ -185,24 +188,56 @@ async function main() {
     });
   }
 
+  if (runAll || hermesOnly) {
+    runNodeScript('adapters/hermes/scripts/build.mjs');
+    const hermesDistDir = join(distDir, 'hermes');
+    const hermesYaml = await readFile(join(hermesDistDir, 'plugin.yaml'), 'utf8');
+    const hermesVersion = /^version:\s*["']?([^"'\r\n]+)["']?/mu.exec(hermesYaml)?.[1]?.trim() || '0.0.0';
+    const hermesZipName = `hermes-model-scheduler-${hermesVersion}.zip`;
+    const hermesZipPath = join(distDir, hermesZipName);
+    await pruneOldArtifacts(/^hermes-model-scheduler-.*\.zip$/u);
+
+    const hermesBoundary = await verifyHermesBoundary({ distHermesDir: hermesDistDir });
+    await createZipFromDirectory(hermesDistDir, hermesZipPath);
+    const hermesMeta = await sha256File(hermesZipPath);
+    checksumEntries.push({
+      name: hermesZipName,
+      ...hermesMeta,
+      note: `Hermes bundle v${hermesVersion} (${hermesBoundary.scannedFiles} files OK)`,
+    });
+  }
+
   if (runAll) {
-    for (const stale of ['SHA256SUMS.dsh.txt', 'SHA256SUMS.opencode.txt', 'SHA256SUMS.codex.txt', 'SHA256SUMS.pi.txt']) {
+    for (const stale of ['SHA256SUMS.dsh.txt', 'SHA256SUMS.opencode.txt', 'SHA256SUMS.codex.txt', 'SHA256SUMS.pi.txt', 'SHA256SUMS.hermes.txt']) {
       await rm(join(distDir, stale), { force: true });
     }
     const sumsContent = `${checksumEntries.map((e) => `${e.sha256}  ${e.name}`).join('\n')}\n`;
     await writeFile(join(distDir, 'SHA256SUMS.txt'), sumsContent, 'utf8');
-  } else if (dshOnly) {
-    const dshEntry = checksumEntries[0];
-    await writeFile(join(distDir, 'SHA256SUMS.dsh.txt'), `${dshEntry.sha256}  ${dshEntry.name}\n`, 'utf8');
-  } else if (opencodeOnly) {
-    const ocEntry = checksumEntries[0];
-    await writeFile(join(distDir, 'SHA256SUMS.opencode.txt'), `${ocEntry.sha256}  ${ocEntry.name}\n`, 'utf8');
-  } else if (codexOnly) {
-    const cxEntry = checksumEntries[0];
-    await writeFile(join(distDir, 'SHA256SUMS.codex.txt'), `${cxEntry.sha256}  ${cxEntry.name}\n`, 'utf8');
   } else {
-    const piEntry = checksumEntries[0];
-    await writeFile(join(distDir, 'SHA256SUMS.pi.txt'), `${piEntry.sha256}  ${piEntry.name}\n`, 'utf8');
+    const target = dshOnly
+      ? { file: 'SHA256SUMS.dsh.txt', re: /^dsh-model-scheduler-.*\.tgz$/u }
+      : opencodeOnly
+        ? { file: 'SHA256SUMS.opencode.txt', re: /^opencode-model-scheduler-.*\.tgz$/u }
+        : codexOnly
+          ? { file: 'SHA256SUMS.codex.txt', re: /^codex-model-scheduler-.*\.zip$/u }
+          : piOnly
+            ? { file: 'SHA256SUMS.pi.txt', re: /^pi-model-scheduler-.*\.tgz$/u }
+            : { file: 'SHA256SUMS.hermes.txt', re: /^hermes-model-scheduler-.*\.zip$/u };
+    const entry = checksumEntries[0];
+    await writeFile(join(distDir, target.file), `${entry.sha256}  ${entry.name}\n`, 'utf8');
+
+    const unifiedPath = join(distDir, 'SHA256SUMS.txt');
+    if (existsSync(unifiedPath)) {
+      const existingLines = (await readFile(unifiedPath, 'utf8'))
+        .split(/\r?\n/u)
+        .filter((line) => line.trim().length > 0);
+      const kept = existingLines.filter((line) => {
+        const m = /^[0-9a-f]{64}\s+\*?(.+)$/iu.exec(line.trim());
+        return m ? !target.re.test(m[1].trim()) : true;
+      });
+      kept.push(`${entry.sha256}  ${entry.name}`);
+      await writeFile(unifiedPath, `${kept.join('\n')}\n`, 'utf8');
+    }
   }
 
   console.log('\nUnified Pack Summary:');
@@ -210,7 +245,7 @@ async function main() {
     console.log(`  - ${e.name} (${(e.bytes / 1024).toFixed(1)} KiB) SHA-256: ${e.sha256} [${e.note}]`);
   }
   if (runAll) {
-    console.log('  - dist/SHA256SUMS.txt updated with AGY, DSH, OpenCode, Codex, and Pi artifacts.');
+    console.log('  - dist/SHA256SUMS.txt updated with AGY, DSH, OpenCode, Codex, Pi, and Hermes artifacts.');
   }
 }
 

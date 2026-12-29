@@ -1,6 +1,6 @@
 {
   "name": "opencode-model-scheduler",
-  "version": "3.3.2",
+  "version": "3.4.0",
   "description": "Model Scheduler — multi-model orchestration plugin for OpenCode v2 with quota-aware failover, custom triggers, typed RPC, TUI commands, Desktop GUI integration, and a multilingual 9-tab visual console.",
   "license": "Apache-2.0",
   "author": "CoffeeOwl <CoffeeOwl@encotime.com>",

@@ -79,7 +79,7 @@ test('providers tab shows quotaGroupOverride gray ! tip strictly inside current.
 
 test('Antigravity channel surfaces render gray ! info-tip and non-AGY hosts place AGY quota card above Colab', async () => {
   const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
-  assert.match(routingSrc, /const isAgyHost = \(platformProfile\?\.builtinProviderId \|\| 'agy'\) === 'agy';/u);
+  assert.match(routingSrc, /const isAgyHost = \(platformProfile\?\.builtinProviderId \?\? 'agy'\) === 'agy';/u);
   assert.match(
     routingSrc,
     /renderInfoTip\(\{\s*id:\s*'agy-quota',\s*title:\s*tr\('agyQuotaTitle'\),\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)/u,

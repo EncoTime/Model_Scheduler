@@ -802,7 +802,7 @@ export class ModelSchedulerHostService {
         const httpOnly =
           stage === 'plan' &&
           (effRunner === 'http' ||
-            (prov && prov.wireApi === 'gemini' && effRunner === 'auto') ||
+            (prov && prov.kind !== 'subscription' && prov.wireApi === 'gemini' && effRunner === 'auto') ||
             (prov && isUnifiedPackyProvider(prov) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '')) && effRunner === 'auto'));
         return {
           order: idx + 1,

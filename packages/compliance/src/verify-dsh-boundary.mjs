@@ -40,6 +40,10 @@ export const FORBIDDEN_DSH_PATTERNS = Object.freeze([
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
   { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
+  // Hermes-only host adapter internals
+  { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
+  { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
+  { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   // Machine-local absolute path leaks (open-source redaction)
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
@@ -56,12 +60,16 @@ const REQUIRED_DSH_FILES = Object.freeze([
   'README.md',
 ]);
 
-async function collectTextFiles(dir, out = []) {
+async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      violations.push(`${relative(rootDir, full)}: forbidden symlink in packaged DSH bundle`);
+      continue;
+    }
     if (entry.isDirectory()) {
-      await collectTextFiles(full, out);
+      await collectTextFiles(full, out, violations, rootDir);
     } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
       out.push(full);
     }
@@ -75,8 +83,8 @@ export async function verifyDshBoundary({
   if (!existsSync(distDshDir)) {
     throw new Error(`DSH dist directory not found: ${distDshDir}`);
   }
-  const files = await collectTextFiles(distDshDir);
   const violations = [];
+  const files = await collectTextFiles(distDshDir, [], violations, distDshDir);
 
   for (const relReq of REQUIRED_DSH_FILES) {
     if (!existsSync(join(distDshDir, relReq))) {

@@ -1,0 +1,13 @@
+{
+  "foCache": "额度缓存 (秒)",
+  "subChannelsTab": "订阅通道",
+  "subChannelsMultiTab": "订阅通道",
+  "updaterSummary": "版本与更新",
+  "updaterApply": "检查更新",
+  "updaterManualHint": "请在终端运行以下命令更新插件：",
+  "timeoutHint": "• 计时方式：流式 CLI 按无输出空闲计时，持续输出自动延长\n• 自动上限：规划最高 2×，实施最高 3×（封顶 1800s）",
+  "triggerModeKeywordsHint": "只有消息里包含下方已启用的触发词时才启动本插件；日常对话保持 Hermes 原生回复。",
+  "errCustomCannotBindAgy": "自定义渠道不可绑定官方 Antigravity CLI",
+  "errCustomOpencodeDisallowed": "自定义按量渠道不可绑定官方 OpenCode 订阅 CLI",
+  "errCustomCannotBindDsh": "自定义渠道不可绑定官方 DeepSeek Harness CLI"
+}

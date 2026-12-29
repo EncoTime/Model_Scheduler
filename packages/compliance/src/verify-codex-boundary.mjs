@@ -44,6 +44,11 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'agy-orchestrator-yield', pattern: /\borchestratorYield\b/u },
   { id: 'agy-release-zip', pattern: /model-scheduler-plugin\.zip/u },
   // DSH-only internals
+  { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
+  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
+  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
+  { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
+  { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
   { id: 'dsh-module-loader', pattern: /window\.__ModuleLoader__/u },
   { id: 'dsh-hmr-reconcile', pattern: /hmr\.reconcileProfile/u },
@@ -54,29 +59,104 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'opencode-package-name', pattern: /opencode-model-scheduler/u },
   { id: 'opencode-plugin-sdk', pattern: /@opencode\/plugin/u },
   { id: 'opencode-backup-format', pattern: /model-scheduler-opencode-backup/u },
+  { id: 'opencode-data-dir-env', pattern: /MODEL_SCHEDULER_OPENCODE_DATA_DIR/u },
   // Pi-only host adapter internals
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
   { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
+  // Hermes-only host adapter internals
+  { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
+  { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
+  { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   // Private Codex auth scraping
-  { id: 'codex-auth-json-scrape', pattern: /\.codex\/auth\.json/u },
+  { id: 'codex-auth-json-scrape', pattern: /\.codex[\\/]auth\.json/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
 ]);
 
-async function collectTextFiles(dir, out = []) {
+async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      violations.push(`${relative(rootDir, full)}: forbidden symlink in packaged Codex bundle`);
+      continue;
+    }
     if (entry.isDirectory()) {
-      await collectTextFiles(full, out);
+      await collectTextFiles(full, out, violations, rootDir);
     } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
       out.push(full);
     }
   }
   return out;
+}
+
+async function validateCodexPluginDir(pluginDir, prefix, violations) {
+  for (const relReq of REQUIRED_CODEX_FILES) {
+    if (!existsSync(join(pluginDir, relReq))) {
+      violations.push(`${prefix}${relReq} is missing`);
+    }
+  }
+
+  const pluginJsonPath = join(pluginDir, 'plugin.json');
+  if (!existsSync(pluginJsonPath)) {
+    violations.push(`${prefix}plugin.json is missing`);
+  } else {
+    const pj = JSON.parse(await readFile(pluginJsonPath, 'utf8'));
+    if (pj.$schema !== 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
+      violations.push(`${prefix}plugin.json: invalid or missing $schema`);
+    }
+    if (!pj.name || !pj.version) {
+      violations.push(`${prefix}plugin.json: missing name or version`);
+    }
+    if (pj.extensions?.['com.openai']?.requires_local_executor !== true) {
+      violations.push(`${prefix}plugin.json: expected extensions["com.openai"].requires_local_executor = true`);
+    }
+  }
+
+  const mcpJsonPath = join(pluginDir, 'mcp.json');
+  if (!existsSync(mcpJsonPath)) {
+    violations.push(`${prefix}mcp.json is missing`);
+  } else {
+    const mj = JSON.parse(await readFile(mcpJsonPath, 'utf8'));
+    if (mj.$schema !== 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json') {
+      violations.push(`${prefix}mcp.json: invalid or missing $schema`);
+    }
+    if (mj.mcpServers?.['model-scheduler']?.type !== 'stdio') {
+      violations.push(`${prefix}mcp.json: missing stdio model-scheduler server entry`);
+    }
+  }
+
+  const hooksPath = join(pluginDir, 'hooks', 'hooks.json');
+  if (!existsSync(hooksPath)) {
+    violations.push(`${prefix}hooks/hooks.json is missing`);
+  } else {
+    const hj = JSON.parse(await readFile(hooksPath, 'utf8'));
+    for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
+      if (!Array.isArray(hj.hooks?.[ev]) || hj.hooks[ev].length === 0) {
+        violations.push(`${prefix}hooks/hooks.json: missing hook event "${ev}"`);
+      }
+    }
+  }
+
+  if (!existsSync(join(pluginDir, 'skills', 'tri-model-workflow', 'SKILL.md'))) {
+    violations.push(`${prefix}skills/tri-model-workflow/SKILL.md is missing`);
+  }
+
+  const serverPath = join(pluginDir, 'server', 'index.mjs');
+  if (!existsSync(serverPath)) {
+    violations.push(`${prefix}server/index.mjs is missing`);
+  } else {
+    const serverSrc = await readFile(serverPath, 'utf8');
+    if (/\.(?:registerTool|tool)\(\s*["'`]app_/u.test(serverSrc)) {
+      violations.push(`${prefix}server/index.mjs: forbidden app_* tool registered via registerTool()/tool()`);
+    }
+    if (/\bname\s*:\s*["'`]app_[a-z0-9_]+["'`]\s*,\s*description\s*:/iu.test(serverSrc)) {
+      violations.push(`${prefix}server/index.mjs: forbidden app_* tool definition exposed to model catalog`);
+    }
+  }
 }
 
 export async function verifyCodexBoundary({
@@ -86,14 +166,8 @@ export async function verifyCodexBoundary({
   if (!existsSync(distCodexDir)) {
     throw new Error(`Codex dist directory not found: ${distCodexDir}`);
   }
-  const files = await collectTextFiles(distCodexDir);
   const violations = [];
-
-  for (const relReq of REQUIRED_CODEX_FILES) {
-    if (!existsSync(join(distCodexDir, relReq))) {
-      violations.push(`${relReq} is missing`);
-    }
-  }
+  const files = await collectTextFiles(distCodexDir, [], violations, distCodexDir);
 
   for (const file of files) {
     const content = await readFile(file, 'utf8');
@@ -106,78 +180,26 @@ export async function verifyCodexBoundary({
     }
   }
 
-  // Validate required portable Agent Plugins manifests
-  const pluginJsonPath = join(distCodexDir, 'plugin.json');
-  if (!existsSync(pluginJsonPath)) {
-    violations.push('plugin.json is missing');
-  } else {
-    const pj = JSON.parse(await readFile(pluginJsonPath, 'utf8'));
-    if (pj.$schema !== 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
-      violations.push('plugin.json: invalid or missing $schema');
-    }
-    if (!pj.name || !pj.version) {
-      violations.push('plugin.json: missing name or version');
-    }
-    if (pj.extensions?.['com.openai']?.requires_local_executor !== true) {
-      violations.push('plugin.json: expected extensions["com.openai"].requires_local_executor = true');
-    }
-  }
-
-  const mcpJsonPath = join(distCodexDir, 'mcp.json');
-  if (!existsSync(mcpJsonPath)) {
-    violations.push('mcp.json is missing');
-  } else {
-    const mj = JSON.parse(await readFile(mcpJsonPath, 'utf8'));
-    if (mj.$schema !== 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json') {
-      violations.push('mcp.json: invalid or missing $schema');
-    }
-    if (mj.mcpServers?.['model-scheduler']?.type !== 'stdio') {
-      violations.push('mcp.json: missing stdio model-scheduler server entry');
-    }
-  }
-
-  const hooksPath = join(distCodexDir, 'hooks', 'hooks.json');
-  if (!existsSync(hooksPath)) {
-    violations.push('hooks/hooks.json is missing');
-  } else {
-    const hj = JSON.parse(await readFile(hooksPath, 'utf8'));
-    for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
-      if (!Array.isArray(hj.hooks?.[ev]) || hj.hooks[ev].length === 0) {
-        violations.push(`hooks/hooks.json: missing hook event "${ev}"`);
-      }
-    }
-  }
-
-  if (!existsSync(join(distCodexDir, 'skills', 'tri-model-workflow', 'SKILL.md'))) {
-    violations.push('skills/tri-model-workflow/SKILL.md is missing');
-  }
-
-  // Verify server/index.mjs never registers any app_* MCP tool
-  const serverPath = join(distCodexDir, 'server', 'index.mjs');
-  if (!existsSync(serverPath)) {
-    violations.push('server/index.mjs is missing');
-  } else {
-    const serverSrc = await readFile(serverPath, 'utf8');
-    if (/\.(?:registerTool|tool)\(\s*["'`]app_/u.test(serverSrc)) {
-      violations.push('server/index.mjs: forbidden app_* tool registered via registerTool()/tool()');
-    }
-    if (/\bname\s*:\s*["'`]app_[a-z0-9_]+["'`]\s*,\s*description\s*:/iu.test(serverSrc)) {
-      violations.push('server/index.mjs: forbidden app_* tool definition exposed to model catalog');
-    }
-  }
+  await validateCodexPluginDir(distCodexDir, '', violations);
 
   if (marketplaceDir) {
+    const mktAllFiles = await collectTextFiles(marketplaceDir, [], violations, marketplaceDir);
+    for (const mFile of mktAllFiles) {
+      const mContent = await readFile(mFile, 'utf8');
+      const mRel = relative(marketplaceDir, mFile);
+      for (const rule of FORBIDDEN_CODEX_PATTERNS) {
+        const m = rule.pattern.exec(mContent);
+        if (m) {
+          violations.push(`${mRel}: matched forbidden rule "${rule.id}" (${m[0]})`);
+        }
+      }
+    }
+
     const mktPath = join(marketplaceDir, '.agents', 'plugins', 'marketplace.json');
     if (!existsSync(mktPath)) {
       violations.push('.agents/plugins/marketplace.json is missing');
     } else {
       const mktRaw = await readFile(mktPath, 'utf8');
-      for (const rule of FORBIDDEN_CODEX_PATTERNS) {
-        const m = rule.pattern.exec(mktRaw);
-        if (m) {
-          violations.push(`.agents/plugins/marketplace.json: matched forbidden rule "${rule.id}" (${m[0]})`);
-        }
-      }
       try {
         const mkt = JSON.parse(mktRaw);
         const plugins = Array.isArray(mkt?.plugins) ? mkt.plugins : [];
@@ -193,6 +215,12 @@ export async function verifyCodexBoundary({
       } catch {
         violations.push('.agents/plugins/marketplace.json: invalid JSON');
       }
+    }
+    const mktPluginDir = join(marketplaceDir, 'plugins', 'model-scheduler');
+    if (!existsSync(mktPluginDir)) {
+      violations.push('plugins/model-scheduler is missing inside Codex marketplace directory');
+    } else if (resolve(mktPluginDir) !== resolve(distCodexDir)) {
+      await validateCodexPluginDir(mktPluginDir, 'plugins/model-scheduler/', violations);
     }
   }
 

@@ -163,7 +163,7 @@ function extractResponseText(resp) {
 }
 
 export function isToolResponseSuccess(resp, { isPoll = false } = {}) {
-  if (!resp) return !isPoll;
+  if (!resp) return false;
   if (typeof resp === 'object') {
     if (resp.isError === true) return false;
     const meta = resp.structuredContent && typeof resp.structuredContent === 'object'
@@ -174,15 +174,15 @@ export function isToolResponseSuccess(resp, { isPoll = false } = {}) {
       (meta && typeof meta === 'object' && (Object.hasOwn(meta, 'status') || Object.hasOwn(meta, 'ok')));
     if (hasStructured && meta && typeof meta === 'object') {
       const status = String(meta.status ?? '').trim().toLowerCase();
-      if (status && status !== 'succeeded') return false;
-      if (meta.ok === false) return false;
-      if (isPoll) {
-        return String(meta.stage || '').trim().toLowerCase() === 'implement' && status === 'succeeded';
+      if (meta.ok === false || (status && status !== 'succeeded')) return false;
+      if (status === 'succeeded') {
+        return isPoll ? String(meta.stage || '').trim().toLowerCase() === 'implement' : true;
       }
-      return true;
+      // Fall through when host attached empty/telemetry metadata without `status`.
     }
   }
   const text = extractResponseText(resp).trim();
+  if (!text) return false;
   if (text.startsWith('{') && text.endsWith('}')) {
     try {
       const parsed = JSON.parse(text);
@@ -193,13 +193,14 @@ export function isToolResponseSuccess(resp, { isPoll = false } = {}) {
       // plain text containing braces is not a structured envelope
     }
   }
-  if (isPoll) {
-    return /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(text);
-  }
   if (isStrippedRunResultFailureText(text)) {
     return false;
   }
-  return true;
+  const firstLine = text.split(/\r?\n/u, 1)[0] || '';
+  return (
+    /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
+    /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)
+  );
 }
 
 export async function handleCodexHookEvent(payload, { env = process.env } = {}) {

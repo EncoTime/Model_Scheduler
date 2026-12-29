@@ -65,6 +65,10 @@ export const FORBIDDEN_PI_PATTERNS = Object.freeze([
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
   { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
+  // Hermes-only host adapter internals
+  { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
+  { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
+  { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   // Private Pi credential/settings scraping (POSIX & Windows)
   { id: 'pi-auth-json-scrape', pattern: /\.pi[\\/]agent[\\/]auth\.json/u },
   { id: 'pi-settings-json-scrape', pattern: /\.pi[\\/]agent[\\/]settings\.json/u },
@@ -74,12 +78,16 @@ export const FORBIDDEN_PI_PATTERNS = Object.freeze([
   { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
 ]);
 
-async function collectTextFiles(dir, out = []) {
+async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      violations.push(`${relative(rootDir, full)}: forbidden symlink in packaged Pi bundle`);
+      continue;
+    }
     if (entry.isDirectory()) {
-      await collectTextFiles(full, out);
+      await collectTextFiles(full, out, violations, rootDir);
     } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
       out.push(full);
     }
@@ -91,8 +99,8 @@ export async function verifyPiBoundary({ distPiDir = join(repoRoot, 'dist', 'pi'
   if (!existsSync(distPiDir)) {
     throw new Error(`Pi dist directory not found: ${distPiDir}`);
   }
-  const files = await collectTextFiles(distPiDir);
   const violations = [];
+  const files = await collectTextFiles(distPiDir, [], violations, distPiDir);
 
   for (const relReq of REQUIRED_PI_FILES) {
     if (!existsSync(join(distPiDir, relReq))) {

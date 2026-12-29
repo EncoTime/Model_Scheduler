@@ -1,0 +1,13 @@
+{
+  "foCache": "Кэш квот (сек)",
+  "subChannelsTab": "Подписки",
+  "subChannelsMultiTab": "Подписки",
+  "updaterSummary": "Версия и обновления",
+  "updaterApply": "Проверить обновления",
+  "updaterManualHint": "Выполните в терминале для обновления:",
+  "timeoutHint": "• Таймер простоя: потоковые CLI считают время без вывода и продлеваются при активности\n• Предел: до 2× для плана, до 3× для реализации (макс. 1800с)",
+  "triggerModeKeywordsHint": "Запускается только при наличии включённой фразы-триггера; обычные сообщения обрабатывает Hermes.",
+  "errCustomCannotBindAgy": "Пользовательские каналы нельзя привязать к официальному Antigravity CLI.",
+  "errCustomOpencodeDisallowed": "Оплачиваемые каналы нельзя привязать к официальному OpenCode CLI.",
+  "errCustomCannotBindDsh": "Пользовательские каналы нельзя привязать к официальному DeepSeek Harness CLI."
+}

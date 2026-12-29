@@ -52,6 +52,10 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
   { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
+  // Hermes-only host adapter internals
+  { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
+  { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
+  { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   // Restricted internal Antigravity host RPCs
   { id: 'agy-internal-jetbox', pattern: /\bJetboxWriteState\b/u },
   { id: 'agy-internal-refresh-mcp', pattern: /\bRefreshMcpServers\b/u },
@@ -63,12 +67,16 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
 ]);
 
-async function collectTextFiles(dir, out = []) {
+async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      violations.push(`${relative(rootDir, full)}: forbidden symlink in packaged AGY bundle`);
+      continue;
+    }
     if (entry.isDirectory()) {
-      await collectTextFiles(full, out);
+      await collectTextFiles(full, out, violations, rootDir);
     } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
       out.push(full);
     }
@@ -82,8 +90,8 @@ export async function verifyAgyBoundary({
   if (!existsSync(distPluginDir)) {
     throw new Error(`AGY dist directory not found: ${distPluginDir}`);
   }
-  const files = await collectTextFiles(distPluginDir);
   const violations = [];
+  const files = await collectTextFiles(distPluginDir, [], violations, distPluginDir);
 
   for (const relReq of REQUIRED_AGY_FILES) {
     if (!existsSync(join(distPluginDir, relReq))) {

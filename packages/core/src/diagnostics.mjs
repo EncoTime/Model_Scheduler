@@ -76,7 +76,7 @@ function redactLocalPaths(text) {
 }
 
 export function buildDiagnosticsReport({
-  pluginVersion = '3.3.2',
+  pluginVersion = '3.4.0',
   config,
   publicKeys,
   cliStates,
@@ -130,7 +130,7 @@ export function buildDiagnosticsReport({
       selectedModelCount: Array.isArray(p.selectedModels) ? p.selectedModels.length : 0,
       keyCount: keys.length,
       healthyKeyCount: keys.filter(isHealthyKey).length,
-      ...(id === 'agy'
+      ...(p.kind === 'subscription' && p.cli === 'agy'
         ? {
             agyAllowCreditOverages: Boolean(p.agyAllowCreditOverages),
             agyExecMode: p.agyExecMode === 'accept-edits' ? 'accept-edits' : 'auto',

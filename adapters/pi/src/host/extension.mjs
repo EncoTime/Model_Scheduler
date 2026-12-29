@@ -368,17 +368,18 @@ export function createPiExtension({
         if (event?.isError === true) return;
         const details = event?.details && typeof event.details === 'object' ? event.details : null;
         if (details?.ok === false) return;
-        if (details?.status && details.status !== 'succeeded') return;
+        const status = String(details?.status ?? '').trim().toLowerCase();
+        if (status && status !== 'succeeded') return;
         const text = extractEventText(event?.content ?? event?.result?.content ?? event?.output);
-        if (!text || isStrippedRunResultFailureText(text)) return;
-        if (toolName === 'poll_scheduler_run') {
-          const trimmed = text.trim();
-          const isImplStage =
-            details?.stage === 'implement' ||
-            /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(trimmed) ||
-            /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(trimmed);
-          if (!isImplStage) return;
-        }
+        if (text && isStrippedRunResultFailureText(text)) return;
+        const firstLine = (text || '').trim().split(/\r?\n/u, 1)[0] || '';
+        const hasStage3Header =
+          /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
+          /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine);
+        const hasStructuredSuccess =
+          status === 'succeeded' &&
+          (toolName !== 'poll_scheduler_run' || String(details?.stage || '').trim().toLowerCase() === 'implement');
+        if (!hasStructuredSuccess && !hasStage3Header) return;
         implementUnlocked = true;
       });
 

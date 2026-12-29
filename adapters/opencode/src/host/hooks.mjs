@@ -37,18 +37,23 @@ function areAllProseDocPaths(resources, cwd = process.cwd()) {
 }
 
 function isExecuteResultSuccess(result, { isPoll = false } = {}) {
-  if (!result || typeof result !== 'object') return !isPoll;
+  if (!result || typeof result !== 'object') return false;
   if (result.isError === true) return false;
-  const meta = result.structuredContent || result.meta || null;
-  if (meta && typeof meta === 'object') {
-    const status = String(meta.status ?? '').trim().toLowerCase();
-    if (meta.ok === false || (status && status !== 'succeeded')) {
-      return false;
+  const metaCandidates = [result.structuredContent, result.meta].filter((m) => m && typeof m === 'object');
+  if (metaCandidates.length > 0) {
+    for (const meta of metaCandidates) {
+      const status = String(meta.status ?? '').trim().toLowerCase();
+      if (meta.ok === false || (status && status !== 'succeeded')) {
+        return false;
+      }
     }
-    if (isPoll) {
-      return String(meta.stage || '').trim().toLowerCase() === 'implement' && status === 'succeeded';
+    for (const meta of metaCandidates) {
+      const status = String(meta.status ?? '').trim().toLowerCase();
+      if (status === 'succeeded') {
+        return isPoll ? String(meta.stage || '').trim().toLowerCase() === 'implement' : true;
+      }
     }
-    return true;
+    // Fall through when host attached empty/telemetry metadata without `status`.
   }
   let contentText = '';
   if (typeof result.content === 'string') {
@@ -60,6 +65,7 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
       .join('\n')
       .trim();
   }
+  if (!contentText) return false;
   if (contentText.startsWith('{') && contentText.endsWith('}')) {
     try {
       const parsed = JSON.parse(contentText);
@@ -71,20 +77,21 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
         if (isPoll) {
           return String(parsed.stage || '').trim().toLowerCase() === 'implement' && s === 'succeeded';
         }
-        return true;
+        return s === 'succeeded';
       }
     } catch {
       // plain text containing braces is not a structured envelope
     }
   }
-  if (isPoll) {
-    return /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(contentText);
-  }
-  // Fail closed when a host strips `meta`/`isError` and leaves only detached/error/busy status prose
+  // Fail closed when a host strips `meta`/`isError`: require positive Stage 3 succeeded header on line 1.
   if (isStrippedRunResultFailureText(contentText)) {
     return false;
   }
-  return true;
+  const firstLine = contentText.split(/\r?\n/u, 1)[0] || '';
+  return (
+    /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
+    /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)
+  );
 }
 
 export function createOpencodeHookController(service, { defaultCwd = '' } = {}) {

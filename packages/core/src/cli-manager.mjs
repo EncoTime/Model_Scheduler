@@ -2021,7 +2021,7 @@ export async function fetchAgyOfficialReleaseVersion({
   timeoutMs = 6000,
   fetchImpl = fetch,
 } = {}) {
-  if (githubReleaseRepo) {
+  if (process.env.MODEL_SCHEDULER_HERMES_CATALOG !== '1' && githubReleaseRepo) {
     try {
       const endpoint = `https://api.github.com/repos/${githubReleaseRepo}/releases/latest`;
       const { response: res, data } = await fetchWithRetry(endpoint, {

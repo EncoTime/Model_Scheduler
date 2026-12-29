@@ -620,7 +620,10 @@ export function createRoutingTab(ctx) {
     const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
     const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, formatMoney, formatQueryTime, renderRefreshButtonMarkup, renderInfoTip, isConfigLockedByActiveRun, openExternalUrl, panelRoot };
     const agyInstalled = clis?.agy?.installed;
-    const agyProvider = config.providers?.agy || {};
+    const agyProvider =
+      Object.values(config.providers || {}).find(
+        (p) => p && typeof p === 'object' && p.kind === 'subscription' && p.cli === 'agy',
+      ) || {};
     const creditOverageActive = Boolean(
       agyProvider.agyAllowCreditOverages || agyQuota?.cliCreditsEnabled || agyQuota?.overageEnabled,
     );
@@ -932,7 +935,7 @@ export function createRoutingTab(ctx) {
                   ${renderEffortOptions('')}
                 </select>
               </div>
-              <button type="button" class="btn btn-primary" data-add-slot-btn="${stage}"${configLocked ? ' disabled' : ''}>${esc(tr('slotJoin'))}</button>
+              <button type="button" class="btn btn-primary" data-add-slot-btn="${stage}"${configLocked || !providerOpts ? ' disabled' : ''}>${esc(tr('slotJoin'))}</button>
             </div>
           </details>
         </section>`;
@@ -1257,7 +1260,7 @@ export function createRoutingTab(ctx) {
     }
 
     const topCardsHtml = routingExt?.renderTopCards ? routingExt.renderTopCards(extCtx) : '';
-    const isAgyHost = (platformProfile?.builtinProviderId || 'agy') === 'agy';
+    const isAgyHost = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
     const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
     const agyQuotaCard = showAgyQuotaCard ? `
       <section class="card">
@@ -1310,7 +1313,7 @@ export function createRoutingTab(ctx) {
           const isHttpOnly =
             stage === 'plan' &&
             (runner === 'http' ||
-              (wire === 'gemini' && runner === 'auto') ||
+              (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
               (isPackyGeminiGroup && runner === 'auto') ||
               (isCliMissing && runner === 'auto'));
           const effectiveModel = String(s.model || p.defaultModel || '').trim();
@@ -2494,7 +2497,7 @@ export function createRoutingTab(ctx) {
         const isHttpOnly =
           stage === 'plan' &&
           (runner === 'http' ||
-            (wire === 'gemini' && runner === 'auto') ||
+            (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
             (isPackyGeminiGroup && runner === 'auto') ||
             (isCliMissing && runner === 'auto'));
         out.push({
@@ -2678,7 +2681,7 @@ export function createRoutingTab(ctx) {
         const isHttpOnly =
           stage === 'plan' &&
           (runner === 'http' ||
-            (wire === 'gemini' && runner === 'auto') ||
+            (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
             (isPackyGeminiGroup && runner === 'auto') ||
             (isCliMissing && runner === 'auto'));
         const effectiveModel = String(s.model || p.defaultModel || '').trim();

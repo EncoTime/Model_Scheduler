@@ -26,7 +26,7 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode**、**OpenAI Codex** 与 **Pi Coding Agent**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、OpenCode、DeepSeek、Pi）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode**、**OpenAI Codex**、**Pi Coding Agent** 与 **Hermes Agent**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、OpenCode、DeepSeek、Pi）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
   <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
@@ -165,10 +165,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.3.2.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.4.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.3.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.4.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -188,7 +188,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.4.0.tgz
 ```
 
 ### OpenCode
@@ -225,7 +225,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.3.2.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.4.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ### Pi Coding Agent
 
@@ -251,11 +251,35 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.3.2.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.4.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+
+### Hermes Agent
+
+**环境要求：** Node.js `>= 20.0.0`，Python `>= 3.9`，Hermes Agent（`>= 1.1.0`）。
+
+**方式一：一行命令校验安装（推荐）**
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform hermes
+```
+
+Windows（PowerShell）：
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform hermes
+```
+
+**方式二：手动下载预构建包**
+
+1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.4.0.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
+2. 执行 `hermes plugins enable model-scheduler` 启用插件。
+3. 安装后在 Hermes 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式；后续更新请运行 `hermes plugins update model-scheduler`（或重新执行上方安装命令）。
 
 ## 快速上手
 
-1. 在 **Antigravity App** 左侧边栏点击 **Plugins → Model Scheduler**（或在 **DeepSeek Harness** 左侧导航栏 / 会话右侧栏打开），也可以在对话里直接说 `打开 Model Scheduler 控制台`。
+1. 在 **Antigravity App** 左侧边栏点击 **Plugins → Model Scheduler**（或在 **DeepSeek Harness** 左侧导航栏 / 会话右侧栏打开，或在 OpenCode、Pi、Hermes 中输入 `/ms`），也可以在对话里直接说 `打开 Model Scheduler 控制台`。
 2. 添加你的模型渠道与 API Key（或复用已登录的官方 CLI），排好「规划」与「实施」的模型顺序。
 3. 需要多模型协同开发时，在消息里带上 **`Model Scheduler`** 即可：
    > `用 Model Scheduler 开发：为当前项目增加 --version 参数并补齐单元测试`
@@ -267,7 +291,7 @@ Windows（PowerShell）：
 - **纯本地运行**：插件完全在你的本机运行（不支持云端 Remote Agents）；API Key 仅保存在本地，不随备份导出、日志自动脱敏，且不会暴露给大模型。
 - **权限边界清晰**：默认仅在输入触发词时介入（只有手动开启 **全局接管** 才会自动路由）；官方 CLI 的安装与升级操作仅在控制台内手动点击时执行。
 - **严格合规**：仅调用你自己的订阅、API Key 与官方 CLI，不提取登录令牌、不共享账号、不劫持官方客户端。可选的 Google Colab 与 Google Drive 功能同样仅使用你本机官方 CLI 的最小权限授权，且不会在备份中保存任何 Google 凭据。
-- **免责声明**：本项目为独立社区插件，与 Google、DeepSeek、OpenAI、Anthropic、OpenCode 等厂商无官方隶属或背书关系。
+- **免责声明**：本项目为独立社区插件，与 Google、DeepSeek、OpenAI、Anthropic、OpenCode、Nous Research 等厂商无官方隶属或背书关系。
 
 ## 许可协议
 

@@ -178,7 +178,7 @@ describe('OpenCode server plugin, hooks, tools, RPC, and TUI', () => {
         sessionID: 's3',
         tool: 'model_scheduler_run_code_implement',
         status: 'completed',
-        result: { content: 'Done' },
+        result: { content: '[Model Scheduler Stage 3 Implementation] | status=succeeded runId=r-s3\n\nDone' },
       });
       const evAfter = { sessionID: 's3', action: 'edit', resources: ['src/app.js'], effect: 'allow' };
       hooks.onPermissionEvaluate(evAfter);

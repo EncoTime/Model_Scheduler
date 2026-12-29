@@ -12,10 +12,10 @@ usage() {
 Model Scheduler cross-platform installer (macOS / Linux)
 
 Usage:
-  install.sh --platform <agy|dsh|opencode|codex|pi> [options]
+  install.sh --platform <agy|dsh|opencode|codex|pi|hermes> [options]
 
 Options:
-  --platform <agy|dsh|opencode|codex|pi>  Target client platform (required)
+  --platform <agy|dsh|opencode|codex|pi|hermes>  Target client platform (required)
   --version <latest|tag>               Release tag (e.g. v3.1.0) or "latest" (default: latest)
   --repo <owner/repo>                  GitHub repository (default: EncoTime/Model_Scheduler)
   --profile <name>                     DSH profile name (default: web)
@@ -63,9 +63,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$PLATFORM" in
-  agy|dsh|opencode|codex|pi) ;;
+  agy|dsh|opencode|codex|pi|hermes) ;;
   *)
-    echo "Error: --platform must be one of 'agy', 'dsh', 'opencode', 'codex', or 'pi'." >&2
+    echo "Error: --platform must be one of 'agy', 'dsh', 'opencode', 'codex', 'pi', or 'hermes'." >&2
     usage >&2
     exit 1
     ;;
@@ -100,15 +100,22 @@ fi
 SUMS_URL="${BASE_URL}/SHA256SUMS.txt"
 AGY_TARGET_DIR="${HOME}/.gemini/config/plugins/model-scheduler"
 AGY_DATA_DIR="${HOME}/.gemini/antigravity/plugin_data/model-scheduler"
-OPENCODE_DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
+XDG_DATA_HOME_TRIMMED="$(printf '%s' "${XDG_DATA_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+OPENCODE_DATA_HOME="${XDG_DATA_HOME_TRIMMED:-${HOME}/.local/share}"
 OPENCODE_TARGET_DIR="${OPENCODE_DATA_HOME}/opencode/plugins/opencode-model-scheduler"
-DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
+DSH_HOME_TRIMMED="$(printf '%s' "${DSH_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+DSH_HOME_DIR="${DSH_HOME_TRIMMED:-${HOME}/.dsh}"
 DSH_CACHE_DIR="${DSH_HOME_DIR}/plugin_cache/model-scheduler"
-CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
+CODEX_HOME_TRIMMED="$(printf '%s' "${CODEX_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+CODEX_HOME_DIR="${CODEX_HOME_TRIMMED:-${HOME}/.codex}"
 CODEX_MARKETPLACE_DIR="${CODEX_HOME_DIR}/marketplaces/model-scheduler-marketplace"
 PI_AGENT_DIR_TRIMMED="$(printf '%s' "${PI_CODING_AGENT_DIR:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 PI_AGENT_DIR="${PI_AGENT_DIR_TRIMMED:-${HOME}/.pi/agent}"
 PI_TARGET_DIR="${PI_AGENT_DIR}/plugins/pi-model-scheduler"
+HERMES_HOME_TRIMMED="$(printf '%s' "${HERMES_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+HERMES_HOME_DIR="${HERMES_HOME_TRIMMED:-${HOME}/.hermes}"
+HERMES_TARGET_DIR="${HERMES_HOME_DIR}/plugins/model-scheduler"
+HERMES_DATA_DIR="${HERMES_HOME_DIR}/plugin-data/model-scheduler"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[dry-run] Platform: ${PLATFORM}"
@@ -142,6 +149,13 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       echo "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
       echo "[dry-run] Target plugin dir: ${PI_TARGET_DIR}"
       echo "[dry-run] Install command: pi install \"${PI_TARGET_DIR}\" (if pi CLI is available)"
+      ;;
+    hermes)
+      echo "[dry-run] Asset pattern: hermes-model-scheduler-*.zip (resolved from SHA256SUMS.txt)"
+      echo "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
+      echo "[dry-run] Target plugin dir: ${HERMES_TARGET_DIR}"
+      echo "[dry-run] Preserves: ${HERMES_DATA_DIR}, Hermes .env, and Hermes auth.json"
+      echo "[dry-run] Enable command: hermes plugins enable model-scheduler (if hermes CLI is available)"
       ;;
   esac
   exit 0
@@ -197,6 +211,10 @@ sync_with_backup() {
   local backup_dir="${TMP_DIR}/backup-$(basename "$target_dir")"
   local had_existing=0
   rm -rf "$backup_dir" || return 1
+  if [[ -L "$target_dir" || ( -e "$target_dir" && ! -d "$target_dir" ) ]]; then
+    echo "Error: Target path exists as a symlink or non-directory: ${target_dir}" >&2
+    return 1
+  fi
   if [[ -d "$target_dir" ]]; then
     had_existing=1
     mkdir -p "$backup_dir" || return 1
@@ -262,6 +280,9 @@ case "$PLATFORM" in
   pi)
     ASSET_NAME="$(awk '{print $2}' "$SUMS_FILE" | sed 's/^\*//' | grep -E '^pi-model-scheduler-[0-9A-Za-z.-]+\.tgz$' | head -n 1 || true)"
     ;;
+  hermes)
+    ASSET_NAME="$(awk '{print $2}' "$SUMS_FILE" | sed 's/^\*//' | grep -E '^hermes-model-scheduler-[0-9A-Za-z.-]+\.zip$' | head -n 1 || true)"
+    ;;
 esac
 
 if [[ -z "${ASSET_NAME:-}" ]]; then
@@ -308,7 +329,7 @@ case "$PLATFORM" in
     CACHED_TARBALL="${DSH_CACHE_DIR}/${ASSET_NAME}"
     cp -pf "$ASSET_FILE" "$CACHED_TARBALL"
     echo "Installing ${ASSET_NAME} into DeepSeek Harness profile '${PROFILE}'..."
-    dsh plugin --profile "$PROFILE" add "$CACHED_TARBALL"
+    DSH_HOME="$DSH_HOME_DIR" dsh plugin --profile "$PROFILE" add "$CACHED_TARBALL"
     find "$DSH_CACHE_DIR" -maxdepth 1 -type f -name 'dsh-model-scheduler-*.tgz' ! -name "$ASSET_NAME" -delete 2>/dev/null || true
     echo "Installed Model Scheduler for DeepSeek Harness (profile: ${PROFILE})."
     ;;
@@ -339,14 +360,14 @@ case "$PLATFORM" in
     sync_with_backup "$STAGE_DIR" "$CODEX_MARKETPLACE_DIR"
     echo "Installed Codex marketplace files -> ${CODEX_MARKETPLACE_DIR}"
     add_err=""
-    if ! add_err="$(codex plugin marketplace add "$CODEX_MARKETPLACE_DIR" 2>&1)"; then
+    if ! add_err="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin marketplace add "$CODEX_MARKETPLACE_DIR" 2>&1)"; then
       if printf '%s' "$add_err" | grep -iqE 'already added from a different source'; then
         echo "Marketplace points to a different local directory; replacing registration..." >&2
-        if ! rem_err="$(codex plugin marketplace remove model-scheduler-marketplace 2>&1)"; then
+        if ! rem_err="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin marketplace remove model-scheduler-marketplace 2>&1)"; then
           echo "Error: codex plugin marketplace remove failed: ${rem_err}" >&2
           exit 1
         fi
-        if ! readd_err="$(codex plugin marketplace add "$CODEX_MARKETPLACE_DIR" 2>&1)"; then
+        if ! readd_err="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin marketplace add "$CODEX_MARKETPLACE_DIR" 2>&1)"; then
           echo "Error: codex plugin marketplace add failed after remove: ${readd_err}" >&2
           exit 1
         fi
@@ -358,14 +379,14 @@ case "$PLATFORM" in
       fi
     fi
     plugin_out=""
-    if ! plugin_out="$(codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
+    if ! plugin_out="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
       if printf '%s' "$plugin_out" | grep -iqE 'already[[:space:]]+installed'; then
         echo "Plugin already installed; reinstalling updated version from marketplace..."
-        if ! rem_p_err="$(codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1)"; then
+        if ! rem_p_err="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1)"; then
           echo "Error: codex plugin remove failed: ${rem_p_err}" >&2
           exit 1
         fi
-        if ! readd_p_err="$(codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
+        if ! readd_p_err="$(CODEX_HOME="$CODEX_HOME_DIR" codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
           echo "Error: codex plugin add failed after remove: ${readd_p_err}" >&2
           exit 1
         fi
@@ -389,7 +410,7 @@ case "$PLATFORM" in
     echo "Installed Model Scheduler for Pi Coding Agent -> ${PI_TARGET_DIR}"
     if command -v pi >/dev/null 2>&1; then
       pi_out=""
-      if pi_out="$(pi install "$PI_TARGET_DIR" 2>&1)"; then
+      if pi_out="$(PI_CODING_AGENT_DIR="$PI_AGENT_DIR" pi install "$PI_TARGET_DIR" 2>&1)"; then
         echo "Registered Model Scheduler in Pi Coding Agent."
       elif printf '%s' "$pi_out" | grep -iqE 'already[[:space:]]+(installed|added|configured)'; then
         echo "Model Scheduler is already registered in Pi Coding Agent; files updated in place."
@@ -402,6 +423,35 @@ case "$PLATFORM" in
       echo "  pi install \"${PI_TARGET_DIR}\""
       echo "Or install directly from the distribution branch:"
       echo "  pi install git:github.com/${REPO}@dist/pi"
+    fi
+    ;;
+  hermes)
+    require_cmd unzip
+    STAGE_DIR="${TMP_DIR}/stage"
+    mkdir -p "$STAGE_DIR"
+    unzip -q "$ASSET_FILE" -d "$STAGE_DIR"
+    if [[ ! -f "${STAGE_DIR}/plugin.yaml" || ! -f "${STAGE_DIR}/__init__.py" || ! -f "${STAGE_DIR}/dist/bridge.mjs" ]]; then
+      echo "Error: Extracted Hermes archive is missing plugin.yaml, __init__.py, or dist/bridge.mjs." >&2
+      exit 1
+    fi
+    sync_with_backup "$STAGE_DIR" "$HERMES_TARGET_DIR"
+    echo "Installed Model Scheduler for Hermes Agent -> ${HERMES_TARGET_DIR}"
+    if command -v hermes >/dev/null 2>&1; then
+      set +e
+      HERMES_ENABLE_OUT="$(HERMES_HOME="$HERMES_HOME_DIR" hermes plugins enable model-scheduler 2>&1)"
+      HERMES_ENABLE_RC=$?
+      set -e
+      if [[ "$HERMES_ENABLE_RC" -eq 0 ]]; then
+        echo "Enabled Model Scheduler in Hermes Agent."
+      elif printf '%s' "$HERMES_ENABLE_OUT" | grep -qiE 'already[[:space:]]+(enabled|active)'; then
+        echo "Model Scheduler is already enabled in Hermes Agent."
+      else
+        echo "Error: 'hermes plugins enable model-scheduler' failed (exit ${HERMES_ENABLE_RC}): ${HERMES_ENABLE_OUT}" >&2
+        exit "$HERMES_ENABLE_RC"
+      fi
+    else
+      echo "Hermes CLI ('hermes') not found in PATH. Enable manually after installing Hermes:"
+      echo "  hermes plugins enable model-scheduler"
     fi
     ;;
 esac

@@ -8,11 +8,12 @@
   .\scripts\install.ps1 -Platform opencode
   .\scripts\install.ps1 -Platform codex
   .\scripts\install.ps1 -Platform pi
+  .\scripts\install.ps1 -Platform hermes
   .\scripts\install.ps1 -Platform agy -DryRun
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('agy', 'dsh', 'opencode', 'codex', 'pi')]
+  [ValidateSet('agy', 'dsh', 'opencode', 'codex', 'pi', 'hermes')]
   [string]$Platform,
 
   [string]$Version = 'latest',
@@ -55,15 +56,21 @@ $homeRoot = if ($HOME) { $HOME } else { $env:USERPROFILE }
 $sumsUrl = "$baseUrl/SHA256SUMS.txt"
 $agyTargetDir = Join-Path $homeRoot '.gemini\config\plugins\model-scheduler'
 $agyDataDir = Join-Path $homeRoot '.gemini\antigravity\plugin_data\model-scheduler'
-$dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $homeRoot '.dsh' }
+$dshHomeTrimmed = if ($env:DSH_HOME) { $env:DSH_HOME.Trim() } else { '' }
+$dshHome = if ($dshHomeTrimmed) { $dshHomeTrimmed } else { Join-Path $homeRoot '.dsh' }
 $dshCacheDir = Join-Path $dshHome 'plugin_cache\model-scheduler'
-$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $homeRoot 'AppData\Local' }
+$localAppDataTrimmed = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA.Trim() } else { '' }
+$localAppData = if ($localAppDataTrimmed) { $localAppDataTrimmed } else { Join-Path $homeRoot 'AppData\Local' }
 $opencodeTargetDir = Join-Path $localAppData 'opencode\plugins\opencode-model-scheduler'
-$codexHomeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $homeRoot '.codex' }
+$codexHomeTrimmed = if ($env:CODEX_HOME) { $env:CODEX_HOME.Trim() } else { '' }
+$codexHomeDir = if ($codexHomeTrimmed) { $codexHomeTrimmed } else { Join-Path $homeRoot '.codex' }
 $codexMarketplaceDir = Join-Path $codexHomeDir 'marketplaces\model-scheduler-marketplace'
 $piAgentDirTrimmed = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR.Trim() } else { '' }
 $piAgentDir = if ($piAgentDirTrimmed) { $piAgentDirTrimmed } else { Join-Path $homeRoot '.pi\agent' }
 $piTargetDir = Join-Path $piAgentDir 'plugins\pi-model-scheduler'
+$hermesHomeDir = if ($env:HERMES_HOME -and $env:HERMES_HOME.Trim()) { $env:HERMES_HOME.Trim() } else { Join-Path $homeRoot '.hermes' }
+$hermesTargetDir = Join-Path $hermesHomeDir 'plugins\model-scheduler'
+$hermesDataDir = Join-Path $hermesHomeDir 'plugin-data\model-scheduler'
 
 function Test-IsReparsePoint {
   param([Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item)
@@ -159,6 +166,10 @@ function Sync-WithBackup {
   if (Test-Path -LiteralPath $backupDir) {
     Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
   }
+  $existingTarget = Get-Item -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue
+  if ($null -ne $existingTarget -and ((Test-IsReparsePoint -Item $existingTarget) -or -not $existingTarget.PSIsContainer)) {
+    throw "Target path exists as a symlink/junction or non-directory: $TargetDir"
+  }
   $hadExisting = Test-Path -LiteralPath $TargetDir -PathType Container
   if ($hadExisting) {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
@@ -230,6 +241,13 @@ if ($DryRun) {
       Write-Host "[dry-run] Target plugin dir: $piTargetDir"
       Write-Host "[dry-run] Install command: pi install `"$piTargetDir`" (if pi CLI is available)"
     }
+    'hermes' {
+      Write-Host "[dry-run] Asset pattern: hermes-model-scheduler-*.zip (resolved from SHA256SUMS.txt)"
+      Write-Host "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
+      Write-Host "[dry-run] Target plugin dir: $hermesTargetDir"
+      Write-Host "[dry-run] Preserves: $hermesDataDir, Hermes .env, and Hermes auth.json"
+      Write-Host "[dry-run] Enable command: hermes plugins enable model-scheduler (if hermes CLI is available)"
+    }
   }
   exit 0
 }
@@ -278,6 +296,11 @@ try {
         $expectedHash = $hash
         break
       }
+      if ($Platform -eq 'hermes' -and $name -match '^hermes-model-scheduler-[0-9A-Za-z.-]+\.zip$') {
+        $assetName = $name
+        $expectedHash = $hash
+        break
+      }
     }
   }
 
@@ -315,9 +338,20 @@ try {
       $cachedTarball = Join-Path $dshCacheDir $assetName
       Copy-Item -LiteralPath $assetPath -Destination $cachedTarball -Force
       Write-Host "Installing $assetName into DeepSeek Harness profile '$Profile'..."
-      & dsh plugin --profile $Profile add $cachedTarball
-      if ($LASTEXITCODE -ne 0) {
-        throw "dsh plugin add failed with exit code $LASTEXITCODE"
+      $prevDshHome = $env:DSH_HOME
+      try {
+        $env:DSH_HOME = $dshHome
+        $global:LASTEXITCODE = 1
+        & dsh plugin --profile $Profile add $cachedTarball
+        if ($LASTEXITCODE -ne 0) {
+          throw "dsh plugin add failed with exit code $LASTEXITCODE"
+        }
+      } finally {
+        if ($null -eq $prevDshHome) {
+          Remove-Item Env:DSH_HOME -ErrorAction SilentlyContinue
+        } else {
+          $env:DSH_HOME = $prevDshHome
+        }
       }
       Get-ChildItem -LiteralPath $dshCacheDir -Filter 'dsh-model-scheduler-*.tgz' -File | Where-Object { $_.Name -ne $assetName } | Remove-Item -Force -ErrorAction SilentlyContinue
       Write-Host "Installed Model Scheduler for DeepSeek Harness (profile: $Profile)."
@@ -335,6 +369,7 @@ try {
       New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
       Push-Location -LiteralPath $tmpDir
       try {
+        $global:LASTEXITCODE = 1
         & $tarExe -xzf $assetName -C stage --strip-components=1
         if ($LASTEXITCODE -ne 0) {
           throw "tar extraction failed with exit code $LASTEXITCODE"
@@ -362,17 +397,22 @@ try {
       Sync-WithBackup -StageDir $stageDir -TargetDir $codexMarketplaceDir -TempRoot $tmpDir
       Write-Host "Installed Codex marketplace files -> $codexMarketplaceDir"
       $prevEap = $ErrorActionPreference
+      $prevCodexHome = $env:CODEX_HOME
       $ErrorActionPreference = 'Continue'
       try {
+        $env:CODEX_HOME = $codexHomeDir
+        $global:LASTEXITCODE = 1
         $addOut = & codex plugin marketplace add $codexMarketplaceDir 2>&1
         if ($LASTEXITCODE -ne 0) {
           $addText = ($addOut | Out-String)
           if ($addText -match 'already added from a different source') {
             Write-Warning 'Marketplace points to a different local directory; replacing registration...'
+            $global:LASTEXITCODE = 1
             $remOut = & codex plugin marketplace remove model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin marketplace remove failed with exit code $LASTEXITCODE`: $remOut"
             }
+            $global:LASTEXITCODE = 1
             $readdOut = & codex plugin marketplace add $codexMarketplaceDir 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin marketplace add failed after remove with exit code $LASTEXITCODE`: $readdOut"
@@ -383,14 +423,17 @@ try {
             throw "codex plugin marketplace add failed with exit code $LASTEXITCODE`: $addOut"
           }
         }
+        $global:LASTEXITCODE = 1
         $pluginOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
         if ($LASTEXITCODE -ne 0) {
           if (($pluginOut | Out-String) -match 'already\s+installed') {
             Write-Host 'Plugin already installed; reinstalling updated version from marketplace...'
+            $global:LASTEXITCODE = 1
             $remPOut = & codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin remove failed with exit code $LASTEXITCODE`: $remPOut"
             }
+            $global:LASTEXITCODE = 1
             $readdPOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin add failed after remove with exit code $LASTEXITCODE`: $readdPOut"
@@ -400,6 +443,11 @@ try {
           }
         }
       } finally {
+        if ($null -eq $prevCodexHome) {
+          Remove-Item Env:CODEX_HOME -ErrorAction SilentlyContinue
+        } else {
+          $env:CODEX_HOME = $prevCodexHome
+        }
         $ErrorActionPreference = $prevEap
       }
       Write-Host 'Installed Model Scheduler for OpenAI Codex (model-scheduler@model-scheduler-marketplace).'
@@ -417,6 +465,7 @@ try {
       New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
       Push-Location -LiteralPath $tmpDir
       try {
+        $global:LASTEXITCODE = 1
         & $tarExe -xzf $assetName -C stage --strip-components=1
         if ($LASTEXITCODE -ne 0) {
           throw "tar extraction failed with exit code $LASTEXITCODE"
@@ -431,8 +480,10 @@ try {
       Write-Host "Installed Model Scheduler for Pi Coding Agent -> $piTargetDir"
       if (Get-Command pi -ErrorAction SilentlyContinue) {
         $prevEap = $ErrorActionPreference
+        $prevPiDir = $env:PI_CODING_AGENT_DIR
         $ErrorActionPreference = 'Continue'
         try {
+          $env:PI_CODING_AGENT_DIR = $piAgentDir
           $global:LASTEXITCODE = 1
           $piOut = & pi install $piTargetDir 2>&1
           $piExit = $LASTEXITCODE
@@ -445,6 +496,11 @@ try {
             throw "pi install failed (exit=$piExit): $piText"
           }
         } finally {
+          if ($null -eq $prevPiDir) {
+            Remove-Item Env:PI_CODING_AGENT_DIR -ErrorAction SilentlyContinue
+          } else {
+            $env:PI_CODING_AGENT_DIR = $prevPiDir
+          }
           $ErrorActionPreference = $prevEap
         }
       } else {
@@ -452,6 +508,44 @@ try {
         Write-Host "  pi install `"$piTargetDir`""
         Write-Host 'Or install directly from the distribution branch:'
         Write-Host "  pi install git:github.com/$Repo@dist/pi"
+      }
+    }
+    'hermes' {
+      $stageDir = Join-Path $tmpDir 'stage'
+      Expand-Archive -LiteralPath $assetPath -DestinationPath $stageDir -Force
+      if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'plugin.yaml')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir '__init__.py')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir 'dist\bridge.mjs'))) {
+        throw 'Extracted Hermes archive is missing plugin.yaml, __init__.py, or dist\bridge.mjs.'
+      }
+      Sync-WithBackup -StageDir $stageDir -TargetDir $hermesTargetDir -TempRoot $tmpDir
+      Write-Host "Installed Model Scheduler for Hermes Agent -> $hermesTargetDir"
+      if (Get-Command hermes -ErrorAction SilentlyContinue) {
+        $prevEap = $ErrorActionPreference
+        $prevHermesHome = $env:HERMES_HOME
+        $ErrorActionPreference = 'Continue'
+        try {
+          $env:HERMES_HOME = $hermesHomeDir
+          $global:LASTEXITCODE = 1
+          $hermesOut = & hermes plugins enable model-scheduler 2>&1
+          $hermesExit = $LASTEXITCODE
+          $hermesText = ($hermesOut | Out-String)
+          if ($hermesExit -eq 0) {
+            Write-Host 'Enabled Model Scheduler in Hermes Agent.'
+          } elseif ($hermesText -match 'already\s+(enabled|active)') {
+            Write-Host 'Model Scheduler is already enabled in Hermes Agent.'
+          } else {
+            throw "hermes plugins enable model-scheduler failed with exit code $hermesExit`: $hermesText"
+          }
+        } finally {
+          if ($null -eq $prevHermesHome) {
+            Remove-Item Env:HERMES_HOME -ErrorAction SilentlyContinue
+          } else {
+            $env:HERMES_HOME = $prevHermesHome
+          }
+          $ErrorActionPreference = $prevEap
+        }
+      } else {
+        Write-Host "Hermes CLI ('hermes') not found in PATH. Enable manually after installing Hermes:"
+        Write-Host '  hermes plugins enable model-scheduler'
       }
     }
   }

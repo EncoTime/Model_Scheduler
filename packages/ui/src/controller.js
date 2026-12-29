@@ -52,7 +52,7 @@ export function mountConsole(rootEl, options = {}) {
     translateServerMessage,
   } = i18n;
   const FALLBACK_VERSION = String(platformProfile.fallbackVersion || '0.0.0');
-  const builtinProviderId = String(platformProfile.builtinProviderId || 'agy');
+  const builtinProviderId = String(platformProfile.builtinProviderId ?? 'agy');
   const dismissedUpdateStorageKey = String(platformProfile.dismissedUpdateStorageKey || 'ms_dismissed_update_ver');
   let extensions = typeof extensionsOption === 'object' && extensionsOption ? extensionsOption : {};
   const { domId, idAttrs, byId, qs, qsa } = createDomScope(rootEl, { scoped });
@@ -3225,7 +3225,8 @@ function formatInfoTipBodyHtml(cleanText) {
     if (bulletMatch) {
       const item = bulletMatch[1];
       const leadMatch = /^([^:：\n]{1,28})([:：]\s*)(.+)$/u.exec(item);
-      if (leadMatch && !leadMatch[1].toLowerCase().includes('http')) {
+      const isUrlScheme = leadMatch && leadMatch[2] === ':' && leadMatch[3].startsWith('//');
+      if (leadMatch && !isUrlScheme) {
         bullets.push(
           `<li><strong class="info-tip-lead">${esc(leadMatch[1])}${esc(leadMatch[2])}</strong>${esc(leadMatch[3])}</li>`,
         );
@@ -3573,7 +3574,7 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
         ? getPackyGroupRecommendedWireUi(effGroup)
         : provider.wireApi;
     if ((slot.runner === 'http' || ((slot.runner === 'codex' || slot.runner === 'pi') && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (effectiveWire === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
+    if (effectiveWire === 'gemini' && provider.kind !== 'subscription' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
     const isRestricted =
       typeof isPackyGroupRestrictedUi === 'function'
         ? Boolean(effGroup && isPackyGroupRestrictedUi(effGroup))
@@ -3587,7 +3588,7 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
             : 'codex';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
     }
-    if (stage === 'implement' && (slot.runner === 'http' || (effectiveWire === 'gemini' && slot.runner !== 'pi'))) continue;
+    if (stage === 'implement' && (slot.runner === 'http' || (effectiveWire === 'gemini' && provider.kind !== 'subscription' && slot.runner !== 'pi'))) continue;
     const cap = provider.kind === 'subscription' ? 1 : 2;
     const used = perProvider.get(providerId) || 0;
     if (used >= cap) continue;

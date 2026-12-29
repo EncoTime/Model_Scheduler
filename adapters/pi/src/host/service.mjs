@@ -14,7 +14,7 @@ import { PiReleaseChecker } from '#pi/release-check.mjs';
 import * as piStoreModule from '#pi/store.mjs';
 import * as piTriggersModule from '#pi/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.3.2';
+export const PLUGIN_VERSION = '3.4.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 

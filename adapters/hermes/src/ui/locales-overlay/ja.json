@@ -1,0 +1,13 @@
+{
+  "foCache": "枠キャッシュ (秒)",
+  "subChannelsTab": "サブスクリプション",
+  "subChannelsMultiTab": "サブスクリプション",
+  "updaterSummary": "バージョンと更新",
+  "updaterApply": "更新を確認",
+  "updaterManualHint": "更新するにはターミナルで次のコマンドを実行してください：",
+  "timeoutHint": "• 計測方式：ストリーミング CLI は無出力時間で計測し、出力中は自動延長\n• 自動上限：計画は最大 2×、実装は最大 3×（上限 1800s）",
+  "triggerModeKeywordsHint": "有効なトリガー語が含まれる場合のみ起動し、通常の会話は Hermes のまま応答します。",
+  "errCustomCannotBindAgy": "カスタムチャネルは公式 Antigravity CLI に紐付けできません。",
+  "errCustomOpencodeDisallowed": "カスタム従量チャネルは公式 OpenCode サブスクリプション CLI に紐付けできません。",
+  "errCustomCannotBindDsh": "カスタムチャネルは公式 DeepSeek Harness CLI に紐付けできません。"
+}

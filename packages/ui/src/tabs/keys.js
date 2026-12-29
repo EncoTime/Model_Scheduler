@@ -51,7 +51,7 @@ export function createKeysTab(ctx) {
     const keysExt = typeof extensions !== 'undefined' ? extensions?.keys : null;
     const subProviders = keysExt?.getSubscriptionProviders
       ? keysExt.getSubscriptionProviders(config)
-      : (config.providers?.agy?.id === 'agy' ? [config.providers.agy] : []);
+      : allProviders.filter((p) => p.kind === 'subscription' && p.cli !== 'opencode');
 
     const subLabel = keysExt?.getSubscriptionsTabLabel
       ? keysExt.getSubscriptionsTabLabel(subProviders)
@@ -1140,12 +1140,19 @@ export function createKeysTab(ctx) {
             } else if (action === 'confirm_group') {
               const keysSeq = ++uiState.keysReqSeq;
               const rowEl = btn.closest('[data-key-row-id]');
-              const chosenGroup = rowEl?.querySelector('[data-key-group-select]')?.value?.trim() || '';
+              const pickerEl = rowEl?.querySelector('[data-key-group-picker]');
+              const selectedGroups = pickerEl
+                ? [...pickerEl.querySelectorAll('input[type="checkbox"]:checked')]
+                    .map((cb) => cb.value.trim())
+                    .filter(Boolean)
+                : [];
               const res = await callTool('app_manage_keys', {
                 providerId,
                 action: 'set_group',
                 keyId,
-                ...(chosenGroup ? { tokenGroup: chosenGroup } : {}),
+                ...(selectedGroups.length > 0
+                  ? { tokenGroups: selectedGroups, tokenGroup: selectedGroups[0] }
+                  : {}),
                 confirmGroup: true,
               });
               if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
@@ -1153,7 +1160,14 @@ export function createKeysTab(ctx) {
               if (res.config) uiState.data.config = res.config;
               if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
               if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
-              showToast(tr('toastPackyGroupConfirmed', { group: chosenGroup || '' }));
+              const confirmedList = (res.keys?.[providerId] || []).find((k) => k?.id === keyId);
+              const groupLabel =
+                selectedGroups.length > 0
+                  ? selectedGroups.join(', ')
+                  : Array.isArray(confirmedList?.tokenGroups) && confirmedList.tokenGroups.length > 0
+                    ? confirmedList.tokenGroups.join(', ')
+                    : String(confirmedList?.tokenGroup || '');
+              showToast(tr('toastPackyGroupConfirmed', { group: groupLabel }));
             } else if (action === 'move_up' || action === 'move_down') {
               const keysSeq = ++uiState.keysReqSeq;
               const res = await callTool('app_manage_keys', {

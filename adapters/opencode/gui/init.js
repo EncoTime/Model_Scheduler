@@ -19,7 +19,7 @@ module.exports = {
       status: 'idle',
       url: '',
       port: 0,
-      version: '3.3.2',
+      version: '3.4.0',
       triggerMode: 'keywords',
       activeRunsCount: 0,
       summaryText: '',
@@ -107,7 +107,7 @@ module.exports = {
           state.status = 'ready';
           state.url = String(info.url || '');
           state.port = Number(info.port || 0);
-          state.version = String(info.version || '3.3.2');
+          state.version = String(info.version || '3.4.0');
           state.triggerMode = String(info.triggerMode || 'keywords');
           state.activeRunsCount = Number(info.activeRunsCount || 0);
           if (state.url) ensureEmbed(state.url, state.port, Boolean(forceNavigate));

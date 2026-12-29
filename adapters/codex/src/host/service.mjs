@@ -14,7 +14,7 @@ import { CodexReleaseChecker } from '#codex/release-check.mjs';
 import * as codexStoreModule from '#codex/store.mjs';
 import * as codexTriggersModule from '#codex/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.3.2';
+export const PLUGIN_VERSION = '3.4.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 

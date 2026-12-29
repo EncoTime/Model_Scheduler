@@ -6,6 +6,7 @@
  *   - dist/opencode -> exact standalone dist/opencode/ contents (validated with verifyOpencodeBoundary)
  *   - dist/codex    -> exact standalone dist/codex-marketplace/ contents (validated with verifyCodexBoundary)
  *   - dist/pi       -> exact standalone dist/pi/ contents (validated with verifyPiBoundary)
+ *   - dist/hermes   -> exact standalone dist/hermes/ contents (validated with verifyHermesBoundary)
  *
  * Defaults to --dry-run. Never pushes unless --push is explicitly passed.
  */
@@ -20,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
 import { verifyCodexBoundary } from '#compliance/verify-codex-boundary.mjs';
 import { verifyDshBoundary } from '#compliance/verify-dsh-boundary.mjs';
+import { verifyHermesBoundary } from '#compliance/verify-hermes-boundary.mjs';
 import { verifyOpencodeBoundary } from '#compliance/verify-opencode-boundary.mjs';
 import { verifyPiBoundary } from '#compliance/verify-pi-boundary.mjs';
 
@@ -48,8 +50,8 @@ function parseArgs(argv) {
       push = false;
     }
   }
-  if (!['agy', 'dsh', 'opencode', 'codex', 'pi', 'all'].includes(target)) {
-    throw new Error(`Invalid --target "${target}". Expected agy, dsh, opencode, codex, pi, or all.`);
+  if (!['agy', 'dsh', 'opencode', 'codex', 'pi', 'hermes', 'all'].includes(target)) {
+    throw new Error(`Invalid --target "${target}". Expected agy, dsh, opencode, codex, pi, hermes, or all.`);
   }
   return { target, dryRun, commit, push };
 }
@@ -145,6 +147,19 @@ async function stagePiTree(stageDir) {
   return { branch: 'dist/pi', name: pkg.name, version: pkg.version, fileCount, boundaryScanned: boundary.scannedFiles };
 }
 
+async function stageHermesTree(stageDir) {
+  const srcDir = join(distDir, 'hermes');
+  if (!existsSync(join(srcDir, 'plugin.yaml'))) {
+    throw new Error('dist/hermes/plugin.yaml not found. Run npm run pack:all first.');
+  }
+  await cp(srcDir, stageDir, { recursive: true, force: true });
+  const boundary = await verifyHermesBoundary({ distHermesDir: stageDir });
+  const yaml = await readFile(join(stageDir, 'plugin.yaml'), 'utf8');
+  const version = /^version:\s*["']?([^"'\r\n]+)["']?/mu.exec(yaml)?.[1]?.trim() || '';
+  const fileCount = await countFiles(stageDir);
+  return { branch: 'dist/hermes', name: 'model-scheduler', version, fileCount, boundaryScanned: boundary.scannedFiles };
+}
+
 export function commitOrphanBranch(branch, stageDir, version, { push = false, expectedFileCount = null, targetRepoDir = rootDir } = {}) {
   const env = { ...process.env };
   delete env.GIT_DIR;
@@ -227,7 +242,7 @@ async function main() {
   const { target, dryRun, commit, push } = parseArgs(process.argv.slice(2));
   const rootPkg = JSON.parse(await readFile(join(rootDir, 'package.json'), 'utf8'));
   const rootVersion = String(rootPkg.version || '').trim();
-  const targets = target === 'all' ? ['agy', 'dsh', 'opencode', 'codex', 'pi'] : [target];
+  const targets = target === 'all' ? ['agy', 'dsh', 'opencode', 'codex', 'pi', 'hermes'] : [target];
   const scratchRoot = await mkdtemp(join(tmpdir(), 'ms-dist-export-'));
 
   try {
@@ -243,7 +258,9 @@ async function main() {
               ? await stageOpencodeTree(stageDir)
               : t === 'codex'
                 ? await stageCodexTree(stageDir)
-                : await stagePiTree(stageDir);
+                : t === 'pi'
+                  ? await stagePiTree(stageDir)
+                  : await stageHermesTree(stageDir);
       if (info.version !== rootVersion) {
         throw new Error(
           `Version mismatch for ${info.branch}: staged v${info.version} !== root package.json v${rootVersion}. Run npm run pack:all first.`,

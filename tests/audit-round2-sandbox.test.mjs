@@ -270,7 +270,8 @@ test('R2-P1-10: stripped non-succeeded statuses and router rejection prefixes fa
     assert.equal(isToolResponseSuccess(msg), false);
   }
   assert.equal(isToolResponseSuccess('[Model Scheduler Stage 3 Implementation] | status=succeeded runId=r1', { isPoll: true }), true);
-  assert.equal(isToolResponseSuccess('Done'), true);
+  assert.equal(isToolResponseSuccess('[Model Scheduler Stage 3 Implementation] | status=succeeded runId=r1\n\nDone'), true);
+  assert.equal(isToolResponseSuccess('Done'), false);
 
   const hooks = createOpencodeHookController(
     {

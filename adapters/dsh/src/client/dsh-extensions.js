@@ -7,7 +7,7 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.3.2';
+export const FALLBACK_VERSION = '3.4.0';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
@@ -313,7 +313,9 @@ export function createDshExtensions(api) {
         return stage === 'direct';
       },
       isAgyQuotaVisible(data) {
-        const agyProv = data?.config?.providers?.agy;
+        const agyProv = Object.values(data?.config?.providers || {}).find(
+          (p) => p && typeof p === 'object' && p.kind === 'subscription' && p.cli === 'agy',
+        );
         if (agyProv) return agyProv.enabled !== false;
         return Boolean(data?.clis?.agy?.installed);
       },
@@ -502,10 +504,11 @@ export function createDshExtensions(api) {
 
     keys: {
       getSubscriptionProviders(config) {
-        return [
-          ...(config.providers?.dsh?.id === 'dsh' ? [config.providers.dsh] : []),
-          ...(config.providers?.agy?.id === 'agy' ? [config.providers.agy] : []),
-        ];
+        const list = Object.values(config?.providers || {}).filter(
+          (p) => p && typeof p === 'object' && p.kind === 'subscription' && (p.cli === 'dsh' || p.cli === 'agy'),
+        );
+        list.sort((a, b) => (a.cli === 'dsh' ? -1 : b.cli === 'dsh' ? 1 : 0));
+        return list;
       },
       getSubscriptionsTabLabel(subProviders) {
         return subProviders.length > 1 ? tr('subChannelsMultiTab') : tr('subChannelsTab');

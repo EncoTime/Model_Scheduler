@@ -119,11 +119,12 @@ export function createProvidersTab(ctx) {
 
   function renderProviderPickerList() {
     const configLocked = isConfigLockedByActiveRun();
+    const hasProviders = Object.values(uiState.data?.config?.providers || {}).some((p) => p && typeof p === 'object');
     return `
       <section class="card">
         <div class="card-header">
           <div class="slot-actions">
-            <button type="button" class="btn btn-sm btn-ghost" ${idAttrs("btn-picker-back")}>${esc(tr('back'))}</button>
+            ${hasProviders ? `<button type="button" class="btn btn-sm btn-ghost" ${idAttrs("btn-picker-back")}>${esc(tr('back'))}</button>` : ''}
             <h2 class="card-title">${esc(tr('pickerTitle'))}</h2>
           </div>
         </div>
@@ -179,7 +180,7 @@ export function createProvidersTab(ctx) {
           </div>
 
           ${
-            !isPackyDraft
+            !isPackyDraft && !(d.kind === 'subscription' && d.cli !== 'opencode')
               ? `<div class="field">
                   <label>${esc(tr('wireApiLabel'))}</label>
                   <select ${idAttrs("add-prov-wire")}${configLocked ? ' disabled' : ''}>${renderWireOptions(d.wireApi)}</select>
@@ -187,7 +188,9 @@ export function createProvidersTab(ctx) {
               : ''
           }
 
-          <div class="field full">
+          ${
+            !(d.kind === 'subscription' && d.cli !== 'opencode')
+              ? `<div class="field full">
             <div class="field-label-row">
               <label for="${domId("add-prov-baseurl")}">${esc(tr('baseUrlLabel'))}</label>
               <button type="button" class="field-copy-btn" data-copy-baseurl="add-prov-baseurl">${esc(tr('copyBaseUrl'))}</button>
@@ -203,7 +206,9 @@ export function createProvidersTab(ctx) {
                   </div>`
                 : ''
             }
-          </div>
+          </div>`
+              : ''
+          }
 
           <div class="field">
             <div class="label-with-tip">
@@ -266,16 +271,15 @@ export function createProvidersTab(ctx) {
       (config.providers && Object.hasOwn(config.providers, uiState.selectedProvider)
         ? config.providers[uiState.selectedProvider]
         : null) || providers[0];
-    if (!current) {
-      return `${lockBanner}<div class="notice"><span>${esc(tr('noOtherProviders'))}</span></div>`;
+    if (current) {
+      uiState.selectedProvider = current.id;
     }
-    uiState.selectedProvider = current.id;
 
     const pills =
       providers
         .map(
           (p) =>
-            `<button type="button" class="pill-btn ${!uiState.providerPickerMode && p.id === current.id ? 'active' : ''}" data-select-provider="${esc(p.id)}">${esc(p.name)}</button>`,
+            `<button type="button" class="pill-btn ${!uiState.providerPickerMode && p.id === current?.id ? 'active' : ''}" data-select-provider="${esc(p.id)}">${esc(p.name)}</button>`,
         )
         .join('') +
       `<button type="button" class="pill-btn pill-add ${uiState.providerPickerMode ? 'active' : ''}" ${idAttrs("btn-open-add-provider")} title="${esc(tr('addProviderTitle'))}"${configLocked ? ' disabled' : ''}>+</button>`;
@@ -285,6 +289,9 @@ export function createProvidersTab(ctx) {
     }
     if (uiState.providerPickerMode === 'form') {
       return `${lockBanner}<div class="pills">${pills}</div>${renderProviderAddForm()}`;
+    }
+    if (!current) {
+      return `${lockBanner}<div class="pills">${pills}</div>${renderProviderPickerList()}`;
     }
 
     const fetched = Array.isArray(current.fetchedModels)
@@ -449,7 +456,7 @@ export function createProvidersTab(ctx) {
           </div>
 
           ${
-            !current.builtin
+            !current.builtin && !(current.kind === 'subscription' && current.cli !== 'opencode')
               ? `<div class="field full">
                   <div class="field-label-row">
                     <label for="${domId("prov-baseurl")}">${esc(tr('baseUrlLabel'))}</label>
@@ -713,6 +720,8 @@ export function createProvidersTab(ctx) {
         uiState.providerDraft = {
           templateId: tpl.id,
           name: tpl.name,
+          kind: tpl.kind || 'payg',
+          cli: tpl.cli || 'auto',
           defaultBaseUrl: tpl.defaultBaseUrl,
           baseUrl: '',
           wireApi: tpl.wireApi || 'chat',
@@ -746,6 +755,8 @@ export function createProvidersTab(ctx) {
       uiState.providerDraft = {
         templateId: tpl.id,
         name: tpl.name,
+        kind: tpl.kind || 'payg',
+        cli: tpl.cli || 'auto',
         defaultBaseUrl: tpl.defaultBaseUrl,
         baseUrl: '',
         wireApi: tpl.wireApi || 'chat',
@@ -1048,12 +1059,13 @@ export function createProvidersTab(ctx) {
     if (isDuplicateProviderName(name)) return showToast(tr('duplicateNameErr', { name }));
     const baseUrl = byId('add-prov-baseurl')?.value.trim() || '';
     if (isPackyConsoleUrlUi(baseUrl)) return showToast(tr('packyConsoleUrlErr'));
+    const wireEl = byId('add-prov-wire');
     const tokenGroupEl = byId('add-prov-token-group');
     const payload = {
       templateId: uiState.providerDraft?.templateId || 'custom',
       name,
       baseUrl,
-      wireApi: byId('add-prov-wire')?.value || 'chat',
+      ...(wireEl ? { wireApi: wireEl.value || 'chat' } : {}),
       ...(tokenGroupEl ? { tokenGroup: tokenGroupEl.value.trim() } : {}),
       timeoutSec: parseClampedTimeoutSec(byId('add-prov-timeout')?.value, 300),
     };
@@ -1190,7 +1202,10 @@ export function createProvidersTab(ctx) {
         if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
         if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
         delete uiState.selectedModelsDraft[pid];
-        const defaultProviderId = (typeof platformProfile !== 'undefined' && platformProfile?.builtinProviderId) || 'agy';
+        const defaultProviderId =
+          typeof platformProfile !== 'undefined' && platformProfile?.builtinProviderId !== undefined
+            ? String(platformProfile.builtinProviderId)
+            : 'agy';
         if (
           uiState.selectedProvider === pid ||
           !(res.config?.providers && Object.hasOwn(res.config.providers, uiState.selectedProvider))

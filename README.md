@@ -26,7 +26,7 @@
 
 ## What Is Model Scheduler?
 
-**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, **OpenAI Codex**, and **Pi Coding Agent**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, OpenCode, DeepSeek, Pi) into one priority queue and visual console.
+**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, **OpenAI Codex**, **Pi Coding Agent**, and **Hermes Agent**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, OpenCode, DeepSeek, Pi) into one priority queue and visual console.
 
 <p align="center">
   <img src="./docs/images/console-routing-en.png" alt="Model Scheduler Console — Google Antigravity" width="100%" />
@@ -168,10 +168,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.3.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.4.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.3.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.4.0.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -191,7 +191,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.4.0.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -230,7 +230,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.3.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.4.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 ### For Pi Coding Agent
 
@@ -256,12 +256,36 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-Alternatively, download `pi-model-scheduler-3.3.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+Alternatively, download `pi-model-scheduler-3.4.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+
+### For Hermes Agent
+
+**Requirements:** Node.js `>= 20.0.0`, Python `>= 3.9`, Hermes Agent (`>= 1.1.0`).
+
+**Option A: One-Line Verified Installer (Recommended)**
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform hermes
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform hermes
+```
+
+**Option B: Manual Release Download**
+
+1. Download `hermes-model-scheduler-3.4.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) and extract it to `~/.hermes/plugins/model-scheduler/`.
+2. Enable it with `hermes plugins enable model-scheduler`.
+3. Run `/ms` in Hermes to open the visual console, check routing status, or switch modes. To update later, run `hermes plugins update model-scheduler` (or re-run the installer above).
 
 <!-- GITHUB-ONLY-END -->
 ## Quick Start
 
-1. Open the console from **Plugins → Model Scheduler** in the **Antigravity App** sidebar<!-- GITHUB-DSH-ONLY-START --> (or from the **DeepSeek Harness** left sidebar / right companion tab)<!-- GITHUB-DSH-ONLY-END -->, or say `Open Model Scheduler console` in chat.
+1. Open the console from **Plugins → Model Scheduler** in the **Antigravity App** sidebar<!-- GITHUB-DSH-ONLY-START --> (or from the **DeepSeek Harness** left sidebar / right companion tab)<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, or run `/ms` in OpenCode, Pi, or Hermes<!-- GITHUB-ONLY-END -->, or say `Open Model Scheduler console` in chat.
 2. Add your providers and API keys (or reuse your logged-in official CLIs), then arrange your **Planning** and **Implementation** queues.
 3. Mention **`Model Scheduler`** whenever you want multi-model scheduling:
    > `Use Model Scheduler to add a --version flag and unit tests to this project`
@@ -273,7 +297,7 @@ Alternatively, download `pi-model-scheduler-3.3.2.tgz` from [GitHub Releases](ht
 - **100% Local**: Runs locally on your machine (not supported in Remote Agents). API keys stay on your device, are excluded from backups, redacted from logs, and never exposed to AI models.
 - **Explicit Controls**: By default, Model Scheduler only steps in when you mention a trigger phrase (automatic routing activates only if you turn on **Global Takeover**). Official CLI installation and upgrade run only when you explicitly click them in the console.
 - **Official & Compliant**: Uses your own subscriptions, API keys, and official CLIs as intended—no token extraction, no account sharing, and no client hijacking. Optional Google Colab and Google Drive features rely strictly on your own official CLI sign-ins with minimal permissions and never store Google credentials in backups.
-- **Disclaimer**: Model Scheduler is an independent community project and is not affiliated with or endorsed by Google, DeepSeek, OpenAI, Anthropic, OpenCode, or any other provider.
+- **Disclaimer**: Model Scheduler is an independent community project and is not affiliated with or endorsed by Google, DeepSeek, OpenAI, Anthropic, OpenCode, Nous Research, or any other provider.
 
 ## License
 

@@ -511,6 +511,12 @@ export const PI_PROVIDER_TEMPLATES = deepFreeze([
   ...PROVIDER_TEMPLATES,
 ]);
 
+export const HERMES_PROVIDER_TEMPLATES = deepFreeze([
+  AGY_SUBSCRIPTION_TEMPLATE,
+  DSH_SUBSCRIPTION_TEMPLATE,
+  ...PROVIDER_TEMPLATES,
+]);
+
 /**
  * Legacy fixed-group PackyCode template aliases retained strictly for backward-compatible
  * resolution of older configs, backups, and tests. Not listed in the "+ Add Provider" picker.

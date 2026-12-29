@@ -43,6 +43,11 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'agy-orchestrator-yield', pattern: /\borchestratorYield\b/u },
   { id: 'agy-release-zip', pattern: /model-scheduler-plugin\.zip/u },
   // DSH-only internals
+  { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
+  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
+  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
+  { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
+  { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
   { id: 'dsh-module-loader', pattern: /window\.__ModuleLoader__/u },
   { id: 'dsh-hmr-reconcile', pattern: /hmr\.reconcileProfile/u },
@@ -50,7 +55,7 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'dsh-cordis-import', pattern: /@deepseek-ai\/cordis/u },
   { id: 'dsh-css-token', pattern: /--dsw-alias-/u },
   // Private OpenCode credential scraping / policy tampering
-  { id: 'opencode-auth-json-scrape', pattern: /opencode\/auth\.json/u },
+  { id: 'opencode-auth-json-scrape', pattern: /opencode[\\/]auth\.json/u },
   { id: 'opencode-policy-tamper', pattern: /opencode\.config\.policy/u },
   // Codex-only adapter internals
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
@@ -60,6 +65,10 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
   { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
+  // Hermes-only host adapter internals
+  { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
+  { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
+  { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
@@ -68,12 +77,16 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
 
 const ALLOWED_GUI_CAPABILITIES = new Set(['server-rpc', 'embeds']);
 
-async function collectTextFiles(dir, out = []) {
+async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      violations.push(`${relative(rootDir, full)}: forbidden symlink in packaged OpenCode bundle`);
+      continue;
+    }
     if (entry.isDirectory()) {
-      await collectTextFiles(full, out);
+      await collectTextFiles(full, out, violations, rootDir);
     } else if (entry.isFile() && TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
       out.push(full);
     }
@@ -87,8 +100,8 @@ export async function verifyOpencodeBoundary({
   if (!existsSync(distOpencodeDir)) {
     throw new Error(`OpenCode dist directory not found: ${distOpencodeDir}`);
   }
-  const files = await collectTextFiles(distOpencodeDir);
   const violations = [];
+  const files = await collectTextFiles(distOpencodeDir, [], violations, distOpencodeDir);
 
   for (const relReq of REQUIRED_OPENCODE_FILES) {
     if (!existsSync(join(distOpencodeDir, relReq))) {

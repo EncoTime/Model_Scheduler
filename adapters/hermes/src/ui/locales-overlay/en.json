@@ -1,0 +1,13 @@
+{
+  "foCache": "Quota cache (sec)",
+  "subChannelsTab": "Subscriptions",
+  "subChannelsMultiTab": "Subscriptions",
+  "updaterSummary": "Version & Updates",
+  "updaterApply": "Check updates",
+  "updaterManualHint": "Run this command in your terminal to update:",
+  "timeoutHint": "• Idle timer: Streaming CLIs count idle time without output and extend while active\n• Auto cap: Up to 2× for Plan, 3× for Implement (max 1800s)",
+  "triggerModeKeywordsHint": "Runs only when a message includes an enabled trigger phrase below; regular chats stay on native Hermes.",
+  "errCustomCannotBindAgy": "Custom providers cannot bind the official Antigravity subscription CLI.",
+  "errCustomOpencodeDisallowed": "Custom PAYG providers cannot bind the official OpenCode subscription CLI.",
+  "errCustomCannotBindDsh": "Custom providers cannot bind the official DeepSeek Harness subscription CLI."
+}

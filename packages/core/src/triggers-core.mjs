@@ -4,7 +4,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, parse, sep } from 'node:path';
 import { containsSecretFragment, sliceUtf16Safe } from './redactor.mjs';
 
 export const DEFAULT_TRIGGER_ID = 'builtin-default';
@@ -115,7 +115,9 @@ export function measureSkillDescriptionLength(triggers) {
   return formatSkillDescriptionFromPhrases(getActiveTriggerPhrases(triggers)).length;
 }
 
-const OPT_OUT_ZH_RE = /(?:不用|不要用|别用|无需使用|禁用|跳过)\s*(?:model\s*scheduler|多模型调度|\bms\b)/iu;
+const OPT_OUT_ZH_RE = /(?:不用|不要用|别用|无需使用|不使用|禁用|跳过)\s*(?:model\s*scheduler|多模型调度|插件|\bms\b)/iu;
+const OPT_OUT_ZH_NEG_RE = /(?:不要|别|切勿|请勿|禁止|不能|不可|不准|不要去)\s*(?:跳过|禁用|关闭|忽略|绕过)(?:\s*(?:或|或者|和|及|、)\s*(?:跳过|禁用|关闭|忽略|绕过)){0,2}\s*(?:model\s*scheduler|多模型调度|插件|\bms\b)/iu;
+const OPT_OUT_EN_NEG_RE = /\b(?:don'?t|do\s+not|never|must(?:\s+not|n'?t)|should(?:\s+not|n'?t)|won'?t|cannot|can'?t|not\s+to)\s+(?:skip|bypass|disable|ignore)(?:\s+(?:or|and)\s+(?:skip|bypass|disable|ignore)){0,2}\s+(?:use\s+|using\s+)?(?:model\s*scheduler|ms)\b/iu;
 const OPT_OUT_EN_RE = /\b(?:don'?t|do\s+not|skip|without|disable|bypass)\s+(?:use\s+|using\s+)?(?:model\s*scheduler|ms)\b/iu;
 
 /**
@@ -128,16 +130,20 @@ function stripQuotedAndCodeSegments(text) {
     .replace(/~~~[\s\S]*?~~~/gu, ' ')
     .replace(/`[^`]*`/gu, ' ')
     .replace(/"(?:\\.|[^"\\])*"/gu, ' ')
-    .replace(/(?<![A-Za-z0-9])'(?:\\.|[^'\\])*'(?![A-Za-z0-9])/gu, ' ')
     .replace(/“[^”]*”/gu, ' ')
-    .replace(/‘[^’]*’/gu, ' ')
-    .replace(/「[^」]*」/gu, ' ');
+    .replace(/\u2018(?:[^\u2019]|(?<=[A-Za-z0-9])\u2019(?=[A-Za-z0-9]))*\u2019/gu, ' ')
+    .replace(/「[^」]*」/gu, ' ')
+    .replace(/[\u2018\u2019]/gu, "'")
+    .replace(/(?<![A-Za-z0-9])'(?:\\.|[^'\\])*'(?![A-Za-z0-9])/gu, ' ');
 }
 
 export function detectUserOptOut(text) {
   const cleaned = stripQuotedAndCodeSegments(text);
   if (!cleaned.trim()) return false;
-  return OPT_OUT_ZH_RE.test(cleaned) || OPT_OUT_EN_RE.test(cleaned);
+  const withoutNegations = cleaned
+    .replace(new RegExp(OPT_OUT_EN_NEG_RE.source, 'giu'), ' ')
+    .replace(new RegExp(OPT_OUT_ZH_NEG_RE.source, 'giu'), ' ');
+  return OPT_OUT_ZH_RE.test(withoutNegations) || OPT_OUT_EN_RE.test(withoutNegations);
 }
 
 /**
@@ -162,53 +168,92 @@ export function stripWinExtendedPrefix(p) {
   return s;
 }
 
+const MAX_SYMLINK_HOPS = 40;
+
+function splitPathSegments(rawPath) {
+  return String(rawPath || '').split(/[\\/]+/u).filter(Boolean);
+}
+
+/**
+ * POSIX left-to-right physical path resolver.
+ * Resolves every symlink component against its physical parent before handling `..`,
+ * so `symlinkDir/..` and relative symlinks inside symlinked dirs match OS `open()` semantics.
+ * Fails closed (`null`) on symlink loops, excessive hops, or unexpected stat/readlink errors.
+ */
 function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
   const cleaned = stripWinExtendedPrefix(String(rawPath || '').trim());
-  let current = isAbsolute(cleaned) ? cleaned : resolve(cwd, cleaned);
-  const visited = new Set();
-  for (let hops = 0; hops < 16; hops++) {
-    const key = process.platform === 'win32' ? current.toLowerCase() : current;
-    if (visited.has(key)) return null; // symlink cycle -> fail closed
-    visited.add(key);
+  if (!cleaned) return null;
+
+  let cur;
+  let queue;
+  if (isAbsolute(cleaned)) {
+    const parsed = parse(cleaned);
+    cur = parsed.root || sep;
+    queue = splitPathSegments(cleaned.slice(cur.length));
+  } else {
+    const cleanedCwd = stripWinExtendedPrefix(String(cwd || process.cwd()).trim() || process.cwd());
+    if (isAbsolute(cleanedCwd)) {
+      const parsedCwd = parse(cleanedCwd);
+      cur = parsedCwd.root || sep;
+      queue = [...splitPathSegments(cleanedCwd.slice(cur.length)), ...splitPathSegments(cleaned)];
+    } else {
+      const procCwd = stripWinExtendedPrefix(process.cwd());
+      const parsedProc = parse(procCwd);
+      cur = parsedProc.root || sep;
+      queue = [
+        ...splitPathSegments(procCwd.slice(cur.length)),
+        ...splitPathSegments(cleanedCwd),
+        ...splitPathSegments(cleaned),
+      ];
+    }
+  }
+
+  let hops = 0;
+  while (queue.length > 0) {
+    const seg = queue.shift();
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      cur = dirname(cur);
+      continue;
+    }
+    const next = join(cur, seg);
     let st;
     try {
-      st = lstatSync(current);
+      st = lstatSync(next);
     } catch (err) {
-      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
-        // Walk up to deepest existing ancestor to catch symlinked parent directories
-        let anc = dirname(current);
-        const tail = [];
-        let leaf = current;
-        while (anc && anc !== leaf) {
-          tail.unshift(leaf.slice(anc.length).replace(/^[\\/]+/u, ''));
-          try {
-            const realAnc = stripWinExtendedPrefix(realpathSync(anc));
-            return resolve(realAnc, ...tail);
-          } catch {
-            leaf = anc;
-            anc = dirname(leaf);
-          }
-        }
-        return current;
+      if (err?.code === 'ENOENT') {
+        cur = next;
+        continue;
       }
       return null;
     }
-    if (!st.isSymbolicLink()) {
+    if (st.isSymbolicLink()) {
+      hops += 1;
+      if (hops > MAX_SYMLINK_HOPS) return null;
+      let linkTarget;
       try {
-        return stripWinExtendedPrefix(realpathSync(current));
+        linkTarget = stripWinExtendedPrefix(readlinkSync(next));
       } catch {
-        return current;
+        return null;
       }
+      if (isAbsolute(linkTarget)) {
+        const parsedLink = parse(linkTarget);
+        cur = parsedLink.root || sep;
+        queue = [...splitPathSegments(linkTarget.slice(cur.length)), ...queue];
+      } else {
+        queue = [...splitPathSegments(linkTarget), ...queue];
+      }
+      continue;
     }
-    let linkTarget;
-    try {
-      linkTarget = stripWinExtendedPrefix(readlinkSync(current));
-    } catch {
-      return null;
-    }
-    current = isAbsolute(linkTarget) ? linkTarget : resolve(dirname(current), linkTarget);
+    cur = next;
   }
-  return null; // excessive symlink hops -> fail closed
+
+  try {
+    return stripWinExtendedPrefix(realpathSync(cur));
+  } catch (err) {
+    if (err?.code === 'ENOENT') return cur;
+    return null;
+  }
 }
 
 /**
@@ -276,7 +321,7 @@ function escapePresetClosingTag(text, tag) {
  */
 export function buildColabPresetsBlock(
   config = {},
-  { createScript = '', uploadScript = '', compact = false } = {},
+  { createScript = '', uploadScript = '', compact = false, dataDir = '' } = {},
 ) {
   const cm = config?.colabMonitor;
   if (!cm || cm.enabled !== true || !Array.isArray(cm.presets)) return '';
@@ -357,7 +402,7 @@ export function buildColabPresetsBlock(
       .trim() || 'Preset';
     itemLines.push(
       compact
-        ? `- ${JSON.stringify(safePresetName)}:${idNote} kw=[${kws}] hw=${hwFlag}${highMem} ${fallbackInfo} ${lifecycle}${sess} ${outDetails}${promptNote}`
+        ? `- ${JSON.stringify(safePresetName)}:${idNote} kw=[${kws}] hw=${hwFlag}${highMem} ${fallbackInfo} ${lifecycle}${sess} ${confirmStart} ${confirmSave} ${outDetails}${promptNote}`
         : `- ${JSON.stringify(safePresetName)}:${idNote} keywords=[${kws}] | hardware=${hwFlag}${highMem} | ${fallbackInfo} | lifecycle=${lifecycle}${sess} | ${confirmStart} | ${confirmSave} | ${autoSave} | ${outDetails}${promptNote}`,
     );
   }
@@ -366,15 +411,16 @@ export function buildColabPresetsBlock(
   const hash = createHash('sha256').update(rawBody, 'utf8').digest('hex').slice(0, 8);
   const tag = `colab_presets_${hash}`;
   const safeBody = escapePresetClosingTag(rawBody, tag);
+  const dataDirFlag = String(dataDir || '').trim() ? ` --data-dir ${JSON.stringify(String(dataDir).trim())}` : '';
 
   const rules = [
     'Rules: Always check `colab sessions` first and reuse matching persistent sessions; confirm before starting billable hardware when confirmStart=true and confirm output path when confirmSave=true.',
     hasAutoFallback && createScript
-      ? `For fallback=auto(...), NEVER hand-write retry loops; run \`node ${JSON.stringify(createScript)} --preset <id>\` (enforces >=15s backoff + caps). When fallback=off, do NOT switch hardware automatically.`
+      ? `For fallback=auto(...), NEVER hand-write retry loops; run \`node ${JSON.stringify(createScript)} --preset <id>${dataDirFlag}\` (enforces >=15s backoff + caps). When fallback=off, do NOT switch hardware automatically.`
       : 'When fallback=off, do NOT switch hardware automatically and NEVER hand-write retry loops.',
     'NEVER run interactive `colab drivemount`, `colab auth`, or `colab repl` from an agent; warn before stopping persistent sessions holding large weights.',
     driveEnabled && uploadScript
-      ? `For output=drive_resumable, upload directly via \`node ${JSON.stringify(uploadScript)} --session <name> --remote-path <remote_file> [--folder-id <id>]\`.`
+      ? `For output=drive_resumable, upload directly via \`node ${JSON.stringify(uploadScript)} --session <name> --remote-path <remote_file> [--folder-id <id>]${dataDirFlag}\`.`
       : 'If output=drive_resumable is selected and Drive upload is disabled, remind the user to enable it in the Colab tab.',
   ];
 

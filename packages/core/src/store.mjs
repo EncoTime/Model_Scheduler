@@ -695,7 +695,7 @@ export function countEligibleStageModels(
       : '';
     if (isUnifiedPacky && !effGroup) continue;
     const effectiveWireApi = isUnifiedPacky ? resolvePackyGroupWireApi(effGroup) : provider.wireApi;
-    if (preferCliOnly && effectiveWireApi === 'gemini' && slot.runner !== 'pi') continue;
+    if (preferCliOnly && effectiveWireApi === 'gemini' && provider.kind !== 'subscription' && slot.runner !== 'pi') continue;
     if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
     if (provider.kind === 'subscription') {
       const subCli =
@@ -714,7 +714,7 @@ export function countEligibleStageModels(
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
     if ((slot.runner === 'http' || ((slot.runner === 'codex' || slot.runner === 'pi') && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (effectiveWireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
+    if (effectiveWireApi === 'gemini' && provider.kind !== 'subscription' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
     if (isPackyCodeProvider(provider)) {
       const reqCli = effGroup === 'cc' ? 'claude' : effGroup === 'codex' || effGroup === 'codex-sale' ? 'codex' : '';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
@@ -1010,16 +1010,17 @@ export function createStoreModule(profile = {}) {
       ? measureSkillDescriptionLength
       : coreMeasureSkillDescriptionLength;
 
-  if (!builtinProvider?.id || !builtinProvider?.cli || !builtinProvider?.name) {
-    throw new Error('createStoreModule requires profile.builtinProvider { id, cli, name }');
+  const HAS_BUILTIN = Boolean(builtinProvider && typeof builtinProvider === 'object');
+  if (HAS_BUILTIN && (!builtinProvider.id || !builtinProvider.cli || !builtinProvider.name)) {
+    throw new Error('createStoreModule requires profile.builtinProvider { id, cli, name } or null');
   }
-  const BUILTIN_ID = builtinProvider.id;
-  const BUILTIN_NAME = builtinProvider.name;
-  const BUILTIN_CLI = builtinProvider.cli;
-  const BUILTIN_TEMPLATE_ID = builtinProvider.templateId || BUILTIN_ID;
-  const BUILTIN_EXTRA_FIELDS = builtinProvider.extraFields || {};
+  const BUILTIN_ID = HAS_BUILTIN ? builtinProvider.id : '';
+  const BUILTIN_NAME = HAS_BUILTIN ? builtinProvider.name : '';
+  const BUILTIN_CLI = HAS_BUILTIN ? builtinProvider.cli : '';
+  const BUILTIN_TEMPLATE_ID = HAS_BUILTIN ? (builtinProvider.templateId || BUILTIN_ID) : '';
+  const BUILTIN_EXTRA_FIELDS = HAS_BUILTIN ? (builtinProvider.extraFields || {}) : {};
   const OPTIONAL_SUB_CLI_SET = new Set(optionalSingleSubscriptionClis);
-  const ALL_SUB_CLI_SET = new Set([BUILTIN_CLI, ...optionalSingleSubscriptionClis]);
+  const ALL_SUB_CLI_SET = new Set([...(HAS_BUILTIN ? [BUILTIN_CLI] : []), ...optionalSingleSubscriptionClis]);
   const ROUTING_STAGES = ['plan', 'implement', ...extraRoutingStages];
   const BACKUP_FORMAT = backupFormat;
   const DEFAULT_SURFACE = defaultHostSurface;
@@ -1071,9 +1072,11 @@ function createDefaultConfig({
   return {
     schemaVersion: CONFIG_SCHEMA_VERSION,
     uiLanguage: VALID_LANGUAGES.has(defaultLanguage) ? defaultLanguage : HOST_LANGUAGE_PREF,
-    providers: {
-      [BUILTIN_ID]: createBuiltinProvider(),
-    },
+    providers: HAS_BUILTIN
+      ? {
+          [BUILTIN_ID]: createBuiltinProvider(),
+        }
+      : {},
     routing: {
       planMode: 'serial',
       implementMode: 'serial',
@@ -1082,30 +1085,34 @@ function createDefaultConfig({
       implementConcurrency: 2,
       stagePrompts: createDefaultStagePrompts(),
       scenarioPresets: [],
-      plan: [
-        {
-          id: `plan-${BUILTIN_ID}-default`,
-          providerId: BUILTIN_ID,
-          model: '',
-          label: BUILTIN_NAME,
-          enabled: true,
-          quotaGroup: '',
-          runner: 'auto',
-          effort: '',
-        },
-      ],
-      implement: [
-        {
-          id: `impl-${BUILTIN_ID}-default`,
-          providerId: BUILTIN_ID,
-          model: '',
-          label: BUILTIN_NAME,
-          enabled: true,
-          quotaGroup: '',
-          runner: 'auto',
-          effort: '',
-        },
-      ],
+      plan: HAS_BUILTIN
+        ? [
+            {
+              id: `plan-${BUILTIN_ID}-default`,
+              providerId: BUILTIN_ID,
+              model: '',
+              label: BUILTIN_NAME,
+              enabled: true,
+              quotaGroup: '',
+              runner: 'auto',
+              effort: '',
+            },
+          ]
+        : [],
+      implement: HAS_BUILTIN
+        ? [
+            {
+              id: `impl-${BUILTIN_ID}-default`,
+              providerId: BUILTIN_ID,
+              model: '',
+              label: BUILTIN_NAME,
+              enabled: true,
+              quotaGroup: '',
+              runner: 'auto',
+              effort: '',
+            },
+          ]
+        : [],
       ...(routingExtension?.defaults ? routingExtension.defaults() : {}),
     },
     failover: {
@@ -1159,7 +1166,7 @@ function createDefaultSecrets() {
 
 
 function sanitizeProviderRecord(id, incoming) {
-  const isBuiltin = id === BUILTIN_ID;
+  const isBuiltin = HAS_BUILTIN && id === BUILTIN_ID;
   const rawTemplateId = String(incoming?.templateId ?? '').trim();
   const tpl = lookupTemplate(rawTemplateId || id);
   const rawCli = isBuiltin ? BUILTIN_CLI : normalizeCli(incoming?.cli, tpl?.cli || 'auto');
@@ -1174,7 +1181,7 @@ function sanitizeProviderRecord(id, incoming) {
         : 'auto';
   const isNoUrlSub = isSubscription && cli !== 'opencode';
   const fallbackWire = tpl?.wireApi || (rawCli === 'claude' ? 'anthropic' : 'chat');
-  const wireApi = normalizeWireApi(incoming?.wireApi, fallbackWire);
+  const wireApi = isNoUrlSub ? fallbackWire : normalizeWireApi(incoming?.wireApi, fallbackWire);
   const templateDefaultBaseUrl = resolveTemplateDefaultBaseUrl(tpl, wireApi);
   const rawDefaultBaseUrl = isNoUrlSub
     ? ''
@@ -1254,12 +1261,14 @@ function deepMergeConfig(base, incoming) {
   const out = structuredClone(base);
 
   if (incoming.providers && typeof incoming.providers === 'object') {
-    const nextProviders = {
-      [BUILTIN_ID]: sanitizeProviderRecord(BUILTIN_ID, incoming.providers[BUILTIN_ID] || out.providers[BUILTIN_ID]),
-    };
+    const nextProviders = HAS_BUILTIN
+      ? {
+          [BUILTIN_ID]: sanitizeProviderRecord(BUILTIN_ID, incoming.providers[BUILTIN_ID] || out.providers[BUILTIN_ID]),
+        }
+      : {};
     for (const [id, raw] of Object.entries(incoming.providers)) {
       if (
-        id === BUILTIN_ID ||
+        (HAS_BUILTIN && id === BUILTIN_ID) ||
         isForbiddenKey(id) ||
         !id.trim() ||
         RESERVED_PROVIDER_IDS.has(id.trim().toLowerCase()) ||
@@ -2200,7 +2209,12 @@ class SchedulerStore {
 
     // Validate providers
     if (!cfg.providers || typeof cfg.providers !== 'object' || Array.isArray(cfg.providers)) throw paramErr();
-    if (!Object.hasOwn(cfg.providers, BUILTIN_ID) || !cfg.providers[BUILTIN_ID] || typeof cfg.providers[BUILTIN_ID] !== 'object') throw paramErr();
+    if (
+      HAS_BUILTIN &&
+      (!Object.hasOwn(cfg.providers, BUILTIN_ID) || !cfg.providers[BUILTIN_ID] || typeof cfg.providers[BUILTIN_ID] !== 'object')
+    ) {
+      throw paramErr();
+    }
 
     const seenNames = new Set();
     const subCliCounts = new Map();
@@ -2209,17 +2223,17 @@ class SchedulerStore {
       if (!p || typeof p !== 'object' || Array.isArray(p)) throw paramErr();
       if ('secret' in p || 'apiKey' in p || 'keys' in p || 'systemAccessToken' in p) throw paramErr();
       if (typeof p.name !== 'string' || !p.name.trim() || p.name.trim().length > 40) throw paramErr();
-      const effectiveName = id === BUILTIN_ID ? BUILTIN_NAME : p.name.trim();
+      const effectiveName = HAS_BUILTIN && id === BUILTIN_ID ? BUILTIN_NAME : p.name.trim();
       const nameKey = effectiveName.toLowerCase();
       if (seenNames.has(nameKey)) throw paramErr();
       seenNames.add(nameKey);
 
       if (typeof p.cli !== 'string' || !VALID_PROVIDER_CLIS.has(p.cli)) throw paramErr();
-      if (id === BUILTIN_ID && p.cli !== BUILTIN_CLI) throw paramErr();
-      if (id !== BUILTIN_ID && p.cli === BUILTIN_CLI) throw paramErr();
+      if (HAS_BUILTIN && id === BUILTIN_ID && p.cli !== BUILTIN_CLI) throw paramErr();
+      if (HAS_BUILTIN && id !== BUILTIN_ID && p.cli === BUILTIN_CLI) throw paramErr();
       if (p.templateId !== undefined && typeof p.templateId !== 'string') throw paramErr();
       const effectiveTplId = (String(p.templateId ?? '').trim() || id).trim().toLowerCase();
-      if (id !== BUILTIN_ID && effectiveTplId === BUILTIN_TEMPLATE_ID) throw paramErr();
+      if (HAS_BUILTIN && id !== BUILTIN_ID && effectiveTplId === BUILTIN_TEMPLATE_ID) throw paramErr();
       const effectiveTpl =
         effectiveTplId && effectiveTplId !== 'custom' ? lookupTemplate(effectiveTplId) : null;
       if (effectiveTpl?.kind === 'subscription' && (p.kind !== 'subscription' || p.cli !== effectiveTpl.cli)) {
@@ -2824,10 +2838,11 @@ class SchedulerStore {
           delete clean.consoleUrl;
           delete clean.tokenGroup;
           delete clean.balanceUserId;
+          delete clean.wireApi;
         }
       } else if ('cli' in clean) {
         const nextCli = normalizeCli(clean.cli, current.cli);
-        if (nextCli === BUILTIN_CLI) throw new Error(ERR_BIND_BUILTIN);
+        if (HAS_BUILTIN && nextCli === BUILTIN_CLI) throw new Error(ERR_BIND_BUILTIN);
         if (OPTIONAL_SUB_CLI_SET.has(nextCli)) throw new Error(ERR_BIND_SUB(nextCli));
         clean.cli = nextCli;
         clean.kind = 'payg';
@@ -2897,7 +2912,7 @@ class SchedulerStore {
 
     const tpl = templateId && templateId !== 'custom' ? lookupTemplate(templateId) : null;
     const effectiveCli = tpl?.kind === 'subscription' ? tpl.cli : normalizeCli(cli, tpl?.cli || 'auto');
-    if (effectiveCli === BUILTIN_CLI) {
+    if (HAS_BUILTIN && effectiveCli === BUILTIN_CLI) {
       throw new Error(ERR_ADD_BUILTIN);
     }
     if (OPTIONAL_SUB_CLI_SET.has(effectiveCli) && tpl?.cli !== effectiveCli) {
@@ -2926,8 +2941,9 @@ class SchedulerStore {
         id = `${baseSlug}-${suffix++}`;
       }
 
+      const isNoUrlSub = tpl?.kind === 'subscription' && effectiveCli !== 'opencode';
       const defaultWire = tpl?.wireApi || (effectiveCli === 'claude' ? 'anthropic' : 'chat');
-      const effectiveWire = normalizeWireApi(wireApi, defaultWire);
+      const effectiveWire = isNoUrlSub ? defaultWire : normalizeWireApi(wireApi, defaultWire);
       const defaultBaseUrl = resolveTemplateDefaultBaseUrl(tpl, effectiveWire);
       const rawAddGroup = String(tokenGroup ?? tpl?.tokenGroup ?? '').trim();
       const provider = sanitizeProviderRecord(id, {
@@ -2969,7 +2985,7 @@ class SchedulerStore {
     return this._mutateConfigAndSecrets(() => {
       const current = ownProvider(this.config.providers, providerId);
       if (!current) throw new Error(`Unknown provider: ${providerId}`);
-      if (current.builtin || providerId === BUILTIN_ID) {
+      if (current.builtin || (HAS_BUILTIN && providerId === BUILTIN_ID)) {
         throw new Error(ERR_DELETE_BUILTIN);
       }
       delete this.config.providers[providerId];
@@ -3402,7 +3418,7 @@ class SchedulerStore {
     if (!provider) {
       throw new Error(`Unknown provider: ${providerId}`);
     }
-    if (provider.cli === BUILTIN_CLI && provider.cli !== 'opencode') {
+    if (HAS_BUILTIN && provider.cli === BUILTIN_CLI && provider.cli !== 'opencode') {
       throw new Error(ERR_NO_KEYS_BUILTIN(providerId));
     }
     if (provider.kind !== 'payg' && provider.cli !== 'opencode') {

@@ -743,7 +743,7 @@ test('renderKeysTab uses __subscriptions__ synthetic ID to avoid colliding with 
     data: {
       config: {
         providers: {
-          agy: { id: 'agy', name: 'Antigravity', kind: 'sub', cli: 'agy', enabled: true },
+          agy: { id: 'agy', name: 'Antigravity', kind: 'subscription', cli: 'agy', enabled: true },
           subscriptions: { id: 'subscriptions', name: 'Custom Sub Pool', kind: 'payg', cli: 'codex', enabled: true },
         },
       },
