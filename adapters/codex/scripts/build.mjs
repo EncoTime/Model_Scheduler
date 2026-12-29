@@ -91,6 +91,18 @@ async function buildHostAndHooks() {
     minify: true,
     outfile: join(scriptsOutDir, 'colab-drive-upload.mjs'),
   });
+
+  await esbuild.build({
+    entryPoints: [join(cxRoot, 'src', 'colab-create-cli.mjs')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node20'],
+    charset: 'utf8',
+    keepNames: true,
+    minify: true,
+    outfile: join(scriptsOutDir, 'colab-create-runtime.mjs'),
+  });
 }
 
 async function buildConsoleUi() {

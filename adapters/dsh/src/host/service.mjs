@@ -20,7 +20,7 @@ import { ReleaseChecker } from '#dsh/release-check.mjs';
 import * as dshStoreModule from '#dsh/store.mjs';
 import * as dshTriggersModule from '#dsh/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.0.2';
+export const PLUGIN_VERSION = '3.1.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set([
@@ -118,6 +118,10 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
     }
   }
 
+  _shouldIncludeStage1Prompt(config) {
+    return config?.routing?.workflowEnabled !== false;
+  }
+
   _checkStageRunAllowed(stage) {
     if (this.store.config?.routing?.workflowEnabled === false) {
       return {
@@ -156,7 +160,7 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
       },
       modeLine: `Mode: ${workflowEnabled ? '4-stage workflow' : 'direct model gateway & auto-failover'}`,
       planLine: workflowEnabled
-        ? `Plan queue (${config.routing.planMode}, cap=${config.routing.planConcurrency}): ${plan.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`
+        ? undefined
         : `Direct failover queue: ${direct.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`,
       implementLine: workflowEnabled
         ? `Implement queue (${config.routing.implementMode}, cap=${config.routing.implementConcurrency}): ${implement.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`

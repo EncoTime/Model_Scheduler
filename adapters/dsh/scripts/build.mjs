@@ -85,6 +85,18 @@ async function buildHost() {
     minify: true,
     outfile: join(libDir, 'scripts', 'colab-drive-upload.mjs'),
   });
+
+  await esbuild.build({
+    entryPoints: [join(dshRoot, 'src', 'colab-create-cli.mjs')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node24'],
+    charset: 'utf8',
+    keepNames: true,
+    minify: true,
+    outfile: join(libDir, 'scripts', 'colab-create-runtime.mjs'),
+  });
 }
 
 async function buildClient(pkgName) {

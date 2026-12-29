@@ -140,7 +140,7 @@ export async function fetchAgyUsageFromCli(cliManager) {
     executable: cli.executable,
     args: ['usage', '--json'],
     cwd: tmpdir(),
-    env: buildAgyIsolatedEnv(),
+    env: buildAgyIsolatedEnv({}, process.env, { preserveGeminiApiKey: false }),
     timeoutMs: 25_000,
     secrets: agySecrets,
   });
@@ -197,12 +197,13 @@ export async function fetchAgyModelsFromCli(cliManager) {
   if (!cli) {
     return { ok: false, models: [], error: 'Antigravity CLI (agy) is not installed.' };
   }
+  const cliSettings = readAgyCliSettings();
   const agySecrets = process.env.GEMINI_API_KEY ? [process.env.GEMINI_API_KEY] : [];
   const res = await runChildProcess({
     executable: cli.executable,
     args: ['models'],
     cwd: tmpdir(),
-    env: buildAgyIsolatedEnv(),
+    env: buildAgyIsolatedEnv({}, process.env, { preserveGeminiApiKey: cliSettings.authMode === 'gemini_api_key' }),
     timeoutMs: 20_000,
     secrets: agySecrets,
   });
@@ -644,16 +645,21 @@ export async function runAgyTask({
   secrets = [],
   agyExecMode = 'auto',
 }) {
-  const env = buildAgyIsolatedEnv({
-    MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
-  });
+  const cliSettings = readAgyCliSettings();
+  const env = buildAgyIsolatedEnv(
+    {
+      MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
+    },
+    process.env,
+    { preserveGeminiApiKey: cliSettings.authMode === 'gemini_api_key' },
+  );
   const trimmedModel = String(model ?? '').trim();
   const execMode = agyExecMode === 'accept-edits' ? 'accept-edits' : 'auto';
   const allSecrets = [...(Array.isArray(secrets) ? secrets : []), process.env.GEMINI_API_KEY].filter(Boolean);
 
   const guardPrefix =
     stage === 'plan'
-      ? '[AGY GUARD] Do not create artifacts, call model-scheduler MCP tools, or run shell/terminal commands; use read-only built-in file/search tools only.\n\n'
+      ? '[AGY GUARD] Do not create artifacts, call model-scheduler MCP tools, use web search/fetch, or run shell/terminal commands; use read-only built-in file/search tools only.\n\n'
       : '[AGY GUARD] Do not create artifacts or call model-scheduler MCP tools.\n\n';
 
   const fullPrompt = guardPrefix + prompt;

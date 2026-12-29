@@ -9,7 +9,10 @@ import { join, resolve } from 'node:path';
 
 import { PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
-import { resolveOrchestratorYieldForMode } from '#agy/triggers.mjs';
+import {
+  measureSkillDescriptionLength as agyMeasureSkillDescriptionLength,
+  resolveOrchestratorYieldForMode,
+} from '#agy/triggers.mjs';
 
 export function resolveHostDataSurface(
   rawDataDir = '',
@@ -78,13 +81,14 @@ export const AGY_STORE_PROFILE = {
   providerTemplates: PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-backup',
   defaultHostSurface: 'app',
-  defaultPluginVersion: '3.0.2',
+  defaultPluginVersion: '3.1.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'model-scheduler-plugin.zip',
   resolveHostDataSurface,
   extraRoutingStages: [],
   routingExtension: null,
   emitSessionId: false,
+  measureSkillDescriptionLength: agyMeasureSkillDescriptionLength,
   builtinErrorMessages: {
     bindBuiltin: '自定义渠道不可绑定内置 agy CLI',
     bindSubscription: (cli) => `Custom providers cannot bind the official ${cli} subscription CLI.`,

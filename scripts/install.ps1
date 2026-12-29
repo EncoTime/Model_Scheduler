@@ -35,8 +35,13 @@ if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
 if ($Profile -notmatch '^[A-Za-z0-9-]+$') {
   throw "Invalid -Profile value: $Profile"
 }
-if ($Version -ne 'latest' -and $Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
-  throw "Invalid -Version value: $Version"
+if ($Version -ne 'latest') {
+  if ($Version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+    throw "Invalid -Version value: $Version"
+  }
+  if (-not $Version.StartsWith('v')) {
+    $Version = "v$Version"
+  }
 }
 
 $baseUrl = if ($Version -eq 'latest') {
@@ -45,12 +50,15 @@ $baseUrl = if ($Version -eq 'latest') {
   "https://github.com/$Repo/releases/download/$Version"
 }
 
+$homeRoot = if ($HOME) { $HOME } else { $env:USERPROFILE }
 $sumsUrl = "$baseUrl/SHA256SUMS.txt"
-$agyTargetDir = Join-Path $HOME '.gemini\config\plugins\model-scheduler'
-$agyDataDir = Join-Path $HOME '.gemini\antigravity\plugin_data\model-scheduler'
-$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
+$agyTargetDir = Join-Path $homeRoot '.gemini\config\plugins\model-scheduler'
+$agyDataDir = Join-Path $homeRoot '.gemini\antigravity\plugin_data\model-scheduler'
+$dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $homeRoot '.dsh' }
+$dshCacheDir = Join-Path $dshHome 'plugin_cache\model-scheduler'
+$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $homeRoot 'AppData\Local' }
 $opencodeTargetDir = Join-Path $localAppData 'opencode\plugins\opencode-model-scheduler'
-$codexHomeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$codexHomeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $homeRoot '.codex' }
 $codexMarketplaceDir = Join-Path $codexHomeDir 'marketplaces\model-scheduler-marketplace'
 
 function Test-IsReparsePoint {
@@ -58,13 +66,31 @@ function Test-IsReparsePoint {
   return (($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
 }
 
+function Invoke-WithRetry {
+  param(
+    [Parameter(Mandatory = $true)][scriptblock]$Action,
+    [int]$MaxAttempts = 4
+  )
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+      & $Action
+      return
+    } catch {
+      if ($attempt -ge $MaxAttempts) { throw }
+      Start-Sleep -Milliseconds (150 * $attempt)
+    }
+  }
+}
+
 function Remove-EntrySafely {
   param([Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item)
   if (Test-IsReparsePoint -Item $Item) {
-    if ($Item.PSIsContainer) {
-      [System.IO.Directory]::Delete($Item.FullName, $false)
-    } else {
-      [System.IO.File]::Delete($Item.FullName)
+    Invoke-WithRetry {
+      if ($Item.PSIsContainer) {
+        [System.IO.Directory]::Delete($Item.FullName, $false)
+      } else {
+        [System.IO.File]::Delete($Item.FullName)
+      }
     }
     return
   }
@@ -73,10 +99,17 @@ function Remove-EntrySafely {
     foreach ($child in $children) {
       Remove-EntrySafely -Item $child
     }
-    [System.IO.Directory]::Delete($Item.FullName, $false)
+    Invoke-WithRetry {
+      try {
+        [System.IO.File]::SetAttributes($Item.FullName, [System.IO.FileAttributes]::Normal)
+      } catch {}
+      [System.IO.Directory]::Delete($Item.FullName, $false)
+    }
   } else {
-    [System.IO.File]::SetAttributes($Item.FullName, [System.IO.FileAttributes]::Normal)
-    [System.IO.File]::Delete($Item.FullName)
+    Invoke-WithRetry {
+      [System.IO.File]::SetAttributes($Item.FullName, [System.IO.FileAttributes]::Normal)
+      [System.IO.File]::Delete($Item.FullName)
+    }
   }
 }
 
@@ -107,8 +140,38 @@ function Sync-StageToTarget {
           [System.IO.File]::SetAttributes($existing.FullName, [System.IO.FileAttributes]::Normal)
         }
       }
-      Copy-Item -LiteralPath $item.FullName -Destination $destPath -Force
+      Invoke-WithRetry { Copy-Item -LiteralPath $item.FullName -Destination $destPath -Force }
     }
+  }
+}
+
+function Sync-WithBackup {
+  param(
+    [Parameter(Mandatory = $true)][string]$StageDir,
+    [Parameter(Mandatory = $true)][string]$TargetDir,
+    [Parameter(Mandatory = $true)][string]$TempRoot
+  )
+  $backupDir = Join-Path $TempRoot ('backup-' + (Split-Path -Leaf $TargetDir))
+  if (Test-Path -LiteralPath $backupDir) {
+    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  $hadExisting = Test-Path -LiteralPath $TargetDir
+  if ($hadExisting) {
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    Sync-StageToTarget -StageDir $TargetDir -TargetDir $backupDir
+  }
+  try {
+    Sync-StageToTarget -StageDir $StageDir -TargetDir $TargetDir
+    Remove-StaleEntries -StageDir $StageDir -TargetDir $TargetDir
+  } catch {
+    if ($hadExisting -and (Test-Path -LiteralPath $backupDir)) {
+      Write-Warning "Sync to $TargetDir failed; attempting rollback..."
+      try {
+        Sync-StageToTarget -StageDir $backupDir -TargetDir $TargetDir
+        Remove-StaleEntries -StageDir $backupDir -TargetDir $TargetDir
+      } catch {}
+    }
+    throw
   }
 }
 
@@ -157,6 +220,10 @@ if ($DryRun) {
     }
   }
   exit 0
+}
+
+if ($Platform -eq 'agy' -and (Test-Path -LiteralPath (Join-Path $agyTargetDir '.marketplace-managed'))) {
+  throw "Refusing to overwrite Marketplace-managed plugin at $agyTargetDir (.marketplace-managed marker present). Update via Antigravity Plugins UI instead."
 }
 
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("model-scheduler-install-" + [Guid]::NewGuid().ToString('N'))
@@ -219,8 +286,7 @@ try {
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'plugin.json'))) {
         throw 'Extracted archive is missing plugin.json.'
       }
-      Sync-StageToTarget -StageDir $stageDir -TargetDir $agyTargetDir
-      Remove-StaleEntries -StageDir $stageDir -TargetDir $agyTargetDir
+      Sync-WithBackup -StageDir $stageDir -TargetDir $agyTargetDir -TempRoot $tmpDir
       Write-Host "Installed Model Scheduler for Antigravity -> $agyTargetDir"
       Write-Host 'Reload the plugin in Antigravity: Plugins -> Model Scheduler (toggle off/on).'
     }
@@ -228,11 +294,15 @@ try {
       if (-not (Get-Command dsh -ErrorAction SilentlyContinue)) {
         throw 'Required command not found: dsh'
       }
+      New-Item -ItemType Directory -Path $dshCacheDir -Force | Out-Null
+      $cachedTarball = Join-Path $dshCacheDir $assetName
+      Copy-Item -LiteralPath $assetPath -Destination $cachedTarball -Force
       Write-Host "Installing $assetName into DeepSeek Harness profile '$Profile'..."
-      & dsh plugin --profile $Profile add $assetPath
+      & dsh plugin --profile $Profile add $cachedTarball
       if ($LASTEXITCODE -ne 0) {
         throw "dsh plugin add failed with exit code $LASTEXITCODE"
       }
+      Get-ChildItem -LiteralPath $dshCacheDir -Filter 'dsh-model-scheduler-*.tgz' -File | Where-Object { $_.Name -ne $assetName } | Remove-Item -Force -ErrorAction SilentlyContinue
       Write-Host "Installed Model Scheduler for DeepSeek Harness (profile: $Profile)."
     }
     'opencode' {
@@ -258,8 +328,7 @@ try {
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'package.json'))) {
         throw 'Extracted OpenCode archive is missing package.json.'
       }
-      Sync-StageToTarget -StageDir $stageDir -TargetDir $opencodeTargetDir
-      Remove-StaleEntries -StageDir $stageDir -TargetDir $opencodeTargetDir
+      Sync-WithBackup -StageDir $stageDir -TargetDir $opencodeTargetDir -TempRoot $tmpDir
       Write-Host "Installed Model Scheduler for OpenCode -> $opencodeTargetDir"
       Write-Host 'Ensure your opencode.jsonc includes:'
       Write-Host ("  { `"plugins`": [`"" + ($opencodeTargetDir -replace '\\', '\\') + "`"] }")
@@ -273,8 +342,7 @@ try {
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir '.agents\plugins\marketplace.json')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir 'plugins\model-scheduler\plugin.json'))) {
         throw 'Extracted Codex archive is missing marketplace metadata or plugin.json.'
       }
-      Sync-StageToTarget -StageDir $stageDir -TargetDir $codexMarketplaceDir
-      Remove-StaleEntries -StageDir $stageDir -TargetDir $codexMarketplaceDir
+      Sync-WithBackup -StageDir $stageDir -TargetDir $codexMarketplaceDir -TempRoot $tmpDir
       Write-Host "Installed Codex marketplace files -> $codexMarketplaceDir"
       $prevEap = $ErrorActionPreference
       $ErrorActionPreference = 'Continue'
@@ -292,13 +360,25 @@ try {
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin marketplace add failed after remove with exit code $LASTEXITCODE`: $readdOut"
             }
+          } elseif ($addText -match 'already (added|configured)') {
+            Write-Host 'Marketplace already configured; refreshing plugin...'
           } else {
             throw "codex plugin marketplace add failed with exit code $LASTEXITCODE`: $addOut"
           }
         }
         $pluginOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
         if ($LASTEXITCODE -ne 0) {
-          if (($pluginOut | Out-String) -notmatch 'already\s+installed') {
+          if (($pluginOut | Out-String) -match 'already\s+installed') {
+            Write-Host 'Plugin already installed; reinstalling updated version from marketplace...'
+            $remPOut = & codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              throw "codex plugin remove failed with exit code $LASTEXITCODE`: $remPOut"
+            }
+            $readdPOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              throw "codex plugin add failed after remove with exit code $LASTEXITCODE`: $readdPOut"
+            }
+          } else {
             throw "codex plugin add failed with exit code $LASTEXITCODE`: $pluginOut"
           }
         }

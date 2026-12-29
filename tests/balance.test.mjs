@@ -31,6 +31,7 @@ test('queryKeyBalance supports PackyCode/New-API billing, New-API /api/user/self
   const pkRes = await queryKeyBalance({
     providerId: 'packycode',
     templateId: 'packycode',
+    tokenGroup: 'gemini',
     baseUrl: 'https://cf.api.fan',
     apiKey: 'sk-packy-secret-1234',
     fetchImpl: mockBilling,
@@ -52,6 +53,7 @@ test('queryKeyBalance supports PackyCode/New-API billing, New-API /api/user/self
   const selfRes = await queryKeyBalance({
     providerId: 'packycode',
     templateId: 'packycode',
+    tokenGroup: 'gemini',
     baseUrl: 'https://cf.api.fan',
     apiKey: 'sk-packy-token-5678',
     fetchImpl: mockSelf,
@@ -729,7 +731,7 @@ test('refreshProvider system auth preserves last-known-good balance on HTTP 429 
     baseUrl: 'https://cf.api.fan',
     balanceAuth: sysAuth,
     forceRefresh: true,
-    now: Date.now() + 20_000,
+    now: Date.now() + 90_000, // advance past the 60s HTTP 429 backoff window
     fetchImpl,
   });
   assert.equal(broken.ok, false);

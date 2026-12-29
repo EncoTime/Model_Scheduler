@@ -94,11 +94,11 @@ export function buildDshPatchYaml({ model = '', baseUrl = '', effort = '', useHo
     );
   }
 
-  if (trimmedModel || mappedEffort) {
+  if (useHostLogin || trimmedModel || mappedEffort) {
     lines.push(
       '- id: agent-default-model',
       '  config:',
-      '    provider: deepseek-official',
+      `    provider: ${useHostLogin ? 'deepseek-account' : 'deepseek-official'}`,
       `    model: ${yamlQuote(trimmedModel || 'deepseek-flash')}`,
     );
     if (mappedEffort) {
@@ -129,7 +129,7 @@ export function buildDshPatchYaml({ model = '', baseUrl = '', effort = '', useHo
 
   if (cleanBaseUrl || mappedEffort || needsSafeMaxTokens) {
     lines.push(
-      '- id: llm-deepseek',
+      `- id: ${useHostLogin ? 'llm-deepseek-account' : 'llm-deepseek'}`,
       '  config:',
     );
     if (cleanBaseUrl) {

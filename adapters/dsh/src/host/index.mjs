@@ -67,11 +67,13 @@ export async function apply(ctx, config = {}) {
 
   registerSchedulerTools(ctx, service);
   registerSchedulerRpc(ctx, service);
-  if (!config?.disableHooks) {
+  if (!config?.disableHooks && !service.isNested) {
     registerSchedulerHooks(ctx, service);
   }
-  registerSchedulerSkill(ctx, service);
-  registerSchedulerPromptSections(ctx, service);
+  if (!service.isNested) {
+    registerSchedulerSkill(ctx, service);
+    registerSchedulerPromptSections(ctx, service);
+  }
   registerSchedulerLlmAdapter(ctx, service);
 
   ctx?.logger?.info?.(`dsh-model-scheduler v${PLUGIN_VERSION} loaded (profile=${hostProfile})`);

@@ -16,6 +16,7 @@ export function createClisTab(ctx) {
     panelRoot,
     platformProfile,
     render,
+    renderInfoTip,
     renderRunningLockBanner,
     runMutation,
     showToast,
@@ -82,8 +83,7 @@ export function createClisTab(ctx) {
         const colabEnabled = Boolean(uiState.data.config?.colabMonitor?.enabled);
         const optionalExtra =
           c.id === 'colab'
-            ? `<div class="row-between">
-                 <span class="muted">${esc(tr('colabCliDesc'))}</span>
+            ? `<div class="row-end">
                  <label class="brew-switch-wrap">
                    <span>${esc(tr('colabEnableMonitorLabel'))}</span>
                    <input ${idAttrs("toggle-colab-monitor")} type="checkbox" switch role="switch" ${colabEnabled ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
@@ -94,7 +94,10 @@ export function createClisTab(ctx) {
         return `
           <section class="card">
             <div class="card-header">
-              <h2 class="card-title">${esc(c.name)}</h2>
+              <div class="card-title-row">
+                <h2 class="card-title">${esc(c.name)}</h2>
+                ${c.id === 'colab' ? renderInfoTip({ id: 'cli-colab-desc', title: c.name, text: tr('colabCliDesc') }) : ''}
+              </div>
               ${badge}
             </div>
 
@@ -145,10 +148,13 @@ export function createClisTab(ctx) {
         <div class="slot-actions">
           ${
             showHomebrewToggle
-              ? `<label class="brew-switch-wrap" title="${esc(tr('cliPreferHomebrewHint'))}">
-                  <span>${esc(tr('cliPreferHomebrewLabel'))}</span>
-                  <input ${idAttrs("chk-prefer-homebrew")} type="checkbox" switch role="switch" ${preferHomebrew ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
-                </label>`
+              ? `<div class="label-with-tip">
+                  <label class="brew-switch-wrap">
+                    <span>${esc(tr('cliPreferHomebrewLabel'))}</span>
+                    <input ${idAttrs("chk-prefer-homebrew")} type="checkbox" switch role="switch" ${preferHomebrew ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+                  </label>
+                  ${renderInfoTip({ id: 'cli-prefer-homebrew', title: tr('cliPreferHomebrewLabel'), text: tr('cliPreferHomebrewHint') })}
+                </div>`
               : ''
           }
           <button type="button" class="btn btn-sm" ${idAttrs("btn-detect-all-clis")}>${esc(tr('detectAllClis'))}</button>

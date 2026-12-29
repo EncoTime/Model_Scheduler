@@ -60,12 +60,23 @@ export function detectTriggerHit(text, triggers) {
   return getActiveTriggerPhrases(triggers).some((phrase) => lower.includes(phrase.toLowerCase()));
 }
 
-function extractTargetPathsFromArgs(args) {
-  if (!args || typeof args !== 'object') return [];
+function extractTargetPathsFromArgs(args, depth = 0) {
+  if (!args || typeof args !== 'object' || depth > 3) return [];
   const candidates = [];
   for (const key of ['path', 'Path', 'file_path', 'filePath', 'targetFile', 'TargetFile', 'absolutePath', 'AbsolutePath']) {
     if (typeof args[key] === 'string' && args[key].trim()) {
       candidates.push(args[key].trim());
+    }
+  }
+  for (const listKey of ['edits', 'files', 'changes', 'replacements', 'operations']) {
+    const arr = args[listKey];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr.slice(0, 50)) {
+      if (typeof item === 'string' && item.trim()) {
+        candidates.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        candidates.push(...extractTargetPathsFromArgs(item, depth + 1));
+      }
     }
   }
   return candidates;
@@ -128,7 +139,7 @@ export function createHookController(ctx, service) {
         (typeof exec?.agent?.cwd === 'string' && exec.agent.cwd.trim()) ||
         (typeof exec?.agent?.workspacePath === 'string' && exec.agent.workspacePath.trim()) ||
         process.cwd();
-      if (targetPaths.length === 0 || areAllProseDocPaths(targetPaths, cwd)) {
+      if (targetPaths.length > 0 && areAllProseDocPaths(targetPaths, cwd)) {
         return { kind: 'allow' };
       }
       const eligibleImpl = countEligibleStageModels(

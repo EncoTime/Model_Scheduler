@@ -19,9 +19,12 @@ import { ModelSchedulerCodexService, PLUGIN_VERSION } from './service.mjs';
 
 const SERVER_INSTRUCTIONS = [
   'Model Scheduler orchestrates multi-model planning and implementation queues with automatic failover, quota tracking, and optional Google Colab presets.',
-  'Workflow: (1) inspect the repo yourself, (2) call run_detail_plan for read-only detail planning, (3) call run_code_implement for workspace edits (keep targetFiles disjoint when parallel), (4) independently review git diff and tests.',
-  'For long tasks returning status="running", call poll_scheduler_run until done. Call open_scheduler_console to launch the 9-tab visual console.',
+  'Workflow: (1) inspect the repo yourself, (2) call run_detail_plan for read-only detail planning (read-only analysis/review tasks end here without calling run_code_implement), (3) call run_code_implement for workspace edits (keep targetFiles disjoint when parallel), (4) independently review git diff and tests.',
+  'Never bypass Stage 2/3 with direct source-file edits in global mode. For long tasks returning status="running", call poll_scheduler_run until done. Call open_scheduler_console to launch the 9-tab visual console.',
 ].join(' ');
+
+const NESTED_SERVER_INSTRUCTIONS =
+  'Nested Model Scheduler worker (MODEL_SCHEDULER_DEPTH >= 1): do NOT call model-scheduler tools; execute your assigned task directly.';
 
 export async function startCodexMcpServer() {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +46,7 @@ export async function startCodexMcpServer() {
       version: PLUGIN_VERSION,
     },
     {
-      instructions: SERVER_INSTRUCTIONS,
+      instructions: service.isNested ? NESTED_SERVER_INSTRUCTIONS : SERVER_INSTRUCTIONS,
     },
   );
 
@@ -57,6 +60,12 @@ export async function startCodexMcpServer() {
           .boolean()
           .optional()
           .describe('Whether to open the local console URL in the default browser.'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
     },
     async ({ openBrowser = false } = {}) => {
@@ -76,6 +85,12 @@ export async function startCodexMcpServer() {
       description:
         'Show sanitized Model Scheduler priority queues, enabled providers, trigger mode, active runs, and cached quota summary.',
       inputSchema: {},
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async () => {
       const res = await service.getRoutingSummary();
@@ -96,7 +111,14 @@ export async function startCodexMcpServer() {
         workspacePath: z.string().min(1).describe('Absolute path to the target local workspace.'),
         contextSummary: z.string().optional().describe('Optional concise findings from Stage 1 research.'),
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
+        sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
       },
     },
     async (args, extra) => {
@@ -127,7 +149,14 @@ export async function startCodexMcpServer() {
           .optional()
           .describe('Workspace-relative target file boundaries (required and disjoint for parallel mode).'),
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
+        sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
       },
     },
     async (args, extra) => {
@@ -152,6 +181,12 @@ export async function startCodexMcpServer() {
       inputSchema: {
         runId: z.string().min(1).describe('Run identifier returned by run_detail_plan or run_code_implement.'),
         waitSec: z.number().min(1).max(140).optional().describe('Seconds to wait (1-140, default 140).'),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
     },
     async (args, extra) => {

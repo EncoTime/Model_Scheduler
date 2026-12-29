@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { isSameEntryPath } from '#core/runners/base.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.toml', '.yml', '.yaml']);
+const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.txt', '.toml', '.yml', '.yaml']);
 
 const REQUIRED_CODEX_FILES = Object.freeze([
   'plugin.json',
@@ -27,6 +27,7 @@ const REQUIRED_CODEX_FILES = Object.freeze([
   'server/index.mjs',
   'scripts/hook.mjs',
   'scripts/colab-drive-upload.mjs',
+  'scripts/colab-create-runtime.mjs',
   'ui/index.html',
   'ui/console.js',
   'ui/console.css',
@@ -199,6 +200,10 @@ export async function verifyCodexBoundary({
 
 if (isSameEntryPath(import.meta.url, process.argv[1])) {
   const dir = process.argv[2] ? resolve(process.argv[2]) : undefined;
-  const res = await verifyCodexBoundary(dir ? { distCodexDir: dir } : {});
+  const marketplaceDir = process.argv[3] ? resolve(process.argv[3]) : '';
+  const res = await verifyCodexBoundary({
+    ...(dir ? { distCodexDir: dir } : {}),
+    ...(marketplaceDir ? { marketplaceDir } : {}),
+  });
   console.log(`Codex boundary OK (${res.scannedFiles} files scanned, 0 violations)`);
 }

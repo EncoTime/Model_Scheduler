@@ -105,6 +105,18 @@ async function buildHostAndTui() {
     minify: true,
     outfile: join(distSubDir, 'colab-drive-upload.mjs'),
   });
+
+  await esbuild.build({
+    entryPoints: [join(ocRoot, 'src', 'colab-create-cli.mjs')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node20'],
+    charset: 'utf8',
+    keepNames: true,
+    minify: true,
+    outfile: join(distSubDir, 'colab-create-runtime.mjs'),
+  });
 }
 
 async function buildConsoleUi() {

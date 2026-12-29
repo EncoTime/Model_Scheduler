@@ -155,18 +155,33 @@ export async function runCodexTask({
       }
     }
 
+    const useNativeSub = Boolean(nativeSubscription && !apiKey);
     const effectiveSandbox = sandbox || (stage === 'plan' ? 'read-only' : 'workspace-write');
-    let args;
     let env;
-    if (useNativeSub) {
-      args = [
+    const buildArgs = ({ includeWebSearchDisabled = true } = {}) => {
+      if (useNativeSub) {
+        return [
+          'exec',
+          '--skip-git-repo-check',
+          '--ephemeral',
+          '-c',
+          'approval_policy="never"',
+          ...(stage === 'plan' && includeWebSearchDisabled ? ['--web-search', 'disabled'] : []),
+          ...(trimmedModel ? ['-m', trimmedModel] : []),
+          ...(codexEffort ? ['-c', `model_reasoning_effort="${escapeTomlString(codexEffort)}"`] : []),
+          '--sandbox',
+          effectiveSandbox,
+          '--json',
+          '-o',
+          lastMsgFile,
+          '-',
+        ];
+      }
+      return [
         'exec',
         '--skip-git-repo-check',
         '--ephemeral',
-        '-c',
-        'approval_policy="never"',
-        ...(trimmedModel ? ['-m', trimmedModel] : []),
-        ...(codexEffort ? ['-c', `model_reasoning_effort="${escapeTomlString(codexEffort)}"`] : []),
+        ...(stage === 'plan' && includeWebSearchDisabled ? ['--web-search', 'disabled'] : []),
         '--sandbox',
         effectiveSandbox,
         '--json',
@@ -174,6 +189,8 @@ export async function runCodexTask({
         lastMsgFile,
         '-',
       ];
+    };
+    if (useNativeSub) {
       env = buildNativeCodexEnv();
     } else {
       // Modern Codex CLI (v0.178+) removed `wire_api = "chat"` and `disable_response_storage`
@@ -206,32 +223,45 @@ export async function runCodexTask({
         MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
         MODEL_SCHEDULER_DISABLE_HOOKS: '1',
       });
-      args = [
-        'exec',
-        '--skip-git-repo-check',
-        '--ephemeral',
-        '--sandbox',
-        effectiveSandbox,
-        '--json',
-        '-o',
-        lastMsgFile,
-        '-',
-      ];
     }
 
     const allSecrets = [...(Array.isArray(secrets) ? secrets : []), apiKey].filter(Boolean);
+    const stdinPrompt = useNativeSub
+      ? `[CODEX GUARD] Do not call model-scheduler MCP tools.\n\n${prompt}`
+      : prompt;
     const { timeoutMs, idleTimeoutMs } = resolveChildTimeoutBudget({ timeoutSec, stage, streaming: true });
-    const res = await runChildProcess({
+    let res = await runChildProcess({
       executable,
-      args,
+      args: buildArgs({ includeWebSearchDisabled: true }),
       cwd: workspacePath || process.cwd(),
       env,
-      stdinText: prompt,
+      stdinText: stdinPrompt,
       timeoutMs,
       idleTimeoutMs,
       signal,
       secrets: allSecrets,
     });
+    if (
+      stage === 'plan' &&
+      !res.ok &&
+      !res.timedOut &&
+      !res.aborted &&
+      /(?:unexpected|unknown|unrecognized)\s+(?:argument|option|flag)[^\n]*web-search/iu.test(`${res.stderr || ''}\n${res.error || ''}`)
+    ) {
+      const prevDur = res.durationMs || 0;
+      res = await runChildProcess({
+        executable,
+        args: buildArgs({ includeWebSearchDisabled: false }),
+        cwd: workspacePath || process.cwd(),
+        env,
+        stdinText: stdinPrompt,
+        timeoutMs,
+        idleTimeoutMs,
+        signal,
+        secrets: allSecrets,
+      });
+      res = { ...res, durationMs: prevDur + (res.durationMs || 0) };
+    }
 
     const ndjson = parseCodexNdjson(res.stdout);
     let output = '';
@@ -464,13 +494,31 @@ export function parseCodexNdjson(stdout) {
 }
 
 export function parseCodexModelsJson(rawText) {
-  const text = String(rawText ?? '').trim();
-  if (!text) return [];
+  const stripped = String(rawText ?? '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/gu, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/gu, '')
+    .trim();
+  if (!stripped) return [];
   let parsed = null;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(stripped);
   } catch {
-    return [];
+    const objStart = stripped.indexOf('{');
+    const objEnd = stripped.lastIndexOf('}');
+    const arrStart = stripped.indexOf('[');
+    const arrEnd = stripped.lastIndexOf(']');
+    const candidates = [];
+    if (objStart >= 0 && objEnd > objStart) candidates.push(stripped.slice(objStart, objEnd + 1));
+    if (arrStart >= 0 && arrEnd > arrStart) candidates.push(stripped.slice(arrStart, arrEnd + 1));
+    for (const cand of candidates) {
+      try {
+        parsed = JSON.parse(cand);
+        break;
+      } catch {
+        // try next candidate
+      }
+    }
+    if (!parsed) return [];
   }
   const list = Array.isArray(parsed?.models) ? parsed.models : Array.isArray(parsed) ? parsed : [];
   const seen = new Set();
@@ -486,6 +534,8 @@ export function parseCodexModelsJson(rawText) {
   return out;
 }
 
+const codexModelsInFlight = new Map();
+
 export async function fetchCodexModelsFromCli(cliManager, { timeoutMs = 15_000 } = {}) {
   const cliInfo = await cliManager?.resolveExecutable?.('codex');
   if (!cliInfo?.executable) {
@@ -497,37 +547,51 @@ export async function fetchCodexModelsFromCli(cliManager, { timeoutMs = 15_000 }
       error: 'Official Codex CLI is not installed. Install it in CLI Tools.',
     };
   }
-  const res = await runChildProcess({
-    executable: cliInfo.executable,
-    args: ['debug', 'models'],
-    timeoutMs,
-    idleTimeoutMs: timeoutMs,
-    env: buildNativeCodexEnv(),
-  });
-  if (!res.ok) {
+  const key = cliInfo.executable;
+  const active = codexModelsInFlight.get(key);
+  if (active) return active;
+
+  const promise = (async () => {
+    const res = await runChildProcess({
+      executable: cliInfo.executable,
+      args: ['debug', 'models'],
+      timeoutMs,
+      idleTimeoutMs: timeoutMs,
+      env: buildNativeCodexEnv(),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        models: [],
+        latencyMs: res.durationMs || 0,
+        source: 'codex-cli',
+        error: res.error || res.stderr?.trim() || 'Failed to read models from Codex CLI.',
+      };
+    }
+    const models = parseCodexModelsJson(res.stdout);
+    if (models.length === 0) {
+      return {
+        ok: false,
+        models: [],
+        latencyMs: res.durationMs || 0,
+        source: 'codex-cli',
+        error: 'Codex CLI returned an empty model catalog.',
+      };
+    }
     return {
-      ok: false,
-      models: [],
+      ok: true,
+      models,
       latencyMs: res.durationMs || 0,
       source: 'codex-cli',
-      error: res.error || res.stderr?.trim() || 'Failed to read models from Codex CLI.',
+      error: '',
     };
+  })();
+  codexModelsInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    if (codexModelsInFlight.get(key) === promise) {
+      codexModelsInFlight.delete(key);
+    }
   }
-  const models = parseCodexModelsJson(res.stdout);
-  if (models.length === 0) {
-    return {
-      ok: false,
-      models: [],
-      latencyMs: res.durationMs || 0,
-      source: 'codex-cli',
-      error: 'Codex CLI returned an empty model catalog.',
-    };
-  }
-  return {
-    ok: true,
-    models,
-    latencyMs: res.durationMs || 0,
-    source: 'codex-cli',
-    error: '',
-  };
 }

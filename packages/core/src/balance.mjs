@@ -25,8 +25,10 @@ import { dirname } from 'node:path';
 import { normalizeBaseUrl } from './catalog.mjs';
 import { fetchWithRetry, formatNetworkError, isRetryableHttpStatus } from './net-retry.mjs';
 import {
+  getKeyEffectivePackyGroups,
   getPackyGroupCompliance,
   isPackyCodeProvider,
+  normalizePackyGroupList,
   PACKYCODE_CONSOLE_URL,
 } from './packycode.mjs';
 import { safeShortMessage } from './redactor.mjs';
@@ -211,7 +213,22 @@ async function fetchJsonSafe(url, headers, { timeoutMs = 12_000, fetchImpl = fet
     } catch {
       // non-JSON response (e.g. HTML 404 page)
     }
-    return { ok: res.ok, status: res.status, json, text, networkError: false };
+    let retryAfterMs = 0;
+    if (res.status === 429) {
+      const rawRa = res.headers?.get?.('retry-after');
+      if (rawRa) {
+        const secs = Number(String(rawRa).trim());
+        if (Number.isFinite(secs) && secs > 0) {
+          retryAfterMs = Math.min(3600_000, Math.round(secs * 1000));
+        } else {
+          const parsedDate = Date.parse(String(rawRa).trim());
+          if (Number.isFinite(parsedDate)) {
+            retryAfterMs = Math.min(3600_000, Math.max(0, parsedDate - Date.now()));
+          }
+        }
+      }
+    }
+    return { ok: res.ok, status: res.status, json, text, networkError: false, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) };
   } catch (err) {
     return { ok: false, status: null, json: null, text: '', networkError: true, error: formatNetworkError(err) };
   }
@@ -226,7 +243,14 @@ async function queryDeepSeekBalance(origin, apiKey, opts) {
     return { ok: false, supported: true, status: res.status, errorCode: 'auth_failed', error: res.error || `HTTP ${res.status}` };
   }
   if (res.status === 429) {
-    return { ok: false, supported: true, status: 429, errorCode: 'rate_limited', error: res.error || 'HTTP 429: Rate limited' };
+    return {
+      ok: false,
+      supported: true,
+      status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
+      errorCode: 'rate_limited',
+      error: res.error || 'HTTP 429: Rate limited',
+    };
   }
   if (!res.ok || !res.json) {
     return { ok: false, supported: res.status !== 404, status: res.status, error: res.error || `HTTP ${res.status}` };
@@ -345,6 +369,7 @@ async function queryOpenRouterBalance(baseUrl, apiKey, opts) {
           ok: false,
           supported: true,
           status: 429,
+          ...(cr.retryAfterMs > 0 ? { retryAfterMs: cr.retryAfterMs } : {}),
           errorCode: 'rate_limited',
           error: cr.error || 'HTTP 429: Rate limited',
         };
@@ -426,7 +451,14 @@ async function queryOpenRouterBalance(baseUrl, apiKey, opts) {
     return { ok: false, supported: true, status: res.status, errorCode: 'auth_failed', error: res.error || `HTTP ${res.status}` };
   }
   if (res.status === 429) {
-    return { ok: false, supported: true, status: 429, errorCode: 'rate_limited', error: res.error || 'HTTP 429: Rate limited' };
+    return {
+      ok: false,
+      supported: true,
+      status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
+      errorCode: 'rate_limited',
+      error: res.error || 'HTTP 429: Rate limited',
+    };
   }
   const cr = await fetchJsonSafe(`${base}/credits`, { Authorization: `Bearer ${apiKey}` }, opts);
   if (cr.networkError) {
@@ -436,7 +468,14 @@ async function queryOpenRouterBalance(baseUrl, apiKey, opts) {
     return { ok: false, supported: true, status: cr.status, errorCode: 'auth_failed', error: cr.error || `HTTP ${cr.status}` };
   }
   if (cr.status === 429) {
-    return { ok: false, supported: true, status: 429, errorCode: 'rate_limited', error: cr.error || 'HTTP 429: Rate limited' };
+    return {
+      ok: false,
+      supported: true,
+      status: 429,
+      ...(cr.retryAfterMs > 0 ? { retryAfterMs: cr.retryAfterMs } : {}),
+      errorCode: 'rate_limited',
+      error: cr.error || 'HTTP 429: Rate limited',
+    };
   }
   const orAuthErr = res.ok ? extractBalanceHttp200Error(res.json) : '';
   const orCrErr = cr.ok ? extractBalanceHttp200Error(cr.json) : '';
@@ -538,7 +577,14 @@ async function queryMoonshotBalance(baseUrl, apiKey, opts) {
     return { ok: false, supported: true, status: res.status, errorCode: 'auth_failed', error: res.error || `HTTP ${res.status}` };
   }
   if (res.status === 429) {
-    return { ok: false, supported: true, status: 429, errorCode: 'rate_limited', error: res.error || 'HTTP 429: Rate limited' };
+    return {
+      ok: false,
+      supported: true,
+      status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
+      errorCode: 'rate_limited',
+      error: res.error || 'HTTP 429: Rate limited',
+    };
   }
   const msTopErr = res.ok ? extractBalanceHttp200Error(res.json) : '';
   if (msTopErr) {
@@ -601,7 +647,14 @@ async function queryKimiCodingUsage(baseUrl, apiKey, opts) {
     return { ok: false, supported: true, status: res.status, errorCode: 'auth_failed', error: `HTTP ${res.status}` };
   }
   if (res.status === 429) {
-    return { ok: false, supported: true, status: 429, errorCode: 'rate_limited', error: res.error || 'HTTP 429: Rate limited' };
+    return {
+      ok: false,
+      supported: true,
+      status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
+      errorCode: 'rate_limited',
+      error: res.error || 'HTTP 429: Rate limited',
+    };
   }
   const kimiErr = res.ok ? extractBalanceHttp200Error(res.json) : '';
   if (kimiErr) {
@@ -723,6 +776,7 @@ async function queryRelayBillingBalance(origin, apiKey, opts) {
           ok: false,
           supported: true,
           status: 429,
+          ...(usageRes.retryAfterMs > 0 ? { retryAfterMs: usageRes.retryAfterMs } : {}),
           errorCode: 'rate_limited',
           error: usageRes.error || 'HTTP 429: Rate limited',
         };
@@ -808,6 +862,7 @@ async function queryRelayBillingBalance(origin, apiKey, opts) {
         ok: false,
         supported: true,
         status: 429,
+        ...(subRes.retryAfterMs > 0 ? { retryAfterMs: subRes.retryAfterMs } : {}),
         errorCode: 'rate_limited',
         error: subRes.error || 'HTTP 429: Rate limited',
       };
@@ -833,6 +888,7 @@ async function queryRelayBillingBalance(origin, apiKey, opts) {
       ok: false,
       supported: true,
       status: 429,
+      ...(selfRes.retryAfterMs > 0 ? { retryAfterMs: selfRes.retryAfterMs } : {}),
       errorCode: 'rate_limited',
       error: selfRes.error || 'HTTP 429: Rate limited',
     };
@@ -971,6 +1027,7 @@ export async function queryPackyTokenUsage({
       ok: false,
       supported: true,
       status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
       errorCode: 'rate_limited',
       error: safeShortMessage(res.error || 'HTTP 429: Rate limited', [token], 140),
     };
@@ -992,9 +1049,21 @@ export async function queryPackyTokenUsage({
   if (recognized) {
     const QUOTA_PER_USD = 500_000;
     const SENTINEL_UNLIMITED_QUOTA = 100_000_000 * QUOTA_PER_USD;
-    const hasInvalidField = ['total_available', 'total_used', 'total_granted', 'quota_limit'].some(
-      (k) => data[k] !== undefined && data[k] !== null && toNonNegativeFinite(data[k]) === null,
-    );
+    const toFiniteNum = (v) => {
+      if (v === null || v === undefined || typeof v === 'boolean') return null;
+      if (typeof v === 'string' && v.trim() === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const explicitUnlimited = data.unlimited_quota === true;
+    const hasInvalidField = explicitUnlimited
+      ? (data.total_used !== undefined && data.total_used !== null && toNonNegativeFinite(data.total_used) === null) ||
+        ['total_available', 'total_granted', 'quota_limit'].some(
+          (k) => data[k] !== undefined && data[k] !== null && toFiniteNum(data[k]) === null,
+        )
+      : ['total_available', 'total_used', 'total_granted', 'quota_limit'].some(
+          (k) => data[k] !== undefined && data[k] !== null && toNonNegativeFinite(data[k]) === null,
+        );
     if (hasInvalidField) {
       return {
         ok: false,
@@ -1009,7 +1078,7 @@ export async function queryPackyTokenUsage({
     const grantedRaw = toNonNegativeFinite(data.total_granted) ?? toNonNegativeFinite(data.quota_limit);
     const isSentinel = (v) => v === null || v >= SENTINEL_UNLIMITED_QUOTA;
     const unlimited =
-      data.unlimited_quota === true ||
+      explicitUnlimited ||
       (availRaw !== null && availRaw >= SENTINEL_UNLIMITED_QUOTA) ||
       (grantedRaw !== null && grantedRaw >= SENTINEL_UNLIMITED_QUOTA);
     if (!unlimited && availRaw === null && usedRaw === null && grantedRaw === null) {
@@ -1035,6 +1104,58 @@ export async function queryPackyTokenUsage({
         ? Math.max(0, Math.min(100, Math.round((remaining / total) * 100)))
         : null;
 
+    const tokenName = typeof data.name === 'string' ? data.name.trim().slice(0, 60) : '';
+    let expiresAt = null;
+    if (data.expires_at !== undefined && data.expires_at !== null) {
+      const rawExp = Number(data.expires_at);
+      if (Number.isFinite(rawExp) && rawExp > 0) {
+        const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+        const d = new Date(expMs);
+        if (Number.isFinite(d.getTime())) expiresAt = d.toISOString();
+      }
+    }
+    const modelLimitsEnabled = Boolean(data.model_limits_enabled);
+    let modelLimits = [];
+    if (Array.isArray(data.model_limits)) {
+      modelLimits = [...new Set(data.model_limits.map((v) => String(v ?? '').trim()).filter(Boolean))];
+    } else if (typeof data.model_limits === 'string' && data.model_limits.trim()) {
+      modelLimits = [...new Set(data.model_limits.split(',').map((v) => v.trim()).filter(Boolean))];
+    } else if (data.model_limits && typeof data.model_limits === 'object') {
+      modelLimits = [
+        ...new Set(
+          Object.entries(data.model_limits)
+            .filter(([, v]) => Boolean(v))
+            .map(([k]) => k.trim())
+            .filter(Boolean),
+        ),
+      ];
+    }
+    const directGroups = normalizePackyGroupList(data.groups ?? data.group_list ?? data.group ?? data.token_group);
+    const directAutoGroups = normalizePackyGroupList(data.auto_groups);
+    const directGroup = directGroups[0] || '';
+
+    let userQuota = null;
+    if (data.user_quota && typeof data.user_quota === 'object' && !Array.isArray(data.user_quota)) {
+      const uAvailRaw = toNonNegativeFinite(data.user_quota.total_available);
+      const uUsedRaw = toNonNegativeFinite(data.user_quota.total_used);
+      if (uAvailRaw !== null || uUsedRaw !== null) {
+        const uRem =
+          uAvailRaw !== null && !isSentinel(uAvailRaw)
+            ? round2(Math.max(0, uAvailRaw) / QUOTA_PER_USD)
+            : null;
+        const uUsed =
+          uUsedRaw !== null && !isSentinel(uUsedRaw)
+            ? round2(Math.max(0, uUsedRaw) / QUOTA_PER_USD)
+            : null;
+        userQuota = {
+          currency: 'USD',
+          remaining: uRem,
+          used: uUsed,
+          unlimited: Boolean(uAvailRaw !== null && isSentinel(uAvailRaw)),
+        };
+      }
+    }
+
     return {
       ok: true,
       supported: true,
@@ -1046,6 +1167,14 @@ export async function queryPackyTokenUsage({
       remainingPercent: pct,
       unlimited,
       quotaPerUnit: QUOTA_PER_USD,
+      tokenName,
+      expiresAt,
+      modelLimitsEnabled,
+      modelLimits,
+      directGroup,
+      directGroups,
+      directAutoGroups,
+      userQuota,
     };
   }
   return {
@@ -1123,6 +1252,7 @@ export async function queryNewApiSystemBalance({
       ok: false,
       supported: true,
       status: 429,
+      ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
       errorCode: 'rate_limited',
       error: safeShortMessage(res.error || 'HTTP 429: Rate limited', [token], 140),
       checkedAt: new Date().toISOString(),
@@ -1327,6 +1457,7 @@ async function queryMiniMaxTokenPlanRemains(origin, apiKey, opts) {
         ok: false,
         supported: true,
         status: 429,
+        ...(res.retryAfterMs > 0 ? { retryAfterMs: res.retryAfterMs } : {}),
         errorCode: 'rate_limited',
         error: res.error || 'HTTP 429: Rate limited',
       };
@@ -1427,7 +1558,12 @@ export function resolveBalanceRequestTarget({
   const host = normalizeHostname(origin);
   const templateId = provider?.templateId || '';
   const packyCompliance = getPackyGroupCompliance(
-    { id: provider?.id || '', templateId, tokenGroup: provider?.tokenGroup || '' },
+    {
+      id: provider?.id || '',
+      templateId,
+      tokenGroup: provider?.tokenGroup || '',
+      unifiedGroups: Boolean(provider?.unifiedGroups),
+    },
     baseUrl,
   );
   const { isMiniMaxHost, isMiniMaxTokenPlan, isOfficialNoBalanceHost } = classifyBalanceHost(host, {
@@ -1487,6 +1623,10 @@ export async function queryKeyBalance({
   providerId = '',
   templateId = '',
   tokenGroup = '',
+  groupSource = '',
+  unifiedGroups = false,
+  autoGroups = null,
+  keyTokenGroups = null,
   baseUrl = '',
   consoleUrl = '',
   apiKey = '',
@@ -1503,7 +1643,11 @@ export async function queryKeyBalance({
   }
 
   const opts = { timeoutMs, fetchImpl };
-  const packyCompliance = getPackyGroupCompliance({ id: providerId, templateId, tokenGroup }, baseUrl);
+  const packyCompliance = getPackyGroupCompliance(
+    { id: providerId, templateId, tokenGroup, unifiedGroups: Boolean(unifiedGroups) },
+    baseUrl,
+    { autoGroups, keyTokenGroups },
+  );
   const isPacky = packyCompliance.isPacky;
 
   const host = normalizeHostname(origin);
@@ -1548,7 +1692,7 @@ export async function queryKeyBalance({
       timeoutMs,
       fetchImpl,
     });
-    const skipHttpProbe = Boolean(forceSkipHttpProbe || packyCompliance.skipHttpProbe);
+    const skipHttpProbe = Boolean(forceSkipHttpProbe || packyCompliance.skipHttpProbe || groupSource === 'inferred');
     if (!result.ok && result.errorCode !== 'auth_failed' && result.errorCode !== 'rate_limited' && result.status !== 429 && !skipHttpProbe) {
       const relayRes = await queryRelayBillingBalance(origin, apiKey, opts);
       if (
@@ -1984,6 +2128,7 @@ export class ProviderBalanceCache {
     let firstError = '';
     let firstErrorCode = '';
     let percentValues = [];
+    let latestUserQuota = null;
     let allRateLimited = settled.length > 0;
 
     for (const { keyId, label, bal } of settled) {
@@ -1994,6 +2139,9 @@ export class ProviderBalanceCache {
       if (bal.ok) {
         okCount++;
         allRateLimited = false;
+        if (!latestUserQuota && bal.source === 'packy-token' && bal.userQuota && typeof bal.userQuota === 'object') {
+          latestUserQuota = bal.userQuota;
+        }
         if (bal.accountScoped) {
           if (!accountScopedResult) accountScopedResult = bal;
           continue;
@@ -2087,6 +2235,10 @@ export class ProviderBalanceCache {
       };
     }
 
+    if (summary && latestUserQuota) {
+      summary.userQuota = latestUserQuota;
+    }
+
     return { keysMap, summary, okCount, supported, firstError, firstErrorCode, allRateLimited };
   }
 
@@ -2099,13 +2251,19 @@ export class ProviderBalanceCache {
       ? existing.authMode || (existing.source === 'new-api-system' ? 'system' : 'api_key')
       : '';
     if (okCount === 0 && allRateLimited) {
+      const maxRetryAfterMs = settled.reduce(
+        (acc, item) => Math.max(acc, Number(item?.bal?.retryAfterMs) || 0),
+        0,
+      );
+      const backoffMs = Math.max(60_000, maxRetryAfterMs);
       if (existing?.ok && existing.summary && existingMode === authMode) {
         return {
           ...existing,
           providerId: provider.id,
           name: provider.name,
           rateLimited: true,
-          nextRetryAtMs: now + 60_000,
+          rateLimitedAtMs: now,
+          nextRetryAtMs: now + backoffMs,
           lastError: firstError || 'HTTP 429: Rate limited',
         };
       }
@@ -2119,7 +2277,8 @@ export class ProviderBalanceCache {
         supported,
         authMode,
         rateLimited: true,
-        nextRetryAtMs: checkedAtMs + 60_000,
+        rateLimitedAtMs: checkedAtMs,
+        nextRetryAtMs: checkedAtMs + backoffMs,
         errorCode: 'rate_limited',
         error: firstError || 'HTTP 429: Rate limited',
         keys: keysMap,
@@ -2394,16 +2553,30 @@ export class ProviderBalanceCache {
       }
       const keyPlans = [];
       for (const k of activeKeys) {
-        const target = resolveBalanceRequestTarget({ provider, baseUrl, balanceAuth, apiKey: k.secret });
+        const effKeyGroups = k.groupSource === 'inferred' ? [] : getKeyEffectivePackyGroups(k);
+        const effKeyGroup = k.groupSource === 'inferred' ? '' : (effKeyGroups[0] || provider.tokenGroup || '');
+        const target = resolveBalanceRequestTarget({
+          provider: { ...provider, tokenGroup: effKeyGroup },
+          baseUrl,
+          balanceAuth,
+          apiKey: k.secret,
+        });
         plannedKeys++;
         if (!target.isUnsupported && target.dedupKey) {
           const compliance = getPackyGroupCompliance(
-            { id: provider.id, templateId: provider.templateId, tokenGroup: provider.tokenGroup || '' },
+            {
+              id: provider.id,
+              templateId: provider.templateId,
+              tokenGroup: effKeyGroup,
+              unifiedGroups: Boolean(provider.unifiedGroups),
+            },
             baseUrl,
+            { autoGroups: k.autoGroups || null, keyTokenGroups: effKeyGroups },
           );
+          const mustSkip = Boolean(compliance.skipHttpProbe || k.groupSource === 'inferred');
           const existingReq = uniqueRequests.get(target.dedupKey);
           if (existingReq) {
-            if (compliance.skipHttpProbe) {
+            if (mustSkip) {
               existingReq.forceSkipHttpProbe = true;
             }
           } else {
@@ -2411,14 +2584,18 @@ export class ProviderBalanceCache {
               dedupKey: target.dedupKey,
               host: target.host,
               secrets: [k.secret],
-              forceSkipHttpProbe: Boolean(compliance.skipHttpProbe),
+              forceSkipHttpProbe: mustSkip,
               executeFn: null,
             };
             reqEntry.executeFn = () =>
               queryKeyBalance({
                 providerId: provider.id,
                 templateId: provider.templateId,
-                tokenGroup: provider.tokenGroup || '',
+                tokenGroup: effKeyGroup,
+                groupSource: k.groupSource || '',
+                unifiedGroups: Boolean(provider.unifiedGroups),
+                autoGroups: k.autoGroups || null,
+                keyTokenGroups: effKeyGroups,
                 baseUrl,
                 consoleUrl: balanceAuth?.consoleUrl || provider.consoleUrl || '',
                 apiKey: k.secret,
@@ -2491,7 +2668,7 @@ export class ProviderBalanceCache {
               providerId: plan.provider.id,
               name: plan.provider.name,
               rateLimited: true,
-              nextRetryAtMs: completedAtMs + 60_000,
+              nextRetryAtMs: completedAtMs + Math.max(60_000, Number(bal?.retryAfterMs) || 0),
               lastError: bal.error || 'HTTP 429: Rate limited',
             };
           } else {
@@ -2504,7 +2681,7 @@ export class ProviderBalanceCache {
               supported: true,
               source: bal.source || 'new-api-system',
               authMode: plan.authMode,
-              ...(isRateLimited ? { rateLimited: true, nextRetryAtMs: completedAtMs + 60_000 } : {}),
+              ...(isRateLimited ? { rateLimited: true, nextRetryAtMs: completedAtMs + Math.max(60_000, Number(bal?.retryAfterMs) || 0) } : {}),
               errorCode: bal.ok ? '' : isRateLimited ? 'rate_limited' : bal.errorCode || 'query_failed',
               error: bal.ok ? '' : bal.error || '',
               keys: { account: { ...bal, label: 'Account' } },
@@ -2607,6 +2784,10 @@ export class ProviderBalanceCache {
     if (!Number.isFinite(ageMs) || ageMs < 0) return false;
 
     if (forceRefresh) {
+      // Honor active 429 rate-limit backoff even on manual refreshes to prevent anti-ban/429 amplification
+      if (existing.rateLimited && Number.isFinite(existing.nextRetryAtMs) && now < existing.nextRetryAtMs) {
+        return true;
+      }
       // Gentle burst guard applies only to successful cached snapshots so users can immediately retry failed queries
       return Boolean(existing.ok) && ageMs < MANUAL_BURST_GUARD_SEC * 1000;
     }
@@ -2722,14 +2903,16 @@ export class ProviderBalanceCache {
           existing?.ok &&
           recordMatchesAuthMode(existing)
         ) {
+          const backoffMs = Math.max(60_000, Number(bal.retryAfterMs) || 0);
           const preserved = {
             ...existing,
             providerId: provider.id,
             name: provider.name,
             ok: true,
             rateLimited: true,
+            rateLimitedAtMs: checkedAtMs,
             staleDueToRateLimit: true,
-            nextRetryAtMs: checkedAtMs + 60_000,
+            nextRetryAtMs: checkedAtMs + backoffMs,
             lastError: bal.error || 'HTTP 429: Rate limited',
           };
           if (this._getProviderEpoch(provider.id) === startEpoch) {
@@ -2748,7 +2931,7 @@ export class ProviderBalanceCache {
           supported: true,
           source: bal.source || 'new-api-system',
           authMode,
-          ...(isRateLimited ? { rateLimited: true, nextRetryAtMs: checkedAtMs + 60_000 } : {}),
+          ...(isRateLimited ? { rateLimited: true, nextRetryAtMs: checkedAtMs + Math.max(60_000, Number(bal?.retryAfterMs) || 0) } : {}),
           errorCode: bal.ok ? '' : isRateLimited ? 'rate_limited' : bal.errorCode || 'query_failed',
           error: bal.ok ? '' : bal.error || '',
           keys: { account: { ...bal, label: 'Account' } },
@@ -2830,23 +3013,56 @@ export class ProviderBalanceCache {
       const uniqueRequests = new Map();
       const keyPlans = [];
       for (const k of activeKeys) {
-        const target = resolveBalanceRequestTarget({ provider, baseUrl, balanceAuth, apiKey: k.secret });
-        if (!target.isUnsupported && target.dedupKey && !uniqueRequests.has(target.dedupKey)) {
-          uniqueRequests.set(target.dedupKey, {
-            dedupKey: target.dedupKey,
-            host: target.host,
-            secrets: [k.secret],
-            executeFn: () =>
+        const effKeyGroups = k.groupSource === 'inferred' ? [] : getKeyEffectivePackyGroups(k);
+        const effKeyGroup = k.groupSource === 'inferred' ? '' : (effKeyGroups[0] || provider.tokenGroup || '');
+        const target = resolveBalanceRequestTarget({
+          provider: { ...provider, tokenGroup: effKeyGroup },
+          baseUrl,
+          balanceAuth,
+          apiKey: k.secret,
+        });
+        if (!target.isUnsupported && target.dedupKey) {
+          const compliance = getPackyGroupCompliance(
+            {
+              id: provider.id,
+              templateId: provider.templateId,
+              tokenGroup: effKeyGroup,
+              unifiedGroups: Boolean(provider.unifiedGroups),
+            },
+            baseUrl,
+            { autoGroups: k.autoGroups || null, keyTokenGroups: effKeyGroups },
+          );
+          const mustSkip = Boolean(compliance.skipHttpProbe || k.groupSource === 'inferred');
+          const existingReq = uniqueRequests.get(target.dedupKey);
+          if (existingReq) {
+            if (mustSkip) {
+              existingReq.forceSkipHttpProbe = true;
+            }
+          } else {
+            const reqEntry = {
+              dedupKey: target.dedupKey,
+              host: target.host,
+              secrets: [k.secret],
+              forceSkipHttpProbe: mustSkip,
+              executeFn: null,
+            };
+            reqEntry.executeFn = () =>
               queryKeyBalance({
                 providerId: provider.id,
                 templateId: provider.templateId,
-                tokenGroup: provider.tokenGroup || '',
+                tokenGroup: effKeyGroup,
+                groupSource: k.groupSource || '',
+                unifiedGroups: Boolean(provider.unifiedGroups),
+                autoGroups: k.autoGroups || null,
+                keyTokenGroups: effKeyGroups,
                 baseUrl,
                 consoleUrl: balanceAuth?.consoleUrl || provider.consoleUrl || '',
                 apiKey: k.secret,
                 fetchImpl,
-              }),
-          });
+                forceSkipHttpProbe: reqEntry.forceSkipHttpProbe,
+              });
+            uniqueRequests.set(target.dedupKey, reqEntry);
+          }
         }
         keyPlans.push({ keyId: k.id, label: k.label, target });
       }
@@ -2884,13 +3100,13 @@ export class ProviderBalanceCache {
         settled,
         now: completedAtMs,
       });
-      if (this._getProviderEpoch(provider.id) === startEpoch) {
-        this._deletedProviders.delete(provider.id);
-        this.byProvider.set(provider.id, record);
-        this._schedulePersist();
-      }
-      return record;
-    })();
+        if (this._getProviderEpoch(provider.id) === startEpoch) {
+          this._deletedProviders.delete(provider.id);
+          this.byProvider.set(provider.id, record);
+          this._schedulePersist();
+        }
+        return record;
+      })();
 
     const entry = { promise, authMode, epoch: startEpoch };
     this.inFlight.set(provider.id, entry);
@@ -2901,5 +3117,266 @@ export class ProviderBalanceCache {
         this.inFlight.delete(provider.id);
       }
     }
+  }
+
+  /**
+   * Incrementally refresh balances/usage for a specific subset of newly added keys (`targetKeyIds`),
+   * preserving cached results for untouched keys and capping requests at `maxKeys` (default 10)
+   * with per-host pacing (concurrency <= 2, 250ms spacing, HTTP 429 breaker).
+   */
+  async refreshKeysIncremental({
+    provider,
+    baseUrl,
+    keyEntries = [],
+    targetKeyIds = [],
+    balanceAuth = null,
+    maxKeys = 10,
+    fetchImpl = fetch,
+    now = Date.now(),
+    hostConcurrency = BALANCE_HOST_CONCURRENCY,
+    batchDelayMs = BALANCE_HOST_BATCH_DELAY_MS,
+    sleepImpl = defaultSleep,
+  } = {}) {
+    if (!provider?.id || FORBIDDEN_KEYS.has(provider.id)) {
+      return { record: null, queriedResults: {}, skippedCount: 0, rateLimited: false };
+    }
+    const targetSet = new Set(Array.isArray(targetKeyIds) ? targetKeyIds.filter(Boolean) : []);
+    const matchedKeys = (keyEntries || []).filter(
+      (k) => k && k.id && targetSet.has(k.id) && k.enabled !== false && k.secret,
+    );
+    const cap = Math.max(1, Math.floor(Number(maxKeys) || 10));
+    const batchKeys = matchedKeys.slice(0, cap);
+    const skippedCount = Math.max(0, matchedKeys.length - batchKeys.length);
+
+    const hasSystemAuth = Boolean(
+      balanceAuth?.systemAccessToken && String(balanceAuth?.userId ?? '').trim(),
+    );
+    const authMode = hasSystemAuth ? 'system' : 'api_key';
+    const isPacky = isPackyCodeProvider(provider, baseUrl);
+    const existing = this.byProvider.get(provider.id) || null;
+    const startEpoch = this._getProviderEpoch(provider.id);
+
+    const uniqueRequests = new Map();
+    let sysTarget = null;
+    if (hasSystemAuth) {
+      sysTarget = resolveBalanceRequestTarget({ provider, baseUrl, balanceAuth });
+      if (!sysTarget.isUnsupported && sysTarget.dedupKey && !uniqueRequests.has(sysTarget.dedupKey)) {
+        const resolvedConsoleUrl =
+          balanceAuth.consoleUrl ||
+          provider.consoleUrl ||
+          (isPacky ? PACKYCODE_CONSOLE_URL : getOrigin(baseUrl));
+        uniqueRequests.set(sysTarget.dedupKey, {
+          dedupKey: sysTarget.dedupKey,
+          host: sysTarget.host,
+          secrets: [balanceAuth.systemAccessToken],
+          executeFn: () =>
+            queryNewApiSystemBalance({
+              consoleUrl: resolvedConsoleUrl,
+              systemAccessToken: balanceAuth.systemAccessToken,
+              userId: balanceAuth.userId,
+              fetchImpl,
+            }),
+        });
+      }
+    }
+
+    const keyPlans = [];
+    for (const k of batchKeys) {
+      if (hasSystemAuth && !isPacky) {
+        continue;
+      }
+      const effKeyGroups = getKeyEffectivePackyGroups(k);
+      const effGroup = effKeyGroups[0] || provider.tokenGroup || '';
+      const target = hasSystemAuth && isPacky
+        ? (() => {
+            const consoleOrigin = getOrigin(balanceAuth?.consoleUrl || provider.consoleUrl || PACKYCODE_CONSOLE_URL);
+            if (!consoleOrigin) return { host: '', dedupKey: '', isUnsupported: true };
+            return {
+              host: normalizeHostname(consoleOrigin),
+              dedupKey: `packy-inc|${consoleOrigin}/api/usage/token/|${hashCredential(k.secret)}`,
+              isUnsupported: false,
+            };
+          })()
+        : resolveBalanceRequestTarget({
+            provider: { ...provider, tokenGroup: effGroup },
+            baseUrl,
+            balanceAuth: null,
+            apiKey: k.secret,
+          });
+      if (!target.isUnsupported && target.dedupKey && !uniqueRequests.has(target.dedupKey)) {
+        const safeGroups = k.groupSource === 'inferred' ? [] : effKeyGroups;
+        const safeGroup = k.groupSource === 'inferred' ? '' : effGroup;
+        const compliance = getPackyGroupCompliance(
+          {
+            id: provider.id,
+            templateId: provider.templateId,
+            tokenGroup: safeGroup,
+            unifiedGroups: Boolean(provider.unifiedGroups),
+          },
+          baseUrl,
+          { autoGroups: k.autoGroups || null, keyTokenGroups: safeGroups },
+        );
+        const mustSkip = Boolean(compliance.skipHttpProbe || k.groupSource === 'inferred');
+        uniqueRequests.set(target.dedupKey, {
+          dedupKey: target.dedupKey,
+          host: target.host,
+          secrets: [k.secret],
+          executeFn: () =>
+            hasSystemAuth && isPacky
+              ? queryPackyTokenUsage({
+                  consoleUrl: balanceAuth?.consoleUrl || provider.consoleUrl || PACKYCODE_CONSOLE_URL,
+                  apiKey: k.secret,
+                  fetchImpl,
+                }).then((r) => ({
+                  ...r,
+                  checkedAt: new Date().toISOString(),
+                  error: r.error ? safeShortMessage(r.error, [k.secret], 140) : '',
+                }))
+              : queryKeyBalance({
+                  providerId: provider.id,
+                  templateId: provider.templateId,
+                  tokenGroup: safeGroup,
+                  groupSource: k.groupSource || '',
+                  unifiedGroups: Boolean(provider.unifiedGroups),
+                  autoGroups: k.autoGroups || null,
+                  keyTokenGroups: safeGroups,
+                  baseUrl,
+                  consoleUrl: balanceAuth?.consoleUrl || provider.consoleUrl || '',
+                  apiKey: k.secret,
+                  fetchImpl,
+                  forceSkipHttpProbe: mustSkip,
+                }),
+        });
+      }
+      keyPlans.push({ keyId: k.id, label: k.label, target });
+    }
+
+    const resultsByKey = await this._executeHostGroups(uniqueRequests, {
+      hostConcurrency,
+      batchDelayMs,
+      sleepImpl,
+      allowRecent: false,
+      now,
+    });
+    const completedAtMs = Date.now();
+    const queriedResults = {};
+    let rateLimited = false;
+
+    for (const { keyId, label, target } of keyPlans) {
+      const bal = target.isUnsupported
+        ? {
+            ok: false,
+            supported: false,
+            errorCode: 'unsupported',
+            error: 'Official API keys do not expose balance queries; check provider dashboard.',
+            checkedAt: new Date(completedAtMs).toISOString(),
+          }
+        : resultsByKey.get(target.dedupKey) || {
+            ok: false,
+            supported: true,
+            errorCode: 'query_failed',
+            error: 'No response',
+            checkedAt: new Date(completedAtMs).toISOString(),
+          };
+      if (!bal.ok && (bal.status === 429 || bal.errorCode === 'rate_limited')) {
+        rateLimited = true;
+      }
+      queriedResults[keyId] = { ...bal, label };
+    }
+
+    let record;
+    if (hasSystemAuth) {
+      const sysBal =
+        !sysTarget || sysTarget.isUnsupported
+          ? {
+              ok: false,
+              supported: false,
+              errorCode: 'unsupported',
+              error: 'Console balance endpoint is unavailable.',
+              checkedAt: new Date(completedAtMs).toISOString(),
+            }
+          : resultsByKey.get(sysTarget.dedupKey) || {
+              ok: false,
+              supported: true,
+              errorCode: 'query_failed',
+              error: 'No response',
+              checkedAt: new Date(completedAtMs).toISOString(),
+            };
+      if (!sysBal.ok && (sysBal.status === 429 || sysBal.errorCode === 'rate_limited')) {
+        rateLimited = true;
+      }
+      const existingKeys = existing?.keys && typeof existing.keys === 'object' ? { ...existing.keys } : {};
+      for (const [kId, val] of Object.entries(queriedResults)) {
+        if (!FORBIDDEN_KEYS.has(kId)) existingKeys[kId] = val;
+      }
+      existingKeys.account = { ...sysBal, label: 'Account' };
+      const sysIsRateLimited = !sysBal.ok && (sysBal.status === 429 || sysBal.errorCode === 'rate_limited');
+      if (sysIsRateLimited && existing?.ok && existing.summary) {
+        record = {
+          ...existing,
+          providerId: provider.id,
+          name: provider.name,
+          keys: existingKeys,
+          rateLimited: true,
+          nextRetryAtMs: completedAtMs + Math.max(60_000, Number(sysBal?.retryAfterMs) || 0),
+          lastError: sysBal.error || 'HTTP 429: Rate limited',
+        };
+      } else {
+        record = {
+          providerId: provider.id,
+          name: provider.name,
+          checkedAt: new Date(completedAtMs).toISOString(),
+          checkedAtMs: completedAtMs,
+          ok: Boolean(sysBal.ok),
+          supported: true,
+          source: sysBal.source || 'new-api-system',
+          authMode,
+          ...(sysIsRateLimited ? { rateLimited: true, nextRetryAtMs: completedAtMs + Math.max(60_000, Number(sysBal?.retryAfterMs) || 0) } : {}),
+          errorCode: sysBal.ok ? '' : sysIsRateLimited ? 'rate_limited' : sysBal.errorCode || 'query_failed',
+          error: sysBal.ok ? '' : sysBal.error || '',
+          keys: existingKeys,
+          summary: sysBal.ok
+            ? {
+                currency: sysBal.currency || 'USD',
+                remaining: sysBal.remaining,
+                used: sysBal.used,
+                total: sysBal.total,
+                remainingPercent: sysBal.remainingPercent,
+                unlimited: Boolean(sysBal.unlimited),
+                queriedKeys: 1,
+                accountScoped: true,
+              }
+            : null,
+        };
+      }
+    } else {
+      const mergedSettled = [];
+      const activeIds = new Set((keyEntries || []).filter((k) => k && k.id).map((k) => k.id));
+      if (existing?.keys && typeof existing.keys === 'object' && (existing.authMode || 'api_key') === 'api_key') {
+        for (const [kId, prevBal] of Object.entries(existing.keys)) {
+          if (kId === 'account' || FORBIDDEN_KEYS.has(kId) || !activeIds.has(kId)) continue;
+          if (Object.hasOwn(queriedResults, kId)) continue;
+          mergedSettled.push({ keyId: kId, label: prevBal?.label || kId, bal: prevBal });
+        }
+      }
+      for (const [kId, bal] of Object.entries(queriedResults)) {
+        mergedSettled.push({ keyId: kId, label: bal?.label || kId, bal });
+      }
+      record = this._buildProviderRecord({
+        provider,
+        authMode,
+        existing,
+        settled: mergedSettled,
+        now: completedAtMs,
+      });
+    }
+
+    if (this._getProviderEpoch(provider.id) === startEpoch) {
+      this._deletedProviders.delete(provider.id);
+      this.byProvider.set(provider.id, record);
+      this._schedulePersist();
+    }
+
+    return { record, queriedResults, skippedCount, rateLimited };
   }
 }

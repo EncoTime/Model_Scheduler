@@ -221,6 +221,27 @@ export class ColabQuotaCache {
     this.inFlight = null;
   }
 
+  setLoggedOut({ authMode = 'oauth2' } = {}) {
+    this._generation++;
+    this.inFlight = null;
+    const fetchedAtMs = Date.now();
+    this.snapshot = {
+      ok: false,
+      balance: null,
+      rateHourly: null,
+      assignmentsCount: null,
+      estimatedHoursRemaining: null,
+      authMode: authMode === 'adc' ? 'adc' : 'oauth2',
+      fetchedAt: new Date(fetchedAtMs).toISOString(),
+      fetchedAtMs,
+      nextRetryAtMs: 0,
+      errorCode: 'not_logged_in',
+      error: 'Google Colab CLI is not signed in. Please run `colab usage` in a terminal to authorize.',
+    };
+    this._notifyUpdate(this.snapshot);
+    return this.snapshot;
+  }
+
   _notifyUpdate(snapshot) {
     if (!this.onUpdate) return;
     try {
@@ -230,8 +251,7 @@ export class ColabQuotaCache {
     }
   }
 
-  async getQuota({ ttlSec = DEFAULT_COLAB_QUOTA_TTL_SEC, forceRefresh = false, bypassBurstGuard = false } = {}) {
-    const now = Date.now();
+  async getQuota({ ttlSec = DEFAULT_COLAB_QUOTA_TTL_SEC, forceRefresh = false, bypassBurstGuard = false, now = Date.now() } = {}) {
     if (this.snapshot) {
       const fetchedAtMs =
         Number(this.snapshot.fetchedAtMs) ||
@@ -249,19 +269,25 @@ export class ColabQuotaCache {
       ) {
         return this.snapshot;
       }
+      if (
+        forceRefresh &&
+        !bypassBurstGuard &&
+        !this.snapshot.ok &&
+        this.snapshot.errorCode === 'auth_failed' &&
+        inErrorBackoff
+      ) {
+        return this.snapshot;
+      }
       const effectiveTtlMs = (this.snapshot.ok ? ttlSec : Math.min(ttlSec, COLAB_ERROR_RETRY_TTL_SEC)) * 1000;
       if (!forceRefresh && (inErrorBackoff || (nextRetryAtMs === 0 && ageMs >= 0 && ageMs < effectiveTtlMs))) {
         return this.snapshot;
       }
     }
-    return this._startRefresh(ttlSec, { bypassBurstGuard });
+    return this._startRefresh(ttlSec, now);
   }
 
-  _startRefresh(ttlSec, { bypassBurstGuard = false } = {}) {
-    if (bypassBurstGuard) {
-      this._generation++;
-      this.inFlight = null;
-    } else if (this.inFlight) {
+  _startRefresh(ttlSec, nowOverride = undefined) {
+    if (this.inFlight) {
       return this.inFlight;
     }
     const gen = this._generation;
@@ -270,7 +296,7 @@ export class ColabQuotaCache {
         const res = await this.fetcher();
         if (gen !== this._generation) return this.snapshot;
         const ok = Boolean(res?.ok);
-        const fetchedAtMs = Date.now();
+        const fetchedAtMs = Number.isFinite(nowOverride) ? nowOverride : Date.now();
         const errorCode = String(res?.errorCode || '');
         if (ok) {
           this.snapshot = {

@@ -761,6 +761,12 @@ test('renderKeysTab uses __subscriptions__ synthetic ID to avoid colliding with 
     'GRIP_ICON_SVG',
     'formatMoney',
     'isPackyRestrictedGroupUi',
+    'isPackyProviderUi',
+    'isUnifiedPackyProviderUi',
+    'isPackyGroupRestrictedUi',
+    'getPackyGroupRequiredCliUi',
+    'getValidPackyGroups',
+    'ensurePackyCatalogLoaded',
     'isConfigLockedByActiveRun',
     'renderRunningLockBanner',
     'idAttrs',
@@ -776,6 +782,12 @@ test('renderKeysTab uses __subscriptions__ synthetic ID to avoid colliding with 
     '<svg></svg>',
     (v) => `$${v}`,
     () => false,
+    () => false,
+    () => false,
+    () => false,
+    () => '',
+    () => [],
+    () => {},
     () => false,
     () => '',
     (n) => `id="${n}" data-id="${n}"`,
@@ -1685,11 +1697,11 @@ test('active-run config lock banner and disabled controls across routing, provid
   const buildRenderers = (uiState) =>
     new Function(
       'uiState', 'tr', 'esc', 'FALLBACK_VERSION', 'GRIP_ICON_SVG', 'FORBIDDEN_UI_OBJECT_KEYS',
-      'renderRefreshButtonMarkup', 'formatQueryTime', 'formatMoney', 'formatQuotaGroupName',
+      'renderRefreshButtonMarkup', 'renderInfoTip', 'formatQueryTime', 'formatMoney', 'formatQuotaGroupName',
       'formatResetCountdownI18n', 'formatQuotaWindowI18n', 'clampPct', 'getHtmlLang',
       'providerDisplayName', 'runnerDisplayName', 'effortDisplayName', 'effortBadgeLabel',
       'renderEffortOptions', 'formatSlotDisplayTitle', 'getSlotStatusBadge',
-      'isPackyProviderUi', 'isPackyRestrictedGroupUi', 'getPackyGroupUi', 'getPackyRequiredCliUi',
+      'isPackyProviderUi', 'isUnifiedPackyProviderUi', 'isPackyGroupRestrictedUi', 'isPackyRestrictedGroupUi', 'getPackyGroupUi', 'getPackyRequiredCliUi', 'getPackyGroupRequiredCliUi', 'getConfiguredPackyGroupsUi', 'ensurePackyCatalogLoaded',
       'providerUsesClaudeFlagsUi', 'providerUsesSandboxUi', 'isRunnerOptionDisabledUi',
       'isPackyConsoleUrlUi', 'isDuplicateProviderName', 'renderWireOptions',
       'countEligibleStageModelsUi', 'normalizeUiConcurrency', 'translateServerMessage', 'getValidPackyGroups',
@@ -1699,11 +1711,12 @@ test('active-run config lock banner and disabled controls across routing, provid
     )(
       uiState, tr, esc, '1.3.0', '<svg></svg>', new Set(['__proto__', 'constructor', 'prototype', 'toString']),
       ({ id }) => `<button type="button" id="${id}">refresh</button>`,
+      () => '',
       () => '', (v) => `$${v}`, (s) => s, () => '', (w) => w, (n) => Number(n) || 0, () => 'en',
       (id) => uiState.data.config.providers[id]?.name || id, (r) => r, (e) => e, (e) => e, () => '',
       (s) => s.label,
       (slot) => (slot.providerId === 'openai' ? '<button type="button" data-clear-cooldown="openai">clear</button>' : ''),
-      () => false, () => false, () => '', () => '', () => false, () => true, () => false, () => false, () => false, () => '<option value="chat">Chat</option>',
+      () => false, () => false, () => false, () => false, () => '', () => '', () => '', () => [], () => {}, () => false, () => true, () => false, () => false, () => false, () => '<option value="chat">Chat</option>',
       () => 2, (n) => Number(n) || 2, (_l, m) => m, () => [],
       (n) => `id="${n}" data-id="${n}"`, (n) => n, () => null, () => null, () => [],
       { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] },
@@ -1963,9 +1976,33 @@ test('getSlotStatusBadge returns ok/err state for rank-num pills and omits inlin
     },
   };
   const getSlotStatusBadge = new Function(
-    'uiState', 'tr', 'esc', 'cliDisplayName', 'isPackyRestrictedGroupUi', 'getPackyRequiredCliUi',
+    'uiState',
+    'tr',
+    'esc',
+    'cliDisplayName',
+    'isPackyRestrictedGroupUi',
+    'getPackyRequiredCliUi',
+    'isPackyProviderUi',
+    'isUnifiedPackyProviderUi',
+    'getPackyGroupUi',
+    'isPackyGroupRestrictedUi',
+    'getPackyGroupRequiredCliUi',
+    'getPackyGroupRecommendedWireUi',
     `${subSrc}\n${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
-  )(uiState, tr, esc, (id) => id, () => false, () => '');
+  )(
+    uiState,
+    tr,
+    esc,
+    (id) => id,
+    () => false,
+    () => '',
+    () => false,
+    () => false,
+    () => '',
+    () => false,
+    () => '',
+    () => '',
+  );
 
   const okSub = getSlotStatusBadge({ providerId: 'agy', model: 'gemini-4-carbon', enabled: true, runner: 'auto' }, 'plan');
   assert.deepEqual(okSub, { state: 'ok', title: 'Ready', html: '' });
@@ -2292,9 +2329,33 @@ test('getSlotStatusBadge keeps Stage 3 Auto ready via dsh fallback and rejects P
     },
   };
   const getSlotStatusBadge = new Function(
-    'uiState', 'tr', 'esc', 'cliDisplayName', 'isPackyRestrictedGroupUi', 'getPackyRequiredCliUi',
+    'uiState',
+    'tr',
+    'esc',
+    'cliDisplayName',
+    'isPackyRestrictedGroupUi',
+    'getPackyRequiredCliUi',
+    'isPackyProviderUi',
+    'isUnifiedPackyProviderUi',
+    'getPackyGroupUi',
+    'isPackyGroupRestrictedUi',
+    'getPackyGroupRequiredCliUi',
+    'getPackyGroupRecommendedWireUi',
     `${subSrc}\n${candSrc}\n${isKeySrc}\n${badgeSrc}\nreturn getSlotStatusBadge;`,
-  )(uiState, tr, esc, (id) => cliNames[id] || id, () => false, () => '');
+  )(
+    uiState,
+    tr,
+    esc,
+    (id) => cliNames[id] || id,
+    () => false,
+    () => '',
+    () => false,
+    () => false,
+    () => '',
+    () => false,
+    () => '',
+    () => '',
+  );
 
   // Stage 3 Auto + wireApi 'chat' + non-OpenAI model + only dsh installed → Ready (mirrors router.mjs resolveRuntimeRunner)
   const okDsh = getSlotStatusBadge({ providerId: 'qwen', model: 'qwen3.8-max', enabled: true, runner: 'auto' }, 'implement');
@@ -2392,10 +2453,10 @@ test('renderClisTab disables install buttons and Homebrew switch while config is
   };
   const makeRenderer = (locked) =>
     new Function(
-      'uiState', 'tr', 'esc', 'isConfigLockedByActiveRun', 'renderRunningLockBanner', 'formatCliJobStateI18n',
+      'uiState', 'tr', 'esc', 'isConfigLockedByActiveRun', 'renderRunningLockBanner', 'renderInfoTip', 'formatCliJobStateI18n',
       'idAttrs', 'domId', 'platformProfile',
       `${clisTabSrc}; return renderClisTab;`,
-    )(uiState, tr, esc, () => locked, () => '', () => 'idle', (n) => `id="${n}" data-id="${n}"`, (n) => n, { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] });
+    )(uiState, tr, esc, () => locked, () => '', () => '', () => 'idle', (n) => `id="${n}" data-id="${n}"`, (n) => n, { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] });
 
   const lockedHtml = makeRenderer(true)();
   assert.match(lockedHtml, /data-cli-install="codex"[^>]*disabled/u, 'install button must be disabled while a run locks the config');
@@ -2511,6 +2572,11 @@ test('getSlotStatusBadge validates explicit slot.runner for PackyCode restricted
     'isPackyRestrictedGroupUi',
     'getPackyGroupUi',
     'getPackyRequiredCliUi',
+    'isPackyProviderUi',
+    'isUnifiedPackyProviderUi',
+    'isPackyGroupRestrictedUi',
+    'getPackyGroupRequiredCliUi',
+    'getPackyGroupRecommendedWireUi',
     'cliDisplayName',
     'getPreferredCliCandidatesUi',
     'isNonSubOpencodeSlotUi',
@@ -2534,6 +2600,11 @@ test('getSlotStatusBadge validates explicit slot.runner for PackyCode restricted
     (p) => p.templateId === 'packycode' && p.tokenGroup === 'cc',
     (p) => p.tokenGroup || '',
     (p) => (p.tokenGroup === 'cc' ? 'claude' : ''),
+    (p) => p.templateId === 'packycode',
+    () => false,
+    (g) => g === 'cc',
+    (g) => (g === 'cc' ? 'claude' : ''),
+    () => '',
     (c) => c,
     () => ['codex'],
     () => false,
@@ -2664,4 +2735,70 @@ test('Model list grid redesign: responsive 3/2/1 columns, equal row height, sing
   assert.match(baseCss, /@container model-picker \(inline-size < 520px\)\s*\{\s*\.ms-root \.model-picker-list\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/su);
   assert.match(baseCss, /\.ms-root \.model-picker-list \.model-check > span\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/su);
   assert.match(baseCss, /\.ms-root \.model-check > span\s*\{[^}]*overflow-wrap:\s*anywhere;/su);
+});
+
+test('gotoKeys shortcuts pass data-goto-key-pool and switch selectedKeyPool to the target provider', async () => {
+  const providersSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'providers.js'), 'utf8');
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+  const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
+
+  // Providers tab emits current.id for payg/opencode and __subscriptions__ for other subscriptions
+  const provExprMatch = providersSrc.match(
+    /<button type="button" class="btn btn-ghost" data-goto-tab="keys" data-goto-key-pool="\$\{esc\(([^)]+)\)\}">/u,
+  );
+  assert.ok(provExprMatch, 'providers.js gotoKeys button must carry data-goto-key-pool');
+  const evalProvTarget = new Function('current', `return (${provExprMatch[1]});`);
+  assert.equal(evalProvTarget({ id: 'packycode', kind: 'payg', cli: 'auto' }), 'packycode');
+  assert.equal(evalProvTarget({ id: 'opencode-go', kind: 'subscription', cli: 'opencode' }), 'opencode-go');
+  assert.equal(evalProvTarget({ id: 'agy', kind: 'subscription', cli: 'agy' }), '__subscriptions__');
+
+  // Routing tab emits p.id for PAYG empty-key card and opencodeProviders[0].id for OpenCode Go empty-key card
+  assert.match(
+    routingSrc,
+    /data-goto-tab="keys" data-goto-key-pool="\$\{esc\(p\.id\)\}"/u,
+  );
+  assert.match(
+    routingSrc,
+    /data-goto-tab="keys" data-goto-key-pool="\$\{esc\(opencodeProviders\[0\]\.id\)\}"/u,
+  );
+
+  // controller.js handler updates uiState.selectedKeyPool before calling setTab('keys')
+  const handlerMatch = controllerSrc.match(
+    /panelRoot\.querySelectorAll\('\[data-goto-tab\]'\)\.forEach\(\(el\) => \{[\s\S]*?\n  \}\);/u,
+  );
+  assert.ok(handlerMatch, 'controller.js must bind [data-goto-tab] click handler');
+  const simulateClick = (initialPool, dataset) => {
+    let clickFn = null;
+    const el = {
+      dataset,
+      addEventListener(type, fn) {
+        if (type === 'click') clickFn = fn;
+      },
+    };
+    const calls = [];
+    const uiState = { selectedKeyPool: initialPool };
+    const panelRoot = {
+      querySelectorAll(sel) {
+        return sel === '[data-goto-tab]' ? [el] : [];
+      },
+    };
+    const setTab = (tab) => {
+      calls.push({ tab, poolAtSetTab: uiState.selectedKeyPool });
+    };
+    new Function('panelRoot', 'uiState', 'setTab', handlerMatch[0])(panelRoot, uiState, setTab);
+    assert.ok(clickFn, 'click listener must be registered');
+    clickFn();
+    return { uiState, calls };
+  };
+
+  for (const prevPool of [null, 'deepseek']) {
+    const res = simulateClick(prevPool, { gotoTab: 'keys', gotoKeyPool: 'packycode' });
+    assert.equal(res.uiState.selectedKeyPool, 'packycode');
+    assert.deepEqual(res.calls, [{ tab: 'keys', poolAtSetTab: 'packycode' }]);
+  }
+
+  // Navigating to Keys without data-goto-key-pool preserves existing selectedKeyPool
+  const keepRes = simulateClick('deepseek', { gotoTab: 'keys' });
+  assert.equal(keepRes.uiState.selectedKeyPool, 'deepseek');
+  assert.deepEqual(keepRes.calls, [{ tab: 'keys', poolAtSetTab: 'deepseek' }]);
 });

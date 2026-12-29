@@ -7,14 +7,16 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
 import {
   DEFAULT_TRIGGER_ID,
   DEFAULT_TRIGGER_PHRASE,
   MAX_SKILL_DESCRIPTION_LENGTH,
   MAX_TRIGGER_COUNT,
   MAX_TRIGGER_LENGTH,
+  buildColabPresetsBlock,
+  buildWorkflowSkillBody,
   createDefaultTriggers,
-  getEnabledColabPresets,
   measureSkillDescriptionLength,
   normalizeTriggers,
   validateTriggerPhrase,
@@ -53,7 +55,7 @@ function formatSkillDescriptionFromPhrases(phrases) {
 
 export function buildSkillDescription(triggers, triggerMode = 'keywords') {
   if (triggerMode === 'global') {
-    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (run_detail_plan / run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after run_detail_plan without calling run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), artifacts, or explicit user opt-outs.';
+    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (model_scheduler_run_detail_plan / model_scheduler_run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after model_scheduler_run_detail_plan without calling model_scheduler_run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), or explicit user opt-outs.';
   }
   const phrases = getActiveTriggerPhrases(triggers);
   const fitted = [];
@@ -71,10 +73,9 @@ export function buildSkillDescription(triggers, triggerMode = 'keywords') {
   return formatSkillDescriptionFromPhrases(fitted);
 }
 
-export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '' } = {}) {
+export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '', createRuntimeScript = '' } = {}) {
   const triggerMode = config?.triggerMode === 'global' ? 'global' : 'keywords';
   const phrases = getActiveTriggerPhrases(config?.triggers);
-  const presets = getEnabledColabPresets(config);
   const resolvedDriveScript =
     driveUploadScript ||
     (() => {
@@ -84,30 +85,37 @@ export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '' 
         return '';
       }
     })();
+  const resolvedCreateScript =
+    createRuntimeScript ||
+    (() => {
+      try {
+        return join(dirname(fileURLToPath(import.meta.url)), 'colab-create-runtime.mjs');
+      } catch {
+        return '';
+      }
+    })();
   const lines = [
     '# Model Scheduler — Four-Stage Multi-Model Workflow',
     '',
-    '1. **Stage 1 (Overall Plan)**: Understand the task, inspect the codebase, define scope and acceptance criteria.',
-    '2. **Stage 2 (Detail Plan)**: Call `run_detail_plan` (read-only). Supports `serial`, `parallel`, `race`, and `ensemble` modes.',
-    '3. **Stage 3 (Implementation)**: Call `run_code_implement` (workspace-write). Keep `targetFiles` disjoint when running in parallel.',
-    '4. **Stage 4 (Independent Review)**: Inspect `git diff`, re-run build/tests independently, and verify all requirements.',
+    buildWorkflowSkillBody({
+      planTool: 'model_scheduler_run_detail_plan',
+      implTool: 'model_scheduler_run_code_implement',
+      pollTool: 'model_scheduler_poll_scheduler_run',
+      summaryTool: 'model_scheduler_get_routing_summary',
+    }),
     '',
-    'For long tasks returning `status: "running"` with a `runId`, call `poll_scheduler_run` until finished.',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
-  if (presets.length > 0) {
-    lines.push('', '## Active Google Colab Quick Presets');
-    for (const preset of presets) {
-      const kws = Array.isArray(preset.keywords) ? preset.keywords.join(', ') : '';
-      lines.push(`- **${preset.name}** (${preset.accelerator || 'CPU'}): ${kws || preset.id}`);
-    }
-    if (config?.colabMonitor?.driveDirectUpload?.enabled === true && resolvedDriveScript) {
-      lines.push(
-        '',
-        `Direct Drive upload helper: \`node ${JSON.stringify(resolvedDriveScript)} --session <name> --remote-path <path>\``,
-      );
-    }
-  }
+  const stage1Block = buildStage1PromptBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    planToolName: 'model_scheduler_run_detail_plan',
+  });
+  if (stage1Block) lines.push('', stage1Block);
+  const presetsBlock = buildColabPresetsBlock(config, {
+    createScript: resolvedCreateScript,
+    uploadScript: resolvedDriveScript,
+  });
+  if (presetsBlock) lines.push('', presetsBlock);
   return lines.join('\n');
 }

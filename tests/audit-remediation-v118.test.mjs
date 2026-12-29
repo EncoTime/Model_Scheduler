@@ -744,7 +744,7 @@ test('src/ui/app.js enforces openLinks gating, no window.open, partial DOM patch
   assert.ok(appSrc.includes('data-active-run-elapsed'));
   assert.ok(appSrc.includes('.log-pre[data-log-pre-id="updater-log"]'));
   assert.ok(appSrc.includes('.log-pre[data-log-pre-id="cli-log-'));
-  assert.ok(appSrc.includes('function isRunnerOptionDisabledUi(provider, optValue)'));
+  assert.ok(appSrc.includes("function isRunnerOptionDisabledUi(provider, optValue, tokenGroupOverride = '')"));
   assert.ok(appSrc.includes("if (wire === 'gemini') return optValue !== 'http';"));
-  assert.ok(appSrc.includes('opt.disabled = isRunnerOptionDisabledUi(prov, opt.value);'));
+  assert.ok(appSrc.includes('opt.disabled = isRunnerOptionDisabledUi(prov, opt.value, resolvedGroup);'));
 });

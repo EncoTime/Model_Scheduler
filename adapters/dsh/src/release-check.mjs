@@ -23,7 +23,7 @@ import { fetchWithRetry } from '#core/net-retry.mjs';
 import { quoteCmdArg } from '#core/runners/base.mjs';
 
 export const PACKAGE_NAME = 'dsh-model-scheduler';
-export const DEFAULT_VERSION = '3.0.2';
+export const DEFAULT_VERSION = '3.1.0';
 export const DEFAULT_UPDATE_TIMEOUT_MS = 180_000;
 export const DEFAULT_SETTLE_DELAY_MS = 250;
 
@@ -635,6 +635,34 @@ export class ReleaseChecker {
     return structuredClone(this.lastStatus);
   }
 
+  clearCache() {
+    const prevInstall = this.lastStatus?.install || {
+      kind: 'unknown',
+      profile: '',
+      spec: '',
+      canAutoUpdate: false,
+    };
+    const prevJob =
+      this.lastStatus?.job?.state === 'running' ? this.lastStatus.job : createEmptyJob();
+    this.lastStatus = {
+      state: 'idle',
+      currentVersion: this.currentVersion,
+      latestVersion: '',
+      hasUpdate: false,
+      repo: '',
+      releaseUrl: '',
+      publishedAt: '',
+      notes: '',
+      checkedAt: null,
+      error: '',
+      upgradeCommands: buildUpgradeCommands(this.currentVersion, prevInstall.profile || this.hostProfile),
+      managedByPnpm: true,
+      install: prevInstall,
+      releaseAssets: { tarballName: '', tarballUrl: '', checksumUrl: '' },
+      job: prevJob,
+    };
+  }
+
   getEffectiveRepo() {
     const updater = this.store?.config?.updater || {};
     return parseGithubRepo(updater.repo) || parseGithubRepo(updater.defaultRepo) || 'EncoTime/Model_Scheduler';
@@ -718,7 +746,15 @@ export class ReleaseChecker {
       } catch {
         throw new Error('Invalid JSON response from GitHub Releases API');
       }
-      const release = Array.isArray(data) ? data.find((r) => r && !r.draft) : data;
+      const release = Array.isArray(data)
+        ? data
+            .filter((r) => r && !r.draft && String(r.tag_name || '').trim())
+            .sort((a, b) => {
+              const ta = String(a.tag_name || '').trim().replace(/^v/iu, '');
+              const tb = String(b.tag_name || '').trim().replace(/^v/iu, '');
+              return compareSemver(tb, ta);
+            })[0] || null
+        : data;
       if (!release || typeof release !== 'object') {
         this.lastStatus = {
           ...this.lastStatus,
@@ -774,6 +810,9 @@ export class ReleaseChecker {
   }
 
   _appendJobLog(line) {
+    if (!this.lastStatus.job) {
+      this.lastStatus.job = createEmptyJob();
+    }
     const cur = this.lastStatus.job.log || '';
     const next = cur ? `${cur}\n${line}` : line;
     this.lastStatus.job = {
@@ -783,6 +822,9 @@ export class ReleaseChecker {
   }
 
   startUpdate({ repoOverride = '' } = {}) {
+    if (!this.lastStatus.job) {
+      this.lastStatus.job = createEmptyJob();
+    }
     if (this.lastStatus.job.state === 'running') {
       return this.getStatus();
     }

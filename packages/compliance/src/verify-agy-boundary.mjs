@@ -13,7 +13,7 @@ import { isSameEntryPath } from '#core/runners/base.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.yml', '.yaml']);
+const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.txt', '.yml', '.yaml']);
 
 const REQUIRED_AGY_FILES = Object.freeze([
   'plugin.json',
@@ -23,6 +23,7 @@ const REQUIRED_AGY_FILES = Object.freeze([
   'ui/app.html',
   'scripts/trigger-hook.mjs',
   'scripts/colab-drive-upload.mjs',
+  'scripts/colab-create-runtime.mjs',
   'skills/tri-model-workflow/SKILL.md',
 ]);
 

@@ -147,7 +147,9 @@ async function buildUiHtml() {
     readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8'),
   ]);
   const rawCss = `${tokensCss}\n${baseCss}`;
-  const cssCode = (await esbuild.transform(rawCss, { loader: 'css', minify: true, charset: 'utf8' })).code.trim();
+  const cssCode = (await esbuild.transform(rawCss, { loader: 'css', minify: true, charset: 'utf8' }))
+    .code.trim()
+    .replace(/<\/style/giu, '<\\/style');
   const template = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
 
   const html = template
@@ -193,6 +195,27 @@ async function buildColabDriveCliScript() {
     target: ['node20'],
     charset: 'utf8',
     outfile: join(outScriptsDir, 'colab-drive-upload.mjs'),
+    banner: {
+      js: 'import { createRequire as __msCreateRequire } from "node:module"; const require = __msCreateRequire(import.meta.url);',
+    },
+    minify: true,
+    keepNames: true,
+    plugins: [stripUnusedZodLocalesPlugin],
+    sourcemap: false,
+  });
+}
+
+async function buildColabCreateCliScript() {
+  const outScriptsDir = join(distPluginDir, 'scripts');
+  await mkdir(outScriptsDir, { recursive: true });
+  await esbuild.build({
+    entryPoints: [join(rootDir, 'adapters', 'agy', 'src', 'colab-create-cli.mjs')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node20'],
+    charset: 'utf8',
+    outfile: join(outScriptsDir, 'colab-create-runtime.mjs'),
     banner: {
       js: 'import { createRequire as __msCreateRequire } from "node:module"; const require = __msCreateRequire(import.meta.url);',
     },
@@ -387,6 +410,7 @@ async function main() {
     buildServerBundle(),
     copyPluginAssets(),
     buildColabDriveCliScript(),
+    buildColabCreateCliScript(),
   ]);
 
   const boundary = await verifyAgyBoundary({ distPluginDir });

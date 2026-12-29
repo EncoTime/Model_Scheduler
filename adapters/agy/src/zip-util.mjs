@@ -40,10 +40,12 @@ export function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function toDosTimeDate(date = new Date()) {
-  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
-  const dosDate = ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
-  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+const DETERMINISTIC_ZIP_MTIME = new Date('1985-10-26T08:15:00Z');
+
+function toDosTimeDate(date = DETERMINISTIC_ZIP_MTIME) {
+  const year = Math.max(1980, Math.min(2107, date.getUTCFullYear()));
+  const dosDate = ((year - 1980) << 9) | ((date.getUTCMonth() + 1) << 5) | date.getUTCDate();
+  const dosTime = (date.getUTCHours() << 11) | (date.getUTCMinutes() << 5) | Math.floor(date.getUTCSeconds() / 2);
   return { dosTime, dosDate };
 }
 
@@ -84,7 +86,9 @@ function sanitizeArchiveEntryPath(rawName) {
 }
 
 async function collectFilesRecursive(rootDir, currentDir, out = []) {
-  const entries = (await readdir(currentDir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = (await readdir(currentDir, { withFileTypes: true })).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
   for (const entry of entries) {
     const fullPath = join(currentDir, entry.name);
     const rel = relative(rootDir, fullPath).split(sep).join('/');
@@ -133,7 +137,9 @@ export function createZipBuffer(entries = [], { maxEntries = 0xffff, maxTotalByt
       );
     }
     const checksum = crc32(rawBuf);
-    const { dosTime, dosDate } = toDosTimeDate(item.mtime instanceof Date ? item.mtime : new Date());
+    const { dosTime, dosDate } = toDosTimeDate(
+      item.mtime instanceof Date ? item.mtime : DETERMINISTIC_ZIP_MTIME,
+    );
 
     let method = 0; // stored
     let compBuf = rawBuf;
@@ -220,10 +226,10 @@ export async function createZipFromDirectory(sourceDir, zipPath, options = {}) {
       slice.map(async (item, offsetIdx) => {
         const st = await stat(item.fullPath);
         if (item.isDir) {
-          entries[i + offsetIdx] = { name: item.rel, isDir: true, mtime: st.mtime };
+          entries[i + offsetIdx] = { name: item.rel, isDir: true, mtime: DETERMINISTIC_ZIP_MTIME };
         } else {
           const data = await readFile(item.fullPath);
-          entries[i + offsetIdx] = { name: item.rel, data, isDir: false, mtime: st.mtime, mode: st.mode };
+          entries[i + offsetIdx] = { name: item.rel, data, isDir: false, mtime: DETERMINISTIC_ZIP_MTIME, mode: st.mode };
         }
       }),
     );

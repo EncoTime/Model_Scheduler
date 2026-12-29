@@ -12,6 +12,7 @@
 
 import { tmpdir } from 'node:os';
 
+import { abortableSleep } from './net-retry.mjs';
 import { redactSecrets, safeShortMessage } from './redactor.mjs';
 import { buildIsolatedRunnerEnv, runChildProcess } from './runners/base.mjs';
 
@@ -19,6 +20,134 @@ export const COLAB_GPU_ACCELERATORS = new Set(['T4', 'L4', 'G4', 'A100', 'H100']
 export const COLAB_TPU_ACCELERATORS = new Set(['V5E1', 'V6E1']);
 export const COLAB_HIGH_MEM_ACCELERATORS = new Set(['CPU', 'T4', 'A100']);
 export const COLAB_MAX_CODE_CHARS = 64 * 1024;
+
+export const COLAB_FALLBACK_POLICY_MODES = Object.freeze(['attempts', 'duration', 'any', 'all']);
+const COLAB_FALLBACK_POLICY_MODE_SET = new Set(COLAB_FALLBACK_POLICY_MODES);
+const COLAB_FALLBACK_POLICY_KEYS = new Set(['mode', 'maxAttempts', 'maxDurationSec', 'retryIntervalSec']);
+export const MIN_COLAB_FALLBACK_ATTEMPTS = 1;
+export const MAX_COLAB_FALLBACK_ATTEMPTS = 5;
+export const MIN_COLAB_FALLBACK_DURATION_SEC = 15;
+export const MAX_COLAB_FALLBACK_DURATION_SEC = 300;
+export const MIN_COLAB_RETRY_INTERVAL_SEC = 15;
+export const MAX_COLAB_RETRY_INTERVAL_SEC = 60;
+export const COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS = 12;
+export const COLAB_FALLBACK_HARD_MAX_TOTAL_SEC = 600;
+export const COLAB_FALLBACK_STEP_DOWN_MIN_MS = 3000;
+export const COLAB_FALLBACK_STEP_DOWN_MAX_MS = 5000;
+
+export function createDefaultColabFallbackPolicy() {
+  return {
+    mode: 'attempts',
+    maxAttempts: 1,
+    maxDurationSec: 60,
+    retryIntervalSec: 15,
+  };
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = typeof val === 'string' && val.trim() !== '' ? Number(val) : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export function normalizeColabFallbackPolicy(raw, fallback = createDefaultColabFallbackPolicy()) {
+  const fb = fallback && typeof fallback === 'object' && !Array.isArray(fallback)
+    ? fallback
+    : createDefaultColabFallbackPolicy();
+  const baseMode = COLAB_FALLBACK_POLICY_MODE_SET.has(fb.mode) ? fb.mode : 'attempts';
+  const base = {
+    mode: baseMode,
+    maxAttempts: clampInt(fb.maxAttempts, MIN_COLAB_FALLBACK_ATTEMPTS, MAX_COLAB_FALLBACK_ATTEMPTS, 1),
+    maxDurationSec: clampInt(fb.maxDurationSec, MIN_COLAB_FALLBACK_DURATION_SEC, MAX_COLAB_FALLBACK_DURATION_SEC, 60),
+    retryIntervalSec: clampInt(fb.retryIntervalSec, MIN_COLAB_RETRY_INTERVAL_SEC, MAX_COLAB_RETRY_INTERVAL_SEC, 15),
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  return {
+    mode: COLAB_FALLBACK_POLICY_MODE_SET.has(raw.mode) ? raw.mode : base.mode,
+    maxAttempts:
+      raw.maxAttempts !== undefined
+        ? clampInt(raw.maxAttempts, MIN_COLAB_FALLBACK_ATTEMPTS, MAX_COLAB_FALLBACK_ATTEMPTS, base.maxAttempts)
+        : base.maxAttempts,
+    maxDurationSec:
+      raw.maxDurationSec !== undefined
+        ? clampInt(raw.maxDurationSec, MIN_COLAB_FALLBACK_DURATION_SEC, MAX_COLAB_FALLBACK_DURATION_SEC, base.maxDurationSec)
+        : base.maxDurationSec,
+    retryIntervalSec:
+      raw.retryIntervalSec !== undefined
+        ? clampInt(raw.retryIntervalSec, MIN_COLAB_RETRY_INTERVAL_SEC, MAX_COLAB_RETRY_INTERVAL_SEC, base.retryIntervalSec)
+        : base.retryIntervalSec,
+  };
+}
+
+export function validateColabFallbackPolicy(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid Colab fallbackPolicy object.');
+  }
+  for (const key of Object.keys(raw)) {
+    if (!COLAB_FALLBACK_POLICY_KEYS.has(key)) {
+      throw new Error(`Unknown Colab fallbackPolicy field: ${key}`);
+    }
+  }
+  if (raw.mode !== undefined && (typeof raw.mode !== 'string' || !COLAB_FALLBACK_POLICY_MODE_SET.has(raw.mode))) {
+    throw new Error('Invalid Colab fallbackPolicy mode.');
+  }
+  if (
+    raw.maxAttempts !== undefined &&
+    (typeof raw.maxAttempts !== 'number' ||
+      !Number.isInteger(raw.maxAttempts) ||
+      raw.maxAttempts < MIN_COLAB_FALLBACK_ATTEMPTS ||
+      raw.maxAttempts > MAX_COLAB_FALLBACK_ATTEMPTS)
+  ) {
+    throw new Error(`Invalid Colab fallbackPolicy maxAttempts (${MIN_COLAB_FALLBACK_ATTEMPTS}-${MAX_COLAB_FALLBACK_ATTEMPTS}).`);
+  }
+  if (
+    raw.maxDurationSec !== undefined &&
+    (typeof raw.maxDurationSec !== 'number' ||
+      !Number.isInteger(raw.maxDurationSec) ||
+      raw.maxDurationSec < MIN_COLAB_FALLBACK_DURATION_SEC ||
+      raw.maxDurationSec > MAX_COLAB_FALLBACK_DURATION_SEC)
+  ) {
+    throw new Error(`Invalid Colab fallbackPolicy maxDurationSec (${MIN_COLAB_FALLBACK_DURATION_SEC}-${MAX_COLAB_FALLBACK_DURATION_SEC}).`);
+  }
+  if (
+    raw.retryIntervalSec !== undefined &&
+    (typeof raw.retryIntervalSec !== 'number' ||
+      !Number.isInteger(raw.retryIntervalSec) ||
+      raw.retryIntervalSec < MIN_COLAB_RETRY_INTERVAL_SEC ||
+      raw.retryIntervalSec > MAX_COLAB_RETRY_INTERVAL_SEC)
+  ) {
+    throw new Error(`Invalid Colab fallbackPolicy retryIntervalSec (${MIN_COLAB_RETRY_INTERVAL_SEC}-${MAX_COLAB_RETRY_INTERVAL_SEC}).`);
+  }
+  return true;
+}
+
+export function extractColabRetryAfterMs(text) {
+  const clean = stripAnsi(text || '');
+  if (!clean) return 0;
+  const match = /(?:retry[-_\s]?after|retryDelay)\s*[:=]\s*["']?(\d+(?:\.\d+)?)\s*s?\b/iu.exec(clean);
+  if (!match) return 0;
+  const sec = Number(match[1]);
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  return Math.min(120_000, Math.max(MIN_COLAB_RETRY_INTERVAL_SEC * 1000, Math.round(sec * 1000)));
+}
+
+export function computeColabRetryDelayMs(
+  baseIntervalSec,
+  attemptCount,
+  res = null,
+  { randomFn = Math.random } = {},
+) {
+  const safeBaseSec = clampInt(baseIntervalSec, MIN_COLAB_RETRY_INTERVAL_SEC, MAX_COLAB_RETRY_INTERVAL_SEC, 15);
+  const expMs = Math.min(
+    MAX_COLAB_RETRY_INTERVAL_SEC * 1000,
+    safeBaseSec * 1000 * Math.pow(1.5, Math.max(0, (Number(attemptCount) || 1) - 1)),
+  );
+  const r = Math.min(1, Math.max(0, Number(randomFn()) || 0));
+  const jittered = Math.round(expMs * (0.85 + r * 0.3));
+  const combined = res ? `${res.error || ''}\n${res.stdout || ''}\n${res.stderr || ''}` : '';
+  const retryAfterMs = extractColabRetryAfterMs(combined);
+  return Math.max(MIN_COLAB_RETRY_INTERVAL_SEC * 1000, jittered, retryAfterMs);
+}
 
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[A-Za-z]/gu;
 const SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/u;
@@ -52,7 +181,14 @@ function classifyColabError(stdout, stderr, res, secrets = []) {
       error: 'Google Colab CLI is not signed in. Please run `colab usage` in a terminal to authorize.',
     };
   }
-  if (/invalid_grant|\b401\b|\b403\b|Unauthenticated|Unauthorized|Token has been expired or revoked/iu.test(combined)) {
+  const isExplicitAuthError =
+    /invalid_grant|\b401\b|Unauthenticated|Token has been expired or revoked/iu.test(combined);
+  const isEntitlementOrCapacity =
+    ENTITLEMENT_REFUSED_RE.test(combined) || CAPACITY_UNAVAILABLE_RE.test(combined);
+  if (
+    isExplicitAuthError ||
+    (/\b403\b|Unauthorized/iu.test(combined) && !isEntitlementOrCapacity)
+  ) {
     return {
       errorCode: 'auth_failed',
       error: 'Google Colab authorization expired or failed. Please sign in again.',
@@ -261,12 +397,16 @@ export async function runColabCliCommand(
   };
 }
 
-export async function listColabSessions(cliManager, { authMode = 'oauth2', timeoutMs = 20_000, secrets = [] } = {}) {
+export async function listColabSessions(cliManager, { authMode = 'oauth2', timeoutMs = 20_000, secrets = [], signal = null } = {}) {
+  if (signal?.aborted) {
+    return { ok: false, sessions: [], errorCode: 'aborted', error: 'Operation cancelled.' };
+  }
   const res = await runColabCliCommand(cliManager, {
     subArgs: ['sessions'],
     authMode,
     timeoutMs,
     secrets,
+    signal,
   });
   if (!res.ok) {
     return { ok: false, sessions: [], errorCode: res.errorCode, error: res.error };
@@ -302,13 +442,29 @@ const NON_FALLBACK_ERROR_CODES = new Set([
   'aborted',
 ]);
 
-export function isColabCapacityUnavailableError(res) {
-  if (!res || res.ok || res.aborted || res.timedOut) return false;
-  if (NON_FALLBACK_ERROR_CODES.has(String(res.errorCode || ''))) return false;
+const HARD_STOP_CREATE_RE =
+  /ReadTimeout|read timed out|timed out|suspected abusive activity|account has been blocked|\babusive\b|insufficient compute units|out of compute units|TooManyAssignmentsError|too many\s+(?:active\s+)?(?:sessions|assignments)/iu;
+
+const ENTITLEMENT_REFUSED_RE =
+  /no quota or entitlement for this accelerator|not eligible|requires colab pro|entitlement[^.\n]{0,30}denied/iu;
+
+const CAPACITY_UNAVAILABLE_RE =
+  /Allocation refused|precondition failed|temporary usage or capacity|Backend rejected accelerator|capacity for this runtime may be temporarily unavailable|try another accelerator|RESOURCE_EXHAUSTED|\b503\b|Service Unavailable|no available\s+(?:gpu|tpu|accelerator|backend)/iu;
+
+export function classifyColabCreateFailure(res) {
+  if (!res || res.ok) return 'none';
+  if (res.aborted || res.timedOut) return 'hard_stop';
+  if (NON_FALLBACK_ERROR_CODES.has(String(res.errorCode || ''))) return 'hard_stop';
   const combined = `${stripAnsi(res.error || '')}\n${stripAnsi(res.stdout || '')}\n${stripAnsi(res.stderr || '')}`;
-  return /Allocation refused|precondition failed|temporary usage or capacity|Backend rejected accelerator|no quota or entitlement for this accelerator|capacity for this runtime may be temporarily unavailable|try another accelerator|RESOURCE_EXHAUSTED|no available\s+(?:gpu|tpu|accelerator|backend)/iu.test(
-    combined,
-  );
+  if (HARD_STOP_CREATE_RE.test(combined)) return 'hard_stop';
+  if (ENTITLEMENT_REFUSED_RE.test(combined)) return 'entitlement_refused';
+  if (CAPACITY_UNAVAILABLE_RE.test(combined)) return 'capacity_unavailable';
+  return 'other_error';
+}
+
+export function isColabCapacityUnavailableError(res) {
+  const kind = classifyColabCreateFailure(res);
+  return kind === 'capacity_unavailable' || kind === 'entitlement_refused';
 }
 
 function buildCreateTierList(primaryAcc, primaryHighMem, autoFallback, fallbackChain) {
@@ -340,9 +496,15 @@ export async function createColabRuntime(
     highMem = false,
     autoFallback = false,
     fallbackChain = [],
+    fallbackPolicy = null,
     authMode = 'oauth2',
     timeoutMs = 90_000,
+    signal = null,
+    onProgress = null,
     secrets = [],
+    _sleepFn = null,
+    _nowFn = null,
+    _randomFn = null,
   } = {},
 ) {
   const acc = String(accelerator || 'CPU').trim().toUpperCase();
@@ -353,6 +515,7 @@ export async function createColabRuntime(
       selectedAccelerator: '',
       selectedHighMem: false,
       fellBack: false,
+      totalRequests: 0,
       attempts: [],
       errorCode: 'invalid_input',
       error: `Unsupported accelerator: ${acc}`,
@@ -369,6 +532,7 @@ export async function createColabRuntime(
         selectedAccelerator: '',
         selectedHighMem: false,
         fellBack: false,
+        totalRequests: 0,
         attempts: [],
         errorCode: 'invalid_input',
         error: check.error,
@@ -377,59 +541,367 @@ export async function createColabRuntime(
     safeSession = check.value;
   }
 
+  const nowFn = typeof _nowFn === 'function' ? _nowFn : Date.now;
+  const randomFn = typeof _randomFn === 'function' ? _randomFn : Math.random;
+  const sleepFn =
+    typeof _sleepFn === 'function'
+      ? (ms, sig) => _sleepFn(ms, sig)
+      : (ms, sig) => abortableSleep(ms, sig);
+  const emitProgress = (evt) => {
+    if (typeof onProgress === 'function') {
+      try {
+        onProgress(evt);
+      } catch {
+        // ignore progress listener errors
+      }
+    }
+  };
+
   const tiers = buildCreateTierList(acc, highMem, Boolean(autoFallback), fallbackChain);
+  const policy = normalizeColabFallbackPolicy(fallbackPolicy);
+  const overallStartMs = nowFn();
   const attempts = [];
+  let totalRequests = 0;
+
+  const makeStepDownDelayMs = () => {
+    const r = Math.min(1, Math.max(0, Number(randomFn()) || 0));
+    return Math.round(
+      COLAB_FALLBACK_STEP_DOWN_MIN_MS + r * (COLAB_FALLBACK_STEP_DOWN_MAX_MS - COLAB_FALLBACK_STEP_DOWN_MIN_MS),
+    );
+  };
+
   for (let i = 0; i < tiers.length; i++) {
     const tier = tiers[i];
-    const subArgs = ['new'];
-    if (safeSession) subArgs.push('-s', safeSession);
-    if (COLAB_GPU_ACCELERATORS.has(tier.accelerator)) {
-      subArgs.push('--gpu', tier.accelerator);
-    } else if (COLAB_TPU_ACCELERATORS.has(tier.accelerator)) {
-      subArgs.push('--tpu', tier.accelerator);
-    }
-    if (tier.highMem) {
-      subArgs.push('--high-mem');
-    }
-    const res = await runColabCliCommand(cliManager, {
-      subArgs,
-      authMode,
-      timeoutMs,
-      secrets,
-    });
-    attempts.push({
-      accelerator: tier.accelerator,
-      highMem: tier.highMem,
-      ok: res.ok,
-      errorCode: res.errorCode,
-      error: res.error,
-    });
-    if (res.ok) {
-      return {
-        ok: true,
-        message: res.stdout.trim() || 'Runtime created.',
-        selectedAccelerator: tier.accelerator,
-        selectedHighMem: tier.highMem,
-        fellBack: i > 0,
-        attempts,
-        errorCode: '',
-        error: '',
-      };
-    }
-    const canFallback = Boolean(autoFallback) && i + 1 < tiers.length && isColabCapacityUnavailableError(res);
-    if (!canFallback) {
-      return {
-        ok: false,
-        message: '',
-        selectedAccelerator: '',
-        selectedHighMem: false,
-        fellBack: false,
-        attempts,
+    const isLastCpuTier = i === tiers.length - 1 && tier.accelerator === 'CPU';
+    const effectiveMaxAttempts = !autoFallback || isLastCpuTier ? 1 : MAX_COLAB_FALLBACK_ATTEMPTS;
+    const tierStartMs = nowFn();
+    let attemptOnTier = 0;
+
+    while (true) {
+      if (signal?.aborted) {
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          totalRequests,
+          attempts,
+          errorCode: 'aborted',
+          error: 'Runtime creation cancelled.',
+        };
+      }
+      if (totalRequests >= COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS) {
+        const last = attempts[attempts.length - 1];
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          cappedByCompliance: true,
+          totalRequests,
+          attempts,
+          errorCode: last?.errorCode || 'query_failed',
+          error: `Reached compliance limit (${COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS} total attempts). Please retry manually later.`,
+        };
+      }
+
+      const subArgs = ['new'];
+      if (safeSession) subArgs.push('-s', safeSession);
+      if (COLAB_GPU_ACCELERATORS.has(tier.accelerator)) {
+        subArgs.push('--gpu', tier.accelerator);
+      } else if (COLAB_TPU_ACCELERATORS.has(tier.accelerator)) {
+        subArgs.push('--tpu', tier.accelerator);
+      }
+      if (tier.highMem) {
+        subArgs.push('--high-mem');
+      }
+
+      attemptOnTier += 1;
+      totalRequests += 1;
+      const tierElapsedSecBefore = Math.max(0, Math.floor((nowFn() - tierStartMs) / 1000));
+      emitProgress({
+        phase: 'attempting',
+        tierIndex: i,
+        totalTiers: tiers.length,
+        accelerator: tier.accelerator,
+        highMem: tier.highMem,
+        attempt: attemptOnTier,
+        maxAttempts: Math.min(effectiveMaxAttempts, policy.mode === 'duration' ? effectiveMaxAttempts : policy.maxAttempts),
+        totalRequests,
+        tierElapsedSec: tierElapsedSecBefore,
+        nextDelaySec: 0,
+      });
+
+      const res = await runColabCliCommand(cliManager, {
+        subArgs,
+        authMode,
+        timeoutMs,
+        signal,
+        secrets,
+      });
+      const failureKind = res.ok ? 'none' : classifyColabCreateFailure(res);
+      attempts.push({
+        accelerator: tier.accelerator,
+        highMem: tier.highMem,
+        attempt: attemptOnTier,
+        ok: res.ok,
+        failureKind,
         errorCode: res.errorCode,
         error: res.error,
-      };
+      });
+      if (res.ok) {
+        emitProgress({
+          phase: 'succeeded',
+          tierIndex: i,
+          totalTiers: tiers.length,
+          accelerator: tier.accelerator,
+          highMem: tier.highMem,
+          attempt: attemptOnTier,
+          totalRequests,
+        });
+        return {
+          ok: true,
+          message: res.stdout.trim() || 'Runtime created.',
+          selectedAccelerator: tier.accelerator,
+          selectedHighMem: tier.highMem,
+          fellBack: i > 0,
+          totalRequests,
+          attempts,
+          errorCode: '',
+          error: '',
+        };
+      }
+
+      if (res.aborted || signal?.aborted) {
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          totalRequests,
+          attempts,
+          errorCode: 'aborted',
+          error: 'Runtime creation cancelled.',
+        };
+      }
+
+      // Hard-stop on timeout (possible orphan billable VM), auth, abuse, out-of-CU, TooManyAssignments, or unknown errors
+      if (!autoFallback || failureKind === 'hard_stop' || failureKind === 'other_error') {
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          totalRequests,
+          attempts,
+          errorCode: res.errorCode,
+          error:
+            res.timedOut || res.errorCode === 'timeout'
+              ? `${res.error || 'Timed out waiting for Google Colab CLI.'} Check Active Runtimes before retrying to avoid duplicate instances.`
+              : res.error,
+        };
+      }
+
+      const hasNextTier = i + 1 < tiers.length;
+      const totalElapsedSec = Math.max(0, (nowFn() - overallStartMs) / 1000);
+      const tierElapsedSec = Math.max(0, (nowFn() - tierStartMs) / 1000);
+
+      // Entitlement refusal skips same-tier retries immediately and steps down politely
+      if (failureKind === 'entitlement_refused') {
+        if (!hasNextTier) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            totalRequests,
+            attempts,
+            errorCode: res.errorCode,
+            error: res.error,
+          };
+        }
+        if (totalRequests >= COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS || totalElapsedSec >= COLAB_FALLBACK_HARD_MAX_TOTAL_SEC) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            cappedByCompliance: true,
+            totalRequests,
+            attempts,
+            errorCode: res.errorCode,
+            error: 'Reached compliance retry cap before trying remaining tiers.',
+          };
+        }
+        const stepDelayMs = makeStepDownDelayMs();
+        emitProgress({
+          phase: 'stepping_down',
+          tierIndex: i,
+          totalTiers: tiers.length,
+          accelerator: tier.accelerator,
+          highMem: tier.highMem,
+          nextAccelerator: tiers[i + 1].accelerator,
+          nextHighMem: tiers[i + 1].highMem,
+          attempt: attemptOnTier,
+          totalRequests,
+          nextDelaySec: Math.ceil(stepDelayMs / 1000),
+        });
+        const slept = await sleepFn(stepDelayMs, signal);
+        if (slept === false || signal?.aborted) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            totalRequests,
+            attempts,
+            errorCode: 'aborted',
+            error: 'Runtime creation cancelled.',
+          };
+        }
+        break;
+      }
+
+      // failureKind === 'capacity_unavailable'
+      const nextDelayMs = computeColabRetryDelayMs(policy.retryIntervalSec, attemptOnTier, res, { randomFn });
+      const nextDelaySec = nextDelayMs / 1000;
+      const tierHardCapHit =
+        attemptOnTier >= effectiveMaxAttempts ||
+        tierElapsedSec >= MAX_COLAB_FALLBACK_DURATION_SEC ||
+        tierElapsedSec + nextDelaySec > MAX_COLAB_FALLBACK_DURATION_SEC ||
+        totalRequests >= COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS ||
+        totalElapsedSec >= COLAB_FALLBACK_HARD_MAX_TOTAL_SEC;
+
+      let policySatisfied = false;
+      if (isLastCpuTier) {
+        policySatisfied = true;
+      } else if (policy.mode === 'attempts') {
+        policySatisfied = attemptOnTier >= policy.maxAttempts;
+      } else if (policy.mode === 'duration') {
+        policySatisfied = tierElapsedSec >= policy.maxDurationSec || tierElapsedSec + nextDelaySec > policy.maxDurationSec;
+      } else if (policy.mode === 'any') {
+        policySatisfied =
+          attemptOnTier >= policy.maxAttempts ||
+          tierElapsedSec >= policy.maxDurationSec ||
+          tierElapsedSec + nextDelaySec > policy.maxDurationSec;
+      } else if (policy.mode === 'all') {
+        policySatisfied = attemptOnTier >= policy.maxAttempts && tierElapsedSec >= policy.maxDurationSec;
+      }
+
+      if (tierHardCapHit || policySatisfied) {
+        if (!hasNextTier) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            cappedByCompliance: tierHardCapHit && !policySatisfied,
+            totalRequests,
+            attempts,
+            errorCode: res.errorCode,
+            error: res.error,
+          };
+        }
+        if (totalRequests >= COLAB_FALLBACK_HARD_MAX_TOTAL_REQUESTS || totalElapsedSec >= COLAB_FALLBACK_HARD_MAX_TOTAL_SEC) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            cappedByCompliance: true,
+            totalRequests,
+            attempts,
+            errorCode: res.errorCode,
+            error: 'Reached compliance retry cap before trying remaining tiers.',
+          };
+        }
+        const stepDelayMs = makeStepDownDelayMs();
+        emitProgress({
+          phase: 'stepping_down',
+          tierIndex: i,
+          totalTiers: tiers.length,
+          accelerator: tier.accelerator,
+          highMem: tier.highMem,
+          nextAccelerator: tiers[i + 1].accelerator,
+          nextHighMem: tiers[i + 1].highMem,
+          attempt: attemptOnTier,
+          totalRequests,
+          nextDelaySec: Math.ceil(stepDelayMs / 1000),
+        });
+        const slept = await sleepFn(stepDelayMs, signal);
+        if (slept === false || signal?.aborted) {
+          return {
+            ok: false,
+            message: '',
+            selectedAccelerator: '',
+            selectedHighMem: false,
+            fellBack: false,
+            totalRequests,
+            attempts,
+            errorCode: 'aborted',
+            error: 'Runtime creation cancelled.',
+          };
+        }
+        break;
+      }
+
+      if (totalElapsedSec + nextDelaySec > COLAB_FALLBACK_HARD_MAX_TOTAL_SEC) {
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          cappedByCompliance: true,
+          totalRequests,
+          attempts,
+          errorCode: res.errorCode,
+          error: `Reached compliance total duration cap (${COLAB_FALLBACK_HARD_MAX_TOTAL_SEC}s). Please retry manually later.`,
+        };
+      }
+
+      const progressMaxAttempts =
+        policy.mode === 'duration' || (policy.mode === 'all' && attemptOnTier >= policy.maxAttempts)
+          ? effectiveMaxAttempts
+          : Math.min(effectiveMaxAttempts, policy.maxAttempts);
+      emitProgress({
+        phase: 'waiting_retry',
+        tierIndex: i,
+        totalTiers: tiers.length,
+        accelerator: tier.accelerator,
+        highMem: tier.highMem,
+        attempt: attemptOnTier,
+        maxAttempts: progressMaxAttempts,
+        totalRequests,
+        tierElapsedSec: Math.floor(tierElapsedSec),
+        nextDelaySec: Math.ceil(nextDelayMs / 1000),
+      });
+      const slept = await sleepFn(nextDelayMs, signal);
+      if (slept === false || signal?.aborted) {
+        return {
+          ok: false,
+          message: '',
+          selectedAccelerator: '',
+          selectedHighMem: false,
+          fellBack: false,
+          totalRequests,
+          attempts,
+          errorCode: 'aborted',
+          error: 'Runtime creation cancelled.',
+        };
+      }
     }
   }
+
   const last = attempts[attempts.length - 1];
   return {
     ok: false,
@@ -437,6 +909,7 @@ export async function createColabRuntime(
     selectedAccelerator: '',
     selectedHighMem: false,
     fellBack: false,
+    totalRequests,
     attempts,
     errorCode: last?.errorCode || 'query_failed',
     error: last?.error || 'Failed to create Colab runtime.',

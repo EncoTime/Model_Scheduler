@@ -374,11 +374,11 @@ test('Scheme A: startRun + waitForRun detaches cleanly before timeout without ab
     const store = new SchedulerStore(dir);
     await store.init();
     const provider = await store.addProvider({ templateId: 'packycode', name: 'PackyCode' });
-    await store.addKey(provider.id, { label: 'K1', secret: 'sk-async-test-123456789' });
+    await store.addKey(provider.id, { label: 'K1', secret: 'sk-async-test-123456789', tokenGroup: 'deepseek-officially', groupSource: 'manual' });
     await store.updateRouting({
       plan: [
-        { id: 'slot-bad-model', providerId: provider.id, model: 'deleted-model', label: 'BadModel', enabled: true, runner: 'http' },
-        { id: 'slot-good', providerId: provider.id, model: 'gemini-4-neon', label: 'GoodModel', enabled: true, runner: 'http' },
+        { id: 'slot-bad-model', providerId: provider.id, tokenGroup: 'deepseek-officially', model: 'deleted-model', label: 'BadModel', enabled: true, runner: 'http' },
+        { id: 'slot-good', providerId: provider.id, tokenGroup: 'deepseek-officially', model: 'gemini-4-neon', label: 'GoodModel', enabled: true, runner: 'http' },
       ],
       implement: [],
     });
@@ -445,7 +445,7 @@ test('Stage 3 TIMEOUT failover skips slot with zero cooldown/penalty, tries 1 ke
     await store.addKey(provB.id, { label: 'KB', secret: 'sk-backup-key-3333' });
 
     const packy = await store.addProvider({ templateId: 'packycode', name: 'PackyTimeout' });
-    await store.addKey(packy.id, { label: 'PK1', secret: 'sk-packy-timeout-4444' });
+    await store.addKey(packy.id, { label: 'PK1', secret: 'sk-packy-timeout-4444', tokenGroup: 'codex', groupSource: 'manual' });
 
     await store.updateRouting({
       plan: [],
@@ -526,7 +526,7 @@ test('Stage 3 TIMEOUT failover skips slot with zero cooldown/penalty, tries 1 ke
     await store.updateRouting({
       plan: [],
       implement: [
-        { id: 'slot-packy', providerId: packy.id, model: 'gpt-6.3-astra', label: 'Packy', enabled: true, runner: 'codex' },
+        { id: 'slot-packy', providerId: packy.id, tokenGroup: 'codex', model: 'gpt-6.3-astra', label: 'Packy', enabled: true, runner: 'codex' },
       ],
     });
     const packyRes = await router.execute({ stage: 'implement', prompt: 'Implement on Packy', workspacePath: dir });

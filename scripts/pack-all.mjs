@@ -167,6 +167,9 @@ async function main() {
   }
 
   if (runAll) {
+    for (const stale of ['SHA256SUMS.dsh.txt', 'SHA256SUMS.opencode.txt', 'SHA256SUMS.codex.txt']) {
+      await rm(join(distDir, stale), { force: true });
+    }
     const sumsContent = `${checksumEntries.map((e) => `${e.sha256}  ${e.name}`).join('\n')}\n`;
     await writeFile(join(distDir, 'SHA256SUMS.txt'), sumsContent, 'utf8');
   } else if (dshOnly) {

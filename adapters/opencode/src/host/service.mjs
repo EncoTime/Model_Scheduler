@@ -14,7 +14,7 @@ import { OpencodeReleaseChecker } from '#opencode/release-check.mjs';
 import * as opencodeStoreModule from '#opencode/store.mjs';
 import * as opencodeTriggersModule from '#opencode/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.0.2';
+export const PLUGIN_VERSION = '3.1.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 
@@ -37,7 +37,8 @@ export class ModelSchedulerOpencodeService extends ModelSchedulerHostService {
       providerTemplates: OPENCODE_PROVIDER_TEMPLATES,
       pluginVersion: PLUGIN_VERSION,
       pollToolName: 'model_scheduler_poll_scheduler_run',
-      includeStageHeader: false,
+      planToolName: 'model_scheduler_run_detail_plan',
+      includeStageHeader: true,
       initLogLabel: 'Model Scheduler OpenCode adapter initialized',
       writeLockedEndpoints: CONFIG_WRITE_LOCKED_ENDPOINTS,
     });

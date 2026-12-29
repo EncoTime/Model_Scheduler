@@ -9,7 +9,7 @@
             "type": "command",
             "command": "node \"${PLUGIN_ROOT}/scripts/hook.mjs\"",
             "timeout": 5,
-            "additionalContextLimit": 1500
+            "additionalContextLimit": 3000
           }
         ]
       }

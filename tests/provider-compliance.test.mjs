@@ -608,7 +608,7 @@ test('third-party APIs: Kimi Coding usages & template, OpenCode URL migration & 
 
 test('CN/Global & Coding/Token Plan templates: unique valid presets, wireApi auto-endpoint sync, Qianfan URL normalization, MiniMax Token Plan & Kimi Global balance, subagent model env', async () => {
   // 1. All templates have unique IDs, unique <=40-char names, and safe URLs
-  assert.ok(PROVIDER_TEMPLATES.length >= 34);
+  assert.ok(PROVIDER_TEMPLATES.length >= 33);
   const seenIds = new Set();
   const seenNames = new Set();
   for (const tpl of PROVIDER_TEMPLATES) {

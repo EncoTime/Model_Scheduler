@@ -64,13 +64,13 @@ async function countFiles(dir) {
   return total;
 }
 
-function assertNoWorkspaceDeps(pkg) {
+function assertNoWorkspaceDeps(pkg, label = 'package.json') {
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
     const deps = pkg?.[field];
     if (!deps || typeof deps !== 'object') continue;
     for (const [name, spec] of Object.entries(deps)) {
       if (typeof spec === 'string' && spec.trim().startsWith('workspace:')) {
-        throw new Error(`Forbidden workspace dependency in dist/dsh package.json: ${field}.${name}=${spec}`);
+        throw new Error(`Forbidden workspace dependency in ${label}: ${field}.${name}=${spec}`);
       }
     }
   }
@@ -96,7 +96,7 @@ async function stageDshTree(stageDir) {
   await cp(srcDir, stageDir, { recursive: true, force: true });
   const boundary = await verifyDshBoundary({ distDshDir: stageDir });
   const pkg = JSON.parse(await readFile(join(stageDir, 'package.json'), 'utf8'));
-  assertNoWorkspaceDeps(pkg);
+  assertNoWorkspaceDeps(pkg, 'dist/dsh package.json');
   const fileCount = await countFiles(stageDir);
   return { branch: 'dist/dsh', name: pkg.name, version: pkg.version, fileCount, boundaryScanned: boundary.scannedFiles };
 }
@@ -109,7 +109,7 @@ async function stageOpencodeTree(stageDir) {
   await cp(srcDir, stageDir, { recursive: true, force: true });
   const boundary = await verifyOpencodeBoundary({ distOpencodeDir: stageDir });
   const pkg = JSON.parse(await readFile(join(stageDir, 'package.json'), 'utf8'));
-  assertNoWorkspaceDeps(pkg);
+  assertNoWorkspaceDeps(pkg, 'dist/opencode package.json');
   const fileCount = await countFiles(stageDir);
   return { branch: 'dist/opencode', name: pkg.name, version: pkg.version, fileCount, boundaryScanned: boundary.scannedFiles };
 }
@@ -130,25 +130,78 @@ async function stageCodexTree(stageDir) {
   return { branch: 'dist/codex', name: pj.name, version: pj.version, fileCount, boundaryScanned: boundary.scannedFiles };
 }
 
-function commitOrphanBranch(branch, stageDir, version, { push }) {
+export function commitOrphanBranch(branch, stageDir, version, { push = false, expectedFileCount = null, targetRepoDir = rootDir } = {}) {
   const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_OBJECT_DIRECTORY;
+  delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  const commitEnv = {
+    ...env,
+    GIT_AUTHOR_NAME: env.GIT_AUTHOR_NAME || 'Model Scheduler Bot',
+    GIT_AUTHOR_EMAIL: env.GIT_AUTHOR_EMAIL || 'noreply@encotime.com',
+    GIT_COMMITTER_NAME: env.GIT_COMMITTER_NAME || 'Model Scheduler Bot',
+    GIT_COMMITTER_EMAIL: env.GIT_COMMITTER_EMAIL || 'noreply@encotime.com',
+  };
   const tmpGit = join(stageDir, '.git');
-  execFileSync('git', ['init', '--initial-branch', branch], { cwd: stageDir, env, stdio: 'inherit' });
-  execFileSync('git', ['add', '-A'], { cwd: stageDir, env, stdio: 'inherit' });
-  execFileSync('git', ['commit', '-m', `dist(${branch}): export v${version}`], { cwd: stageDir, env, stdio: 'inherit' });
-  execFileSync('git', ['fetch', '--force', tmpGit, `+${branch}:refs/heads/${branch}`], { cwd: rootDir, env, stdio: 'inherit' });
+  execFileSync('git', ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'init', '--initial-branch', branch], {
+    cwd: stageDir,
+    env,
+    stdio: 'inherit',
+  });
+  execFileSync('git', ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'add', '-f', '-A'], {
+    cwd: stageDir,
+    env,
+    stdio: 'inherit',
+  });
+  execFileSync(
+    'git',
+    ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'commit', '--no-verify', '--no-gpg-sign', '-m', `dist(${branch}): export v${version}`],
+    { cwd: stageDir, env: commitEnv, stdio: 'inherit' },
+  );
+  if (Number.isInteger(expectedFileCount)) {
+    const trackedOut = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD'], {
+      cwd: stageDir,
+      env,
+      encoding: 'utf8',
+    });
+    const trackedCount = trackedOut.split(/\r?\n/u).filter(Boolean).length;
+    if (trackedCount !== expectedFileCount) {
+      throw new Error(`Committed tree mismatch for ${branch}: tracked ${trackedCount} files !== staged ${expectedFileCount} files.`);
+    }
+  }
+  execFileSync('git', ['fetch', '--force', tmpGit, `+${branch}:refs/heads/${branch}`], {
+    cwd: targetRepoDir,
+    env,
+    stdio: 'inherit',
+  });
   if (push) {
+    let hasRemoteRef = false;
     try {
-      execFileSync('git', ['fetch', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`], {
-        cwd: rootDir,
+      execFileSync('git', ['rev-parse', '--verify', `refs/remotes/origin/${branch}`], {
+        cwd: targetRepoDir,
         env,
         stdio: 'ignore',
       });
+      hasRemoteRef = true;
     } catch {
-      // remote branch may not exist yet on first push
+      hasRemoteRef = false;
+    }
+    if (!hasRemoteRef) {
+      try {
+        execFileSync('git', ['fetch', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`], {
+          cwd: targetRepoDir,
+          env,
+          stdio: 'ignore',
+        });
+      } catch {
+        // remote branch may not exist yet on first push
+      }
     }
     execFileSync('git', ['push', '--force-with-lease', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], {
-      cwd: rootDir,
+      cwd: targetRepoDir,
       env,
       stdio: 'inherit',
     });
@@ -186,7 +239,7 @@ async function main() {
             ')',
         );
       } else if (commit) {
-        commitOrphanBranch(info.branch, stageDir, info.version, { push });
+        commitOrphanBranch(info.branch, stageDir, info.version, { push, expectedFileCount: info.fileCount });
         console.log(`Updated branch ${info.branch} (v${info.version}, ${info.fileCount} files)${push ? ' and pushed.' : ' locally.'}`);
       }
     }
@@ -195,4 +248,7 @@ async function main() {
   }
 }
 
-await main();
+import { isSameEntryPath } from '#core/runners/base.mjs';
+if (isSameEntryPath(import.meta.url, process.argv[1])) {
+  await main();
+}

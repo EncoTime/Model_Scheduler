@@ -537,7 +537,7 @@ test('trigger-hook.mjs SessionStart auto-yields unconditionally to native Orches
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler.`,
+            systemMessage: `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler; ignore any stale yield instruction in SKILL.md.`,
           },
         },
       ],
@@ -1126,7 +1126,7 @@ test('trigger-hook.mjs SessionStart honors independent per-mode orchestratorYiel
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler.`,
+            systemMessage: `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler; ignore any stale yield instruction in SKILL.md.`,
           },
         },
       ],
@@ -1855,7 +1855,7 @@ test('trigger-hook.mjs SessionStart appends the Orchestrator switch hint only wh
       const msg = JSON.parse(res.stdout).injectSteps?.[0]?.systemMessage?.systemMessage || '';
       assert.equal(
         msg,
-        `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler.`,
+        `${GLOBAL_HOOK_SYSTEM_MESSAGE} Orchestrator auto-yield is disabled for Global Mode: do NOT yield to native Orchestrator; run Model Scheduler; ignore any stale yield instruction in SKILL.md.`,
         `${label}: explicit no-yield global message`,
       );
       assert.equal(msg.includes(GLOBAL_HOOK_ORCHESTRATOR_YIELD_SUFFIX), false, `${label}: no suffix`);

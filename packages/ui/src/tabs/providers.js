@@ -9,9 +9,11 @@ export function createProvidersTab(ctx) {
     cliDisplayName,
     copyTextToClipboard,
     deferOrRenderForTabs,
+    ensurePackyCatalogLoaded,
     esc,
     filterStaleIncomingCooldowns,
     formatQueryTime,
+    getConfiguredPackyGroupsUi,
     getPackyGroupUi,
     getPackyRequiredCliUi,
     getValidPackyGroups,
@@ -20,6 +22,7 @@ export function createProvidersTab(ctx) {
     isPackyConsoleUrlUi,
     isPackyProviderUi,
     isPackyRestrictedGroupUi,
+    isUnifiedPackyProviderUi,
     openExternalUrl,
     panelRoot,
     platformProfile,
@@ -27,6 +30,7 @@ export function createProvidersTab(ctx) {
     providerUsesSandboxUi,
     render,
     renderAfterMutation,
+    renderInfoTip,
     renderModelCombo,
     renderRunningLockBanner,
     resolveCopyBaseUrlTarget,
@@ -160,7 +164,10 @@ export function createProvidersTab(ctx) {
         <div class="card-header">
           <div class="slot-actions">
             <button type="button" class="btn btn-sm btn-ghost" ${idAttrs("btn-form-back")}>${esc(tr('backToProviderList'))}</button>
-            <h2 class="card-title">${esc(d.templateId === 'custom' ? tr('customProvider') : tr('addNamedProvider', { name: d.name || d.templateId }))}</h2>
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(d.templateId === 'custom' ? tr('customProvider') : tr('addNamedProvider', { name: d.name || d.templateId }))}</h2>
+              ${isPackyDraft ? renderInfoTip({ id: 'add-packy-unified', title: d.name || 'PackyCode', text: tr('packyUnifiedAddTip') }) : ''}
+            </div>
           </div>
         </div>
 
@@ -171,10 +178,14 @@ export function createProvidersTab(ctx) {
             <div class="field-error" ${idAttrs("add-prov-name-err")}>${esc(nameErr)}</div>
           </div>
 
-          <div class="field">
-            <label>${esc(tr('wireApiLabel'))}</label>
-            <select ${idAttrs("add-prov-wire")}${configLocked ? ' disabled' : ''}>${renderWireOptions(d.wireApi)}</select>
-          </div>
+          ${
+            !isPackyDraft
+              ? `<div class="field">
+                  <label>${esc(tr('wireApiLabel'))}</label>
+                  <select ${idAttrs("add-prov-wire")}${configLocked ? ' disabled' : ''}>${renderWireOptions(d.wireApi)}</select>
+                </div>`
+              : ''
+          }
 
           <div class="field full">
             <div class="field-label-row">
@@ -194,19 +205,12 @@ export function createProvidersTab(ctx) {
             }
           </div>
 
-          ${
-            isPackyDraft
-              ? `<div class="field">
-                  <label>${esc(tr('packyTokenGroupLabel'))}</label>
-                  <input type="text" ${idAttrs("add-prov-token-group")} value="${esc(d.tokenGroup || '')}" placeholder="${esc(tr('packyTokenGroupPlaceholder'))}"${configLocked ? ' disabled' : ''} />
-                </div>`
-              : ''
-          }
-
           <div class="field">
-            <label>${esc(tr('timeoutLabel'))}</label>
+            <div class="label-with-tip">
+              <label for="${domId("add-prov-timeout")}">${esc(tr('timeoutLabel'))}</label>
+              ${renderInfoTip({ id: 'add-prov-timeout', title: tr('timeoutLabel'), text: tr('timeoutHint') })}
+            </div>
             <input type="number" ${idAttrs("add-prov-timeout")} min="30" max="1800" value="${esc(d.timeoutSec || 300)}"${configLocked ? ' disabled' : ''} />
-            <div class="muted mt-1">${esc(tr('timeoutHint'))}</div>
           </div>
         </div>
 
@@ -286,10 +290,65 @@ export function createProvidersTab(ctx) {
         : `<div ${idAttrs("model-picker-container")}>${renderModelCheckboxesHtml(filteredModels, selectedSet, { disabled: configLocked })}</div>`;
 
     const isPacky = isPackyProviderUi(current);
+    const isUnifiedPacky = isUnifiedPackyProviderUi(current);
+    if (isPacky) ensurePackyCatalogLoaded();
     const isPackyRestricted = isPackyRestrictedGroupUi(current);
     const packyGroup = getPackyGroupUi(current);
     const packyReqCli = getPackyRequiredCliUi(current);
     const packyGroups = getValidPackyGroups(uiState.packyCatalog);
+    const configuredPackyGroups = isUnifiedPacky ? getConfiguredPackyGroupsUi(current.id) : [];
+    const activeModelsFilter = isUnifiedPacky
+      ? String(uiState.packyModelsGroupFilter || '__configured__')
+      : '';
+    const displayFetched = (() => {
+      if (!isUnifiedPacky || activeModelsFilter === '__configured__') return fetched;
+      if (activeModelsFilter === '__all__') {
+        const union = new Set();
+        for (const g of packyGroups) {
+          for (const m of g.models || []) union.add(m);
+        }
+        return [...union].sort((a, b) => a.localeCompare(b));
+      }
+      const gm = current.groupModels?.[activeModelsFilter]?.fetchedModels;
+      if (Array.isArray(gm) && gm.length > 0) return gm;
+      const catG = packyGroups.find((g) => g.id.toLowerCase() === activeModelsFilter);
+      return Array.isArray(catG?.models) ? catG.models : [];
+    })();
+    const displayFilteredModels = q
+      ? displayFetched.filter((m) => m.toLowerCase().includes(q))
+      : displayFetched;
+    const displaySelectedSet = (() => {
+      if (isUnifiedPacky && activeModelsFilter && !activeModelsFilter.startsWith('__')) {
+        const gmSel = current.groupModels?.[activeModelsFilter]?.selectedModels;
+        return new Set(
+          Object.hasOwn(uiState.selectedModelsDraft, `${current.id}:${activeModelsFilter}`)
+            ? uiState.selectedModelsDraft[`${current.id}:${activeModelsFilter}`]
+            : Array.isArray(gmSel)
+              ? gmSel
+              : [],
+        );
+      }
+      return selectedSet;
+    })();
+    const displayCheckboxes =
+      displayFetched.length === 0
+        ? `<div class="muted">${esc(tr('modelsEmptyHint'))}</div>`
+        : `<div ${idAttrs("model-picker-container")}>${renderModelCheckboxesHtml(displayFilteredModels, displaySelectedSet, { disabled: configLocked })}</div>`;
+    const packyModelFilterHtml = isUnifiedPacky
+      ? `<div class="packy-group-filter-pills">
+          <button type="button" class="pill-btn ${activeModelsFilter === '__configured__' ? 'active' : ''}" data-packy-model-filter="__configured__">${esc(tr('packyModelsFilterAllConfigured'))}</button>
+          ${configuredPackyGroups
+            .map((gId) => {
+              const cnt =
+                current.groupModels?.[gId]?.fetchedModels?.length ||
+                packyGroups.find((g) => g.id.toLowerCase() === gId)?.modelCount ||
+                0;
+              return `<button type="button" class="pill-btn ${activeModelsFilter === gId ? 'active' : ''}" data-packy-model-filter="${esc(gId)}">${esc(gId)}${cnt > 0 ? ` (${cnt})` : ''}</button>`;
+            })
+            .join('')}
+          <button type="button" class="pill-btn ${activeModelsFilter === '__all__' ? 'active' : ''}" data-packy-model-filter="__all__">${esc(tr('packyModelsFilterAllCatalog'))}</button>
+        </div>`
+      : '';
     const balAuth =
       (uiState.data.balanceAuth && Object.hasOwn(uiState.data.balanceAuth, current.id)
         ? uiState.data.balanceAuth[current.id]
@@ -334,7 +393,12 @@ export function createProvidersTab(ctx) {
             <span class="badge ${current.kind === 'subscription' ? 'badge-info' : 'badge-ok'}">
               ${esc(current.kind === 'subscription' ? tr('badgeSubCli') : tr('badgePaygCli'))}
             </span>
-            ${isPackyRestricted ? `<span class="badge badge-warn">${esc(tr('packyStrictCliBadge'))}</span>` : ''}
+            ${
+              isPackyRestricted
+                ? `<span class="badge badge-warn">${esc(tr('packyStrictCliBadge'))}</span>
+                   ${renderInfoTip({ id: `prov-packy-strict-${current.id}`, title: tr('packyStrictCliBadge'), text: tr('packyStrictCliNotice', { group: packyGroup, cli: cliDisplayName(packyReqCli) }) })}`
+                : ''
+            }
           </div>
           ${
             isPacky
@@ -346,12 +410,6 @@ export function createProvidersTab(ctx) {
               : ''
           }
         </div>
-
-        ${
-          isPackyRestricted
-            ? `<div class="notice"><span>${esc(tr('packyStrictCliNotice', { group: packyGroup, cli: cliDisplayName(packyReqCli) }))}</span></div>`
-            : ''
-        }
 
         <div class="form-grid">
           ${
@@ -391,15 +449,19 @@ export function createProvidersTab(ctx) {
                       : ''
                   }
                 </div>
-                <div class="field">
-                  <label>${esc(tr('wireApiLabel'))}</label>
-                  <select ${idAttrs("prov-wire")}${configLocked ? ' disabled' : ''}>${renderWireOptions(current.wireApi)}</select>
-                </div>`
+                ${
+                  !isUnifiedPacky
+                    ? `<div class="field">
+                        <label>${esc(tr('wireApiLabel'))}</label>
+                        <select ${idAttrs("prov-wire")}${configLocked ? ' disabled' : ''}>${renderWireOptions(current.wireApi)}</select>
+                      </div>`
+                    : ''
+                }`
               : ''
           }
 
           ${
-            isPacky
+            isPacky && !isUnifiedPacky
               ? `<div class="field">
                   <label>${esc(tr('packyTokenGroupLabel'))}</label>
                   <div class="inline-form">
@@ -424,27 +486,33 @@ export function createProvidersTab(ctx) {
                   <input type="text" ${idAttrs("prov-quota-group")} value="${esc(current.quotaGroupOverride || '')}" placeholder="${esc(tr('quotaGroupPlaceholder'))}"${configLocked ? ' disabled' : ''} />
                 </div>
                 <div class="field">
-                  <label>${esc(tr('agyExecModeLabel'))}</label>
+                  <div class="label-with-tip">
+                    <label for="${domId("prov-agy-exec-mode")}">${esc(tr('agyExecModeLabel'))}</label>
+                    ${renderInfoTip({ id: 'prov-agy-exec-mode', title: tr('agyExecModeLabel'), text: tr('agyExecModeHint') })}
+                  </div>
                   <select ${idAttrs("prov-agy-exec-mode")}${configLocked ? ' disabled' : ''}>
                     <option value="auto" ${current.agyExecMode !== 'accept-edits' ? 'selected' : ''}>${esc(tr('agyExecModeAuto'))}</option>
                     <option value="accept-edits" ${current.agyExecMode === 'accept-edits' ? 'selected' : ''}>${esc(tr('agyExecModeAcceptEdits'))}</option>
                   </select>
-                  <div class="muted mt-1">${esc(tr('agyExecModeHint'))}</div>
                 </div>
                 <div class="field full">
-                  <label class="model-check">
-                    <input type="checkbox" ${idAttrs("prov-agy-credit-overages")} ${current.agyAllowCreditOverages ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
-                    <span>${esc(tr('agyAllowCreditOveragesLabel'))}</span>
-                  </label>
-                  <div class="muted mt-1">${esc(tr('agyAllowCreditOveragesHint'))}</div>
+                  <div class="label-with-tip">
+                    <label class="model-check">
+                      <input type="checkbox" ${idAttrs("prov-agy-credit-overages")} ${current.agyAllowCreditOverages ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+                      <span>${esc(tr('agyAllowCreditOveragesLabel'))}</span>
+                    </label>
+                    ${renderInfoTip({ id: 'prov-agy-credit-overages', title: tr('agyAllowCreditOveragesLabel'), text: tr('agyAllowCreditOveragesHint') })}
+                  </div>
                 </div>`
               : ''
           }
 
           <div class="field">
-            <label>${esc(tr('timeoutLabel'))}</label>
+            <div class="label-with-tip">
+              <label for="${domId("prov-timeout")}">${esc(tr('timeoutLabel'))}</label>
+              ${renderInfoTip({ id: 'prov-timeout', title: tr('timeoutLabel'), text: tr('timeoutHint') })}
+            </div>
             <input type="number" ${idAttrs("prov-timeout")} min="30" max="1800" value="${esc(current.timeoutSec || 300)}"${configLocked ? ' disabled' : ''} />
-            <div class="muted mt-1">${esc(tr('timeoutHint'))}</div>
           </div>
 
           ${
@@ -496,7 +564,7 @@ export function createProvidersTab(ctx) {
         <div class="card-header">
           <div class="inline-form">
             <button type="button" class="btn btn-primary" ${idAttrs("btn-save-provider")}${configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
-            <button type="button" class="btn btn-ghost" data-goto-tab="keys">${esc(tr('gotoKeys'))}</button>
+            <button type="button" class="btn btn-ghost" data-goto-tab="keys" data-goto-key-pool="${esc(current.kind === 'payg' || current.cli === 'opencode' ? current.id : '__subscriptions__')}">${esc(tr('gotoKeys'))}</button>
           </div>
           ${
             !current.builtin
@@ -515,9 +583,9 @@ export function createProvidersTab(ctx) {
                   <span class="badge ${balAuth.configured ? 'badge-ok' : 'badge-muted'}">
                     ${esc(balAuth.configured ? `${tr('packyBalanceAuthConfigured')} (${balAuth.maskedToken})` : tr('packyBalanceAuthNotSet'))}
                   </span>
+                  ${renderInfoTip({ id: 'prov-packy-bal-auth', title: tr('packyBalanceAuthTitle'), text: tr('packyBalanceAuthHint') })}
                 </div>
               </div>
-              <p class="card-sub">${esc(tr('packyBalanceAuthHint'))}</p>
               <div class="form-grid">
                 <div class="field">
                   <label>${esc(tr('packyConsoleUrlLabel'))}</label>
@@ -557,14 +625,15 @@ export function createProvidersTab(ctx) {
         </div>
 
         <div ${idAttrs("model-catalog-body")}>
+          ${packyModelFilterHtml}
           ${
-            fetched.length > 0
+            displayFetched.length > 0
               ? `<input type="text" ${idAttrs("model-search-input")} value="${esc(uiState.modelSearch)}" placeholder="${esc(tr('filterModelsPlaceholder'))}" />`
               : ''
           }
-          ${modelCheckboxes}
+          ${isUnifiedPacky ? displayCheckboxes : modelCheckboxes}
           ${
-            fetched.length > 0
+            displayFetched.length > 0
               ? `<div><button type="button" class="btn btn-sm btn-primary" ${idAttrs("btn-save-selected-models")}${configLocked ? ' disabled' : ''}>${esc(tr('saveSelectedModels'))}</button></div>`
               : ''
           }
@@ -621,6 +690,7 @@ export function createProvidersTab(ctx) {
           baseUrl: '',
           wireApi: tpl.wireApi || 'chat',
           tokenGroup: tpl.tokenGroup || '',
+          unifiedGroups: Boolean(tpl.unifiedGroups),
           timeoutSec: 300,
         };
         uiState.providerPickerMode = 'form';
@@ -653,6 +723,7 @@ export function createProvidersTab(ctx) {
         baseUrl: '',
         wireApi: tpl.wireApi || 'chat',
         tokenGroup: tpl.tokenGroup || '',
+        unifiedGroups: Boolean(tpl.unifiedGroups),
         timeoutSec: 300,
       };
       uiState.providerPickerMode = 'form';
@@ -903,9 +974,12 @@ export function createProvidersTab(ctx) {
         });
         if (epoch !== uiState.stateEpoch) return;
         if (res.config) uiState.data.config = res.config;
+        if (res.keys) uiState.data.keys = res.keys;
         if (res.balanceAuth) uiState.data.balanceAuth = res.balanceAuth;
         if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
-        showToast(tr('toastBalanceAuthSaved'));
+        if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+        const matched = res.consoleGroupSync?.matchedCount || 0;
+        showToast(matched > 0 ? tr('toastPackyConsoleSynced', { count: matched }) : tr('toastBalanceAuthSaved'));
         renderAfterMutation(startTab, { preserveView: false });
       },
       { configLockedAction: true },
@@ -1118,24 +1192,41 @@ export function createProvidersTab(ctx) {
     setTab('providers');
   });
 
+  panelRoot.querySelectorAll('[data-packy-model-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.packyModelsGroupFilter = btn.dataset.packyModelFilter || '__configured__';
+      uiState.modelSearch = '';
+      render({ preserveView: true });
+    });
+  });
+
   const syncModelDraftFromContainer = (pid, container) => {
     if (!pid || !container) return null;
     const current =
       uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
         ? uiState.data.config.providers[pid]
         : null;
+    const activeFilter =
+      isUnifiedPackyProviderUi(current) && uiState.packyModelsGroupFilter && !String(uiState.packyModelsGroupFilter).startsWith('__')
+        ? String(uiState.packyModelsGroupFilter).toLowerCase()
+        : '';
+    const draftKey = activeFilter ? `${pid}:${activeFilter}` : pid;
     const base =
-      Object.hasOwn(uiState.selectedModelsDraft, pid) && Array.isArray(uiState.selectedModelsDraft[pid])
-        ? uiState.selectedModelsDraft[pid].filter((m) => typeof m === 'string' && m)
-        : Array.isArray(current?.selectedModels)
-          ? current.selectedModels.filter((m) => typeof m === 'string' && m)
-          : [];
+      Object.hasOwn(uiState.selectedModelsDraft, draftKey) && Array.isArray(uiState.selectedModelsDraft[draftKey])
+        ? uiState.selectedModelsDraft[draftKey].filter((m) => typeof m === 'string' && m)
+        : activeFilter
+          ? Array.isArray(current?.groupModels?.[activeFilter]?.selectedModels)
+            ? current.groupModels[activeFilter].selectedModels.filter((m) => typeof m === 'string' && m)
+            : []
+          : Array.isArray(current?.selectedModels)
+            ? current.selectedModels.filter((m) => typeof m === 'string' && m)
+            : [];
     const selectedSet = new Set(base);
     container.querySelectorAll('.chk-model').forEach((chk) => {
       if (chk.checked) selectedSet.add(chk.value);
       else selectedSet.delete(chk.value);
     });
-    uiState.selectedModelsDraft[pid] = [...selectedSet];
+    uiState.selectedModelsDraft[draftKey] = [...selectedSet];
     return selectedSet;
   };
 
@@ -1156,9 +1247,25 @@ export function createProvidersTab(ctx) {
           : null;
       if (!container || !current) return;
       const selectedSet = syncModelDraftFromContainer(pid, container);
-      const fetched = Array.isArray(current.fetchedModels)
+      const isUni = isUnifiedPackyProviderUi(current);
+      const filterMode = isUni ? String(uiState.packyModelsGroupFilter || '__configured__') : '';
+      let fetched = Array.isArray(current.fetchedModels)
         ? current.fetchedModels.filter((m) => typeof m === 'string' && m)
         : [];
+      if (isUni && filterMode && filterMode !== '__configured__') {
+        if (filterMode === '__all__') {
+          const union = new Set();
+          for (const g of getValidPackyGroups(uiState.packyCatalog)) {
+            for (const m of g.models || []) union.add(m);
+          }
+          fetched = [...union].sort((a, b) => a.localeCompare(b));
+        } else {
+          const gm = current.groupModels?.[filterMode]?.fetchedModels;
+          fetched = Array.isArray(gm) && gm.length > 0
+            ? gm
+            : getValidPackyGroups(uiState.packyCatalog).find((g) => g.id.toLowerCase() === filterMode)?.models || [];
+        }
+      }
       const q = uiState.modelSearch.trim().toLowerCase();
       const filteredModels = q ? fetched.filter((m) => m.toLowerCase().includes(q)) : fetched;
       container.innerHTML = renderModelCheckboxesHtml(filteredModels, selectedSet, { disabled: isConfigLockedByActiveRun() });
@@ -1167,28 +1274,59 @@ export function createProvidersTab(ctx) {
     byId('btn-save-selected-models')?.addEventListener('click', async (ev) => {
       const startTab = uiState.tab;
       const pid = uiState.selectedProvider;
+      const current =
+        uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
+          ? uiState.data.config.providers[pid]
+          : null;
+      const activeGroup =
+        isUnifiedPackyProviderUi(current) &&
+        uiState.packyModelsGroupFilter &&
+        !String(uiState.packyModelsGroupFilter).startsWith('__')
+          ? String(uiState.packyModelsGroupFilter).toLowerCase()
+          : '';
       const container = byId('model-picker-container');
       const selectedSet =
         syncModelDraftFromContainer(pid, container) ||
         new Set(
-          uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
-            ? uiState.data.config.providers[pid]?.selectedModels || []
-            : [],
+          activeGroup
+            ? current?.groupModels?.[activeGroup]?.selectedModels || []
+            : current?.selectedModels || [],
         );
+      let patch;
+      if (activeGroup) {
+        const nextGm = structuredClone(current?.groupModels || {});
+        const catG = getValidPackyGroups(uiState.packyCatalog).find((g) => g.id.toLowerCase() === activeGroup);
+        nextGm[activeGroup] = {
+          fetchedModels: Array.isArray(nextGm[activeGroup]?.fetchedModels) && nextGm[activeGroup].fetchedModels.length > 0
+            ? nextGm[activeGroup].fetchedModels
+            : catG?.models || [],
+          selectedModels: [...selectedSet],
+        };
+        const selUnion = new Set();
+        for (const gm of Object.values(nextGm)) {
+          for (const m of gm?.selectedModels || []) selUnion.add(m);
+        }
+        patch = {
+          groupModels: nextGm,
+          selectedModels: [...selUnion].sort((a, b) => a.localeCompare(b)),
+        };
+      } else {
+        patch = { selectedModels: [...selectedSet] };
+      }
       await runMutation(
         ev.currentTarget,
         async (epoch) => {
           const startCooldownCompletionSeq = uiState.cooldownClearCompletionSeq;
           const res = await callTool('app_save_provider', {
             providerId: pid,
-            patch: { selectedModels: [...selectedSet] },
+            patch,
           });
           if (epoch !== uiState.stateEpoch) return;
           uiState.data.config = res.config;
           if (res.cooldowns) {
             uiState.data.cooldowns = filterStaleIncomingCooldowns(res.cooldowns, epoch, startCooldownCompletionSeq);
           }
-          delete uiState.selectedModelsDraft[pid];
+          delete uiState.selectedModelsDraft[activeGroup ? `${pid}:${activeGroup}` : pid];
           showToast(tr('toastModelsSaved'));
           renderAfterMutation(startTab, { preserveView: false });
         },
@@ -1286,7 +1424,11 @@ export function createProvidersTab(ctx) {
           : res.error || tr('actionFailed'),
       );
       if (res.ok && uiState.tab === 'providers' && uiState.selectedProvider === pid) {
-        patchModelCatalogInPlace(pid);
+        if (isPackyPid) {
+          render({ preserveView: true });
+        } else {
+          patchModelCatalogInPlace(pid);
+        }
         if (canApplyPackyCatalog) patchPackyGroupControlInPlace(pid);
       } else if (res.ok && uiState.tab === 'routing') {
         deferOrRenderForTabs(['routing']);

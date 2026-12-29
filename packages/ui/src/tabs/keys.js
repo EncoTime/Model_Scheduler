@@ -10,18 +10,25 @@ export function createKeysTab(ctx) {
     callTool,
     clearActivePointerDragCleanup,
     cliDisplayName,
+    ensurePackyCatalogLoaded,
     esc,
     extensions,
     flushDeferredDragUpdates,
     flushDeferredEditUpdates,
     formatMoney,
     formatQueryTime,
+    getPackyGroupRequiredCliUi,
+    getValidPackyGroups,
     isConfigLockedByActiveRun,
     isConfigLockedError,
     isEditingFormInput,
+    isPackyGroupRestrictedUi,
+    isPackyProviderUi,
     isPackyRestrictedGroupUi,
+    isUnifiedPackyProviderUi,
     panelRoot,
     render,
+    renderInfoTip,
     renderRefreshButtonMarkup,
     renderRunningLockBanner,
     runMutation,
@@ -115,6 +122,9 @@ export function createKeysTab(ctx) {
     const provider =
       config.providers && Object.hasOwn(config.providers, pid) ? config.providers[pid] : null;
     const isSingleKeySub = provider?.cli === 'opencode';
+    const isPacky = isPackyProviderUi(provider);
+    const isUnifiedPacky = isUnifiedPackyProviderUi(provider);
+    if (isPacky) ensurePackyCatalogLoaded();
     const list = (keys && Object.hasOwn(keys, pid) && Array.isArray(keys[pid]) ? keys[pid] : []).filter((k) => k && typeof k === 'object');
     const poolQuota =
       uiState.data.providerQuotas && Object.hasOwn(uiState.data.providerQuotas, pid)
@@ -122,73 +132,346 @@ export function createKeysTab(ctx) {
         : null;
     const keyBalances = poolQuota?.keys || {};
     const poolBalTime = !isSingleKeySub && poolQuota?.errorCode !== 'no_key' ? formatQueryTime(poolQuota?.checkedAt) : '';
+    const packyGroups = isPacky ? getValidPackyGroups(uiState.packyCatalog) : [];
+    const packyGroupMap = new Map(packyGroups.map((g) => [g.id.toLowerCase(), g]));
+    const balAuth =
+      (uiState.data.balanceAuth && Object.hasOwn(uiState.data.balanceAuth, pid)
+        ? uiState.data.balanceAuth[pid]
+        : null) || {
+        configured: false,
+        hasToken: false,
+        maskedToken: '',
+        userId: provider?.balanceUserId || '',
+        consoleUrl: provider?.consoleUrl || 'https://www.packyapi.ai',
+      };
+    const accountBalVal =
+      poolQuota?.ok && poolQuota?.summary?.accountScoped && typeof poolQuota.summary.remaining === 'number'
+        ? poolQuota.summary.remaining
+        : poolQuota?.summary?.userQuota && typeof poolQuota.summary.userQuota.remaining === 'number'
+          ? poolQuota.summary.userQuota.remaining
+          : null;
 
-    const keyRows =
-      list.length === 0
-        ? `<div class="muted">${esc(tr('noApiKeys'))}</div>`
-        : list
-            .filter((k) => k && typeof k === 'object')
-            .map((k, idx) => {
-              const stBadge =
-                k.status === 'healthy'
-                  ? `<span class="badge badge-ok">${esc(tr('keyHealthy'))}</span>`
-                  : k.status === 'cooldown'
-                    ? `<span class="badge badge-warn">${esc(tr('keyCooldown', { sec: k.cooldownRemainingSec }))}</span>`
-                    : k.status === 'exhausted'
-                      ? `<span class="badge badge-err">${esc(tr('keyExhausted'))}</span>`
-                      : k.status === 'invalid'
-                        ? `<span class="badge badge-err">${esc(tr('keyInvalid'))}</span>`
-                        : `<span class="badge badge-muted">${esc(tr('keyUnknown'))}</span>`;
-              const kb = Object.hasOwn(keyBalances, k.id) ? keyBalances[k.id] : null;
-              const balText = kb?.ok
-                ? kb.unlimited
-                  ? tr('balanceUnlimited')
-                  : typeof kb.remaining === 'number' && Number.isFinite(kb.remaining)
-                    ? formatMoney(kb.remaining, kb.currency)
-                    : typeof kb.used === 'number' && Number.isFinite(kb.used)
-                      ? tr('balanceUsedOnly', { used: formatMoney(kb.used, kb.currency) })
-                      : ''
-                : '';
-              const balBadge = balText ? `<span class="badge badge-info">${esc(balText)}</span>` : '';
+    const renderExpiryBadge = (expiresAt) => {
+      if (!expiresAt) return '';
+      const expMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expMs)) return '';
+      const days = Math.ceil((expMs - Date.now()) / (24 * 3600 * 1000));
+      if (days <= 0) return `<span class="badge badge-err">${esc(tr('packyKeyExpiredBadge'))}</span>`;
+      if (days <= 7) return `<span class="badge badge-warn">${esc(tr('packyKeyExpiresSoonBadge', { days }))}</span>`;
+      return '';
+    };
 
-              const dragHint = tr('dragHint');
-              return `
-                <div class="slot-row ${k.enabled ? '' : 'disabled'}" data-key-row-id="${esc(k.id)}">
-                  <div class="slot-main">
-                    ${
-                      isSingleKeySub
-                        ? ''
-                        : `<button type="button" class="drag-handle key-drag-handle" data-key-drag-index="${idx}" title="${esc(dragHint)}" aria-label="${esc(dragHint)}"${configLocked ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>`
-                    }
-                    <span class="rank-num">#${idx + 1}</span>
-                    <div class="slot-info">
-                      <div class="slot-title">
-                        <span>${esc(k.label)}</span>
-                        <span class="mono muted">${esc(k.masked)}</span>
-                        ${stBadge}
-                        ${balBadge}
-                      </div>
-                      <div class="slot-meta">
-                        ${esc(tr('keyStats', { ok: k.successCount, fail: k.failCount }))}${k.lastLatencyMs ? ` · ${esc(k.lastLatencyMs)}ms` : ''}
-                        ${k.lastError ? ` · ${esc(translateServerMessage(uiState.lang, k.lastError))}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <div class="slot-actions">
-                    ${
-                      isSingleKeySub
-                        ? ''
-                        : `<button type="button" class="btn btn-sm" data-key-action="move_up" data-key-id="${esc(k.id)}" ${idx === 0 || configLocked ? 'disabled' : ''}>↑</button>
-                           <button type="button" class="btn btn-sm" data-key-action="move_down" data-key-id="${esc(k.id)}" ${idx === list.length - 1 || configLocked ? 'disabled' : ''}>↓</button>`
-                    }
-                    <button type="button" class="btn btn-sm" data-key-action="test" data-key-id="${esc(k.id)}"${uiState.keyTesting ? ' disabled' : ''}>${esc(tr('testKey'))}</button>
-                    <button type="button" class="btn btn-sm" data-key-action="toggle" data-key-id="${esc(k.id)}" data-enabled="${k.enabled ? 'true' : 'false'}"${configLocked ? ' disabled' : ''}>${esc(k.enabled ? tr('disable') : tr('enable'))}</button>
-                    <button type="button" class="btn btn-sm" data-key-action="reset" data-key-id="${esc(k.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('resetKey'))}</button>
-                    <button type="button" class="btn btn-sm btn-danger" data-key-action="delete" data-key-id="${esc(k.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('delete'))}</button>
-                  </div>
-                </div>`;
-            })
-            .join('');
+    const getKeyGroupsUi = (k) => {
+      const raw =
+        Array.isArray(k?.tokenGroups) && k.tokenGroups.length > 0
+          ? k.tokenGroups
+          : k?.tokenGroup
+            ? [k.tokenGroup]
+            : [];
+      const seen = new Set();
+      const out = [];
+      for (const entry of raw) {
+        const g = String(entry ?? '').trim().toLowerCase();
+        if (!g || seen.has(g)) continue;
+        seen.add(g);
+        out.push(g);
+      }
+      if (out.length > 1 && out.includes('auto')) return out.filter((g) => g !== 'auto');
+      return out;
+    };
+
+    const formatPickerSummaryLabel = (groups, isAddPicker = false) => {
+      if (groups.length === 0) {
+        return isAddPicker ? tr('packyKeyGroupAuto') : tr('packyGroupSelectPlaceholder');
+      }
+      if (groups.length === 1) {
+        const gMeta = packyGroupMap.get(groups[0]);
+        const ratioTag = typeof gMeta?.ratio === 'number' && Number.isFinite(gMeta.ratio) ? ` · x${gMeta.ratio}` : '';
+        return `${groups[0]}${ratioTag}`;
+      }
+      if (groups.length === 2) return `${groups[0]}, ${groups[1]}`;
+      return tr('packySelectedGroupsCount', { count: groups.length });
+    };
+
+    const hasMixedRestrictedGroups = (groups) => {
+      let hasRes = false;
+      let hasReg = false;
+      for (const g of groups) {
+        if (isPackyGroupRestrictedUi(g)) hasRes = true;
+        else if (g !== 'auto') hasReg = true;
+      }
+      return hasRes && hasReg;
+    };
+
+    const renderMultiGroupPicker = ({ idAttrStr = '', keyId = '', selectedGroups = [], isAddPicker = false, disabled = false }) => {
+      const selSet = new Set(selectedGroups);
+      const customExtras = selectedGroups.filter((g) => !packyGroupMap.has(g));
+      const allOpts = [
+        ...customExtras.map((g) => ({ id: g, ratio: null })),
+        ...packyGroups.map((g) => ({ id: g.id, ratio: g.ratio })),
+      ];
+      const summaryLabel = formatPickerSummaryLabel(selectedGroups, isAddPicker);
+      const fullTitle = selectedGroups.length > 0 ? selectedGroups.join(', ') : summaryLabel;
+      const mixed = hasMixedRestrictedGroups(selectedGroups);
+      const dataAttrs = isAddPicker
+        ? 'data-packy-add-picker="1"'
+        : `data-key-group-picker="${esc(keyId)}"`;
+      return `<details class="packy-group-picker${isAddPicker ? ' is-add-picker' : ''}" ${idAttrStr} ${dataAttrs}>
+        <summary class="packy-group-picker-btn" title="${esc(fullTitle)}"${disabled ? ' aria-disabled="true"' : ''}>
+          <span class="packy-group-picker-btn-label" data-picker-summary-label>${esc(summaryLabel)}</span>
+          <span class="muted" aria-hidden="true">▾</span>
+        </summary>
+        <div class="packy-group-picker-menu">
+          <input type="text" class="packy-group-picker-search" data-picker-search placeholder="${esc(tr('packyGroupPickerSearchPlaceholder'))}" autocomplete="off"${disabled ? ' disabled' : ''} />
+          <div class="packy-group-picker-list">
+            ${allOpts
+              .map((opt) => {
+                const lower = String(opt.id).toLowerCase();
+                const ratioTag = typeof opt.ratio === 'number' && Number.isFinite(opt.ratio) ? ` · x${opt.ratio}` : '';
+                const reqCli = isPackyGroupRestrictedUi(lower) ? getPackyGroupRequiredCliUi(lower) : '';
+                const cliTag = reqCli ? ` <span class="badge badge-warn">${esc(cliDisplayName(reqCli))}</span>` : '';
+                return `<label class="packy-group-picker-item" data-picker-item="${esc(lower)}">
+                  <input type="checkbox" value="${esc(opt.id)}" ${selSet.has(lower) ? 'checked' : ''}${disabled ? ' disabled' : ''} />
+                  <span class="packy-group-picker-item-text" title="${esc(opt.id + ratioTag)}">${esc(opt.id + ratioTag)}</span>
+                  ${cliTag}
+                </label>`;
+              })
+              .join('')}
+          </div>
+          <div class="packy-group-picker-warn" data-picker-mixed-warn${mixed ? '' : ' hidden'}>${esc(tr('packyMultiGroupMixedHint'))}</div>
+          <div class="packy-group-picker-footer">
+            <button type="button" class="btn btn-sm btn-ghost" data-picker-clear${disabled ? ' disabled' : ''}>${esc(tr('packyGroupPickerClearAuto'))}</button>
+            ${
+              isAddPicker
+                ? `<button type="button" class="btn btn-sm btn-primary" data-picker-done>${esc(tr('packyGroupPickerDone'))}</button>`
+                : `<button type="button" class="btn btn-sm btn-primary" data-picker-save="${esc(keyId)}"${disabled ? ' disabled' : ''}>${esc(tr('packyGroupPickerSave'))}</button>`
+            }
+          </div>
+        </div>
+      </details>`;
+    };
+
+    const renderKeyGroupSelect = (k) => {
+      return renderMultiGroupPicker({
+        keyId: k.id,
+        selectedGroups: getKeyGroupsUi(k),
+        isAddPicker: false,
+        disabled: configLocked,
+      });
+    };
+
+    const renderKeyRow = (k, idx, groupTotal, { showDrag = false, isPending = false } = {}) => {
+      const stBadge =
+        k.status === 'healthy'
+          ? `<span class="badge badge-ok">${esc(tr('keyHealthy'))}</span>`
+          : k.status === 'cooldown'
+            ? `<span class="badge badge-warn">${esc(tr('keyCooldown', { sec: k.cooldownRemainingSec }))}</span>`
+            : k.status === 'exhausted'
+              ? `<span class="badge badge-err">${esc(tr('keyExhausted'))}</span>`
+              : k.status === 'invalid'
+                ? `<span class="badge badge-err">${esc(tr('keyInvalid'))}</span>`
+                : `<span class="badge badge-muted">${esc(tr('keyUnknown'))}</span>`;
+      const kb = Object.hasOwn(keyBalances, k.id) ? keyBalances[k.id] : null;
+      const balText = kb?.ok
+        ? kb.unlimited
+          ? tr('balanceUnlimited')
+          : typeof kb.remaining === 'number' && Number.isFinite(kb.remaining)
+            ? formatMoney(kb.remaining, kb.currency)
+            : typeof kb.used === 'number' && Number.isFinite(kb.used)
+              ? tr('balanceUsedOnly', { used: formatMoney(kb.used, kb.currency) })
+              : ''
+        : '';
+      const balBadge = balText ? `<span class="badge badge-info">${esc(balText)}</span>` : '';
+      const kGroups = isUnifiedPacky ? getKeyGroupsUi(k) : [];
+      const srcBadge =
+        isUnifiedPacky && kGroups.length > 0
+          ? k.groupSource === 'console'
+            ? `<span class="badge badge-ok">${esc(tr('packyGroupSourceConsole'))}</span>`
+            : k.groupSource === 'api'
+              ? `<span class="badge badge-ok">${esc(tr('packyGroupSourceApi'))}</span>`
+              : k.groupSource === 'inferred'
+                ? `<span class="badge badge-warn">${esc(tr('packyGroupSourceInferred', { group: kGroups.join(', ') }))}</span>`
+                : ''
+          : '';
+      const multiGroupChipsHtml =
+        isUnifiedPacky && kGroups.length >= 2 && k.groupSource !== 'inferred'
+          ? `<div class="packy-key-group-chips">${kGroups
+              .map((gId) => {
+                const gMeta = packyGroupMap.get(gId);
+                const rTag = typeof gMeta?.ratio === 'number' && Number.isFinite(gMeta.ratio) ? ` · x${gMeta.ratio}` : '';
+                const isRes = isPackyGroupRestrictedUi(gId);
+                return `<span class="badge ${isRes ? 'badge-warn' : 'badge-muted'}">${esc(gId + rTag)}</span>`;
+              })
+              .join('')}</div>`
+          : '';
+      const expBadge = isPacky ? renderExpiryBadge(k.expiresAt) : '';
+
+      const dragHint = tr('dragHint');
+      return `
+        <div class="slot-row ${k.enabled ? '' : 'disabled'}" data-key-row-id="${esc(k.id)}">
+          <div class="slot-main">
+            ${
+              showDrag
+                ? `<button type="button" class="drag-handle key-drag-handle" data-key-drag-index="${idx}" title="${esc(dragHint)}" aria-label="${esc(dragHint)}"${configLocked ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>`
+                : ''
+            }
+            <span class="rank-num">#${idx + 1}</span>
+            <div class="slot-info">
+              <div class="slot-title">
+                <span>${esc(k.label)}</span>
+                <span class="mono muted">${esc(k.masked)}</span>
+                ${stBadge}
+                ${balBadge}
+                ${srcBadge}
+                ${expBadge}
+              </div>
+              <div class="slot-meta">
+                ${esc(tr('keyStats', { ok: k.successCount, fail: k.failCount }))}${k.lastLatencyMs ? ` · ${esc(k.lastLatencyMs)}ms` : ''}
+                ${k.lastError ? ` · ${esc(translateServerMessage(uiState.lang, k.lastError))}` : ''}
+              </div>
+              ${multiGroupChipsHtml}
+            </div>
+          </div>
+          <div class="slot-actions">
+            ${isUnifiedPacky ? renderKeyGroupSelect(k) : ''}
+            ${
+              isPending && k.tokenGroup && k.groupSource === 'inferred'
+                ? `<button type="button" class="btn btn-sm btn-primary" data-key-action="confirm_group" data-key-id="${esc(k.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('packyConfirmGroupBtn'))}</button>`
+                : ''
+            }
+            ${
+              isSingleKeySub || isUnifiedPacky
+                ? ''
+                : `<button type="button" class="btn btn-sm" data-key-action="move_up" data-key-id="${esc(k.id)}" ${idx === 0 || configLocked ? 'disabled' : ''}>↑</button>
+                   <button type="button" class="btn btn-sm" data-key-action="move_down" data-key-id="${esc(k.id)}" ${idx === groupTotal - 1 || configLocked ? 'disabled' : ''}>↓</button>`
+            }
+            <button type="button" class="btn btn-sm" data-key-action="test" data-key-id="${esc(k.id)}"${uiState.keyTesting ? ' disabled' : ''}>${esc(tr('testKey'))}</button>
+            <button type="button" class="btn btn-sm" data-key-action="toggle" data-key-id="${esc(k.id)}" data-enabled="${k.enabled ? 'true' : 'false'}"${configLocked ? ' disabled' : ''}>${esc(k.enabled ? tr('disable') : tr('enable'))}</button>
+            <button type="button" class="btn btn-sm" data-key-action="reset" data-key-id="${esc(k.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('resetKey'))}</button>
+            <button type="button" class="btn btn-sm btn-danger" data-key-action="delete" data-key-id="${esc(k.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('delete'))}</button>
+          </div>
+        </div>`;
+    };
+
+    let keyListHtml = '';
+    if (list.length === 0) {
+      keyListHtml = `<div class="muted">${esc(tr('noApiKeys'))}</div>`;
+    } else if (isUnifiedPacky) {
+      const grouped = new Map();
+      const multiGroupKeys = [];
+      const pending = [];
+      for (const k of list) {
+        const kGroups = getKeyGroupsUi(k);
+        if (kGroups.length === 0 || k.groupSource === 'inferred') {
+          pending.push(k);
+        } else if (kGroups.length >= 2) {
+          multiGroupKeys.push(k);
+        } else {
+          const g = kGroups[0];
+          if (!grouped.has(g)) grouped.set(g, []);
+          grouped.get(g).push(k);
+        }
+      }
+      const sections = [];
+      if (multiGroupKeys.length > 0) {
+        sections.push(`
+          <div class="packy-group-section">
+            <div class="packy-group-head">
+              <div class="packy-group-head-left">
+                <span class="packy-group-title">${esc(tr('packyMultiGroupSectionTitle'))}</span>
+                <span class="badge badge-info">${esc(String(multiGroupKeys.length))}</span>
+                ${renderInfoTip({ id: `keys-packy-multi-${pid}`, title: tr('packyMultiGroupSectionTitle'), text: tr('packyMultiGroupSectionHint') })}
+              </div>
+              <span class="packy-group-meta">${esc(tr('packyGroupKeyCount', { count: multiGroupKeys.length }))}</span>
+            </div>
+            <div class="row-list">${multiGroupKeys.map((k, idx) => renderKeyRow(k, idx, multiGroupKeys.length)).join('')}</div>
+          </div>`);
+      }
+      for (const gId of [...grouped.keys()].sort((a, b) => a.localeCompare(b))) {
+        const gKeys = grouped.get(gId);
+        const gMeta = packyGroupMap.get(gId);
+        const restricted = isPackyGroupRestrictedUi(gId);
+        const reqCli = getPackyGroupRequiredCliUi(gId);
+        const modeBadge = restricted
+          ? `<span class="badge badge-warn">${esc(tr('packyGroupCliRequiredBadge', { cli: cliDisplayName(reqCli) }))}</span>`
+          : `<span class="badge badge-ok">${esc(tr('packyGroupDirectAllowedBadge'))}</span>`;
+        const ratioBadge =
+          typeof gMeta?.ratio === 'number' && Number.isFinite(gMeta.ratio)
+            ? `<span class="badge badge-muted">x${esc(gMeta.ratio)}</span>`
+            : '';
+        const modelCount =
+          provider?.groupModels?.[gId]?.fetchedModels?.length || gMeta?.modelCount || 0;
+        sections.push(`
+          <div class="packy-group-section">
+            <div class="packy-group-head">
+              <div class="packy-group-head-left">
+                <span class="packy-group-title">${esc(gId)}</span>
+                ${modeBadge}
+                ${ratioBadge}
+              </div>
+              <span class="packy-group-meta">${esc(tr('packyGroupKeyCount', { count: gKeys.length }))}${modelCount > 0 ? ` · ${esc(tr('packyGroupModelCount', { count: modelCount }))}` : ''}</span>
+            </div>
+            <div class="row-list">${gKeys.map((k, idx) => renderKeyRow(k, idx, gKeys.length)).join('')}</div>
+          </div>`);
+      }
+      if (pending.length > 0) {
+        sections.push(`
+          <div class="packy-group-section is-pending">
+            <div class="packy-group-head">
+              <div class="packy-group-head-left">
+                <span class="packy-group-title">${esc(tr('packyPendingGroupTitle'))}</span>
+                <span class="badge badge-warn">${esc(String(pending.length))}</span>
+                ${renderInfoTip({ id: `keys-packy-pending-${pid}`, title: tr('packyPendingGroupTitle'), text: tr('packyPendingGroupHint') })}
+              </div>
+              <div class="slot-actions">
+                ${
+                  !balAuth.configured
+                    ? `<button type="button" class="btn btn-sm" ${idAttrs('btn-open-packy-console-bind')}>${esc(tr('packyGoBindConsoleBtn'))}</button>`
+                    : ''
+                }
+              </div>
+            </div>
+            <div class="row-list">${pending.map((k, idx) => renderKeyRow(k, idx, pending.length, { isPending: true })).join('')}</div>
+          </div>`);
+      }
+      keyListHtml = sections.join('');
+    } else {
+      keyListHtml = `<div class="row-list" ${idAttrs('key-drag-list')}>${list
+        .map((k, idx) => renderKeyRow(k, idx, list.length, { showDrag: !isSingleKeySub }))
+        .join('')}</div>`;
+    }
+
+    const addGroupSelectHtml = isUnifiedPacky
+      ? `<div class="field field-packy-group">
+          <label>${esc(tr('packyKeyGroupLabel'))}</label>
+          ${renderMultiGroupPicker({ idAttrStr: idAttrs('new-key-packy-group'), selectedGroups: [], isAddPicker: true, disabled: configLocked })}
+        </div>`
+      : '';
+
+    const consoleBindHtml = isUnifiedPacky
+      ? `<details class="packy-console-bind-box" data-details-id="packy-console-bind-${esc(pid)}" ${idAttrs('packy-console-bind-details')}>
+          <summary>${esc(tr('packyConsoleBindSummary', { status: balAuth.configured ? tr('packyConsoleBindBound') : tr('packyConsoleBindUnbound') }))}</summary>
+          <div class="form-grid mt-2">
+            <div class="field">
+              <label>${esc(tr('packyUserIdLabel'))}</label>
+              <input type="text" ${idAttrs('keys-packy-uid')} value="${esc(balAuth.userId || '')}" placeholder="12345"${configLocked ? ' disabled' : ''} />
+            </div>
+            <div class="field">
+              <label>${esc(tr('packySystemTokenLabel'))}</label>
+              <input type="password" ${idAttrs('keys-packy-sys-token')} value="" placeholder="${esc(balAuth.hasToken ? balAuth.maskedToken : tr('packySystemTokenPlaceholder'))}" autocomplete="off"${configLocked ? ' disabled' : ''} />
+            </div>
+          </div>
+          <div class="inline-form mt-2">
+            <button type="button" class="btn btn-sm btn-primary" ${idAttrs('btn-keys-save-packy-console')}${configLocked ? ' disabled' : ''}>${esc(tr('packyConsoleBindSaveBtn'))}</button>
+            ${
+              balAuth.configured || balAuth.hasToken || balAuth.userId
+                ? `<button type="button" class="btn btn-sm btn-danger" ${idAttrs('btn-keys-clear-packy-console')}${configLocked ? ' disabled' : ''}>${esc(tr('packyClearBalanceAuth'))}</button>`
+                : ''
+            }
+            ${renderInfoTip({ id: `keys-packy-console-${pid}`, title: tr('packyBalanceAuthTitle'), text: tr('packyConsoleBindDesc') })}
+          </div>
+        </details>`
+      : '';
 
     return `
       ${lockBanner}
@@ -200,6 +483,7 @@ export function createKeysTab(ctx) {
             <div class="slot-title">
               <h2 class="card-title">${esc(tr('addKeyTitle', { name: provider.name }))}</h2>
               ${isSingleKeySub ? `<span class="badge badge-info">${esc(tr('singleKeyBadge'))}</span>` : ''}
+              ${isUnifiedPacky ? renderInfoTip({ id: `keys-packy-add-${pid}`, title: tr('addKeyTitle', { name: provider.name }), text: tr('packyUnifiedAddTip') }) : ''}
             </div>
             <p class="card-sub"><code class="${provider.baseUrl ? 'url-custom' : 'url-default'}">${esc(provider.baseUrl || provider.defaultBaseUrl || '')}</code></p>
           </div>
@@ -212,8 +496,9 @@ export function createKeysTab(ctx) {
             : `<div class="inline-form">
                 <div class="field">
                   <label>${esc(tr('keyRemark'))}</label>
-                  <input type="text" ${idAttrs("new-key-label")} placeholder="${esc(tr('keyRemarkPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+                  <input type="text" ${idAttrs("new-key-label")} placeholder="${esc(isUnifiedPacky ? tr('packyKeyRemarkAutoPlaceholder') : tr('keyRemarkPlaceholder'))}"${configLocked ? ' disabled' : ''} />
                 </div>
+                ${addGroupSelectHtml}
                 <div class="field field-grow-2">
                   <label>${esc(tr('apiKeyLabel'))}</label>
                   <input type="password" ${idAttrs("new-key-secret")} placeholder="sk-..." autocomplete="off"${configLocked ? ' disabled' : ''} />
@@ -235,12 +520,14 @@ export function createKeysTab(ctx) {
                 </div>
               </details>`
         }
+        ${consoleBindHtml}
       </section>
 
       <section class="card">
         <div class="card-header">
           <div class="card-title-row">
-            <h2 class="card-title">${esc(tr('keyListTitle', { count: list.length }))}</h2>
+            <h2 class="card-title">${esc(isUnifiedPacky ? tr('packyGroupListTitle', { count: list.length }) : tr('keyListTitle', { count: list.length }))}</h2>
+            ${isUnifiedPacky || isPackyRestrictedGroupUi(provider) ? renderInfoTip({ id: `keys-packy-restricted-${pid}`, title: tr('packyStrictCliBadge'), text: tr('packyRestrictedKeyNote') }) : ''}
             ${poolBalTime ? `<span class="muted">${esc(poolBalTime)}</span>` : ''}
           </div>
           <div class="slot-actions">
@@ -256,11 +543,13 @@ export function createKeysTab(ctx) {
           </div>
         </div>
         ${
-          isPackyRestrictedGroupUi(provider)
-            ? `<div class="notice"><span>${esc(tr('packyRestrictedKeyNote'))}</span></div>`
+          isUnifiedPacky && accountBalVal !== null
+            ? `<div class="packy-account-strip">
+                <strong>${esc(tr('packyAccountBalanceTag', { val: formatMoney(accountBalVal, 'USD') }))}</strong>
+              </div>`
             : ''
         }
-        <div class="row-list" ${idAttrs("key-drag-list")}>${keyRows}</div>
+        ${keyListHtml}
       </section>`;
   }
 
@@ -287,59 +576,273 @@ export function createKeysTab(ctx) {
     return true;
   };
 
+  const formatAutoSyncToast = (autoSync, { bulk = false, addedCount = 0 } = {}) => {
+    if (!autoSync) return bulk ? tr('toastBulkAdded', { count: addedCount }) : tr('toastKeyAdded');
+    const parts = [];
+    if (autoSync.rateLimited) parts.push(tr('toastKeyAddedRateLimited'));
+    if (autoSync.opencodeQuotaOk) parts.push(tr('toastKeyAddedOpencode'));
+    else if (autoSync.balanceOk) {
+      if (autoSync.balanceUnlimited) parts.push(tr('balanceUnlimited'));
+      else if (typeof autoSync.balanceRemaining === 'number' && Number.isFinite(autoSync.balanceRemaining)) {
+        parts.push(tr('toastKeyAddedBalance', { val: formatMoney(autoSync.balanceRemaining, autoSync.balanceCurrency || 'USD') }));
+      }
+    } else if (autoSync.balanceUnsupported && !bulk) {
+      parts.push(tr('toastKeyAddedNoBalance'));
+    }
+    if (autoSync.modelsOk && autoSync.modelCount > 0) {
+      parts.push(tr('toastKeyAddedModels', { count: autoSync.modelCount }));
+    }
+    if (autoSync.packyGrouping) {
+      const pending = (autoSync.packyGrouping.inferred || 0) + (autoSync.packyGrouping.ungrouped || 0);
+      parts.push(tr('toastPackyGroupedSummary', { exact: autoSync.packyGrouping.matchedExact || 0, pending }));
+    }
+    if (!bulk && autoSync.invalidKeys > 0) parts.push(tr('toastKeyAddedInvalid'));
+    if (bulk) {
+      const base = tr('toastBulkSynced', { added: addedCount, queried: autoSync.queriedKeys || 0 });
+      if (autoSync.skippedKeys > 0) parts.push(tr('toastBulkSyncCapped', { skipped: autoSync.skippedKeys }));
+      return parts.length > 0 ? `${base} · ${parts.join(' · ')}` : base;
+    }
+    return parts.length > 0 ? tr('toastKeyAddedSynced', { detail: parts.join(' · ') }) : tr('toastKeyAdded');
+  };
+
+  byId('btn-open-packy-console-bind')?.addEventListener('click', () => {
+    const det = byId('packy-console-bind-details');
+    if (det) {
+      det.open = true;
+      byId('keys-packy-uid')?.focus();
+    }
+  });
+
+  byId('btn-keys-save-packy-console')?.addEventListener('click', async (ev) => {
+    const startTab = uiState.tab;
+    const pid = uiState.selectedKeyPool;
+    const userId = byId('keys-packy-uid')?.value.trim() || '';
+    const systemAccessToken = byId('keys-packy-sys-token')?.value.trim() || '';
+    await runMutation(
+      ev.currentTarget,
+      async (epoch) => {
+        const res = await callTool('app_save_balance_auth', {
+          providerId: pid,
+          action: 'save',
+          consoleUrl: 'https://www.packyapi.ai',
+          userId,
+          ...(systemAccessToken ? { systemAccessToken } : {}),
+        });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res.config) uiState.data.config = res.config;
+        if (res.keys) uiState.data.keys = res.keys;
+        if (res.balanceAuth) uiState.data.balanceAuth = res.balanceAuth;
+        if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+        if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+        const matched = res.consoleGroupSync?.matchedCount || 0;
+        showToast(matched > 0 ? tr('toastPackyConsoleSynced', { count: matched }) : tr('toastBalanceAuthSaved'));
+        finishKeyPoolRender(startTab, pid);
+      },
+      { configLockedAction: true },
+    );
+  });
+
+  byId('btn-keys-clear-packy-console')?.addEventListener('click', async (ev) => {
+    const startTab = uiState.tab;
+    const pid = uiState.selectedKeyPool;
+    await runMutation(
+      ev.currentTarget,
+      async (epoch) => {
+        const res = await callTool('app_save_balance_auth', { providerId: pid, action: 'clear' });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res.config) uiState.data.config = res.config;
+        if (res.balanceAuth) uiState.data.balanceAuth = res.balanceAuth;
+        if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+        showToast(tr('toastBalanceAuthCleared'));
+        finishKeyPoolRender(startTab, pid);
+      },
+      { configLockedAction: true },
+    );
+  });
+
+  const readPickerCheckedGroups = (pickerEl) => {
+    if (!pickerEl) return [];
+    const seen = new Set();
+    const out = [];
+    pickerEl.querySelectorAll('input[type="checkbox"]:checked').forEach((cb) => {
+      const v = String(cb.value || '').trim().toLowerCase();
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      out.push(v);
+    });
+    if (out.length > 1 && out.includes('auto')) return out.filter((g) => g !== 'auto');
+    return out;
+  };
+
+  const syncPickerUiState = (pickerEl) => {
+    if (!pickerEl) return;
+    const isAdd = pickerEl.dataset.packyAddPicker === '1';
+    const checked = readPickerCheckedGroups(pickerEl);
+    const labelEl = pickerEl.querySelector('[data-picker-summary-label]');
+    const summaryEl = pickerEl.querySelector('summary');
+    const txt =
+      checked.length === 0
+        ? isAdd
+          ? tr('packyKeyGroupAuto')
+          : tr('packyGroupSelectPlaceholder')
+        : checked.length === 1
+          ? checked[0]
+          : checked.length === 2
+            ? `${checked[0]}, ${checked[1]}`
+            : tr('packySelectedGroupsCount', { count: checked.length });
+    if (labelEl) labelEl.textContent = txt;
+    if (summaryEl) summaryEl.title = checked.length > 0 ? checked.join(', ') : txt;
+    const warnEl = pickerEl.querySelector('[data-picker-mixed-warn]');
+    if (warnEl) {
+      let hasRes = false;
+      let hasReg = false;
+      for (const g of checked) {
+        if (isPackyGroupRestrictedUi(g)) hasRes = true;
+        else if (g !== 'auto') hasReg = true;
+      }
+      warnEl.hidden = !(hasRes && hasReg);
+    }
+  };
+
+  panelRoot.querySelectorAll('.packy-group-picker').forEach((picker) => {
+    picker.addEventListener('toggle', () => {
+      if (picker.open) {
+        panelRoot.querySelectorAll('.packy-group-picker[open]').forEach((other) => {
+          if (other !== picker) other.open = false;
+        });
+      }
+    });
+    picker.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && picker.open) {
+        ev.preventDefault();
+        picker.open = false;
+        picker.querySelector('summary')?.focus();
+      }
+    });
+    picker.querySelector('[data-picker-search]')?.addEventListener('input', (ev) => {
+      const q = String(ev.target.value || '').trim().toLowerCase();
+      picker.querySelectorAll('[data-picker-item]').forEach((item) => {
+        const g = item.dataset.pickerItem || '';
+        item.hidden = Boolean(q && !g.includes(q));
+      });
+    });
+    picker.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => syncPickerUiState(picker));
+    });
+    picker.querySelector('[data-picker-clear]')?.addEventListener('click', () => {
+      picker.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.checked = false;
+      });
+      syncPickerUiState(picker);
+    });
+    picker.querySelector('[data-picker-done]')?.addEventListener('click', () => {
+      picker.open = false;
+      picker.querySelector('summary')?.focus();
+    });
+    const saveBtn = picker.querySelector('[data-picker-save]');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', async () => {
+        const startTab = uiState.tab;
+        const pid = uiState.selectedKeyPool;
+        const keyId = saveBtn.dataset.pickerSave;
+        const tokenGroups = readPickerCheckedGroups(picker);
+        await runMutation(
+          saveBtn,
+          async (epoch) => {
+            const keysSeq = ++uiState.keysReqSeq;
+            const res = await callTool('app_manage_keys', {
+              providerId: pid,
+              action: 'set_group',
+              keyId,
+              tokenGroups,
+            });
+            if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
+            uiState.data.keys = res.keys;
+            if (res.config) uiState.data.config = res.config;
+            if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+            if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+            if (tokenGroups.length > 0) showToast(tr('toastPackyGroupUpdated', { group: tokenGroups.join(', ') }));
+            finishKeyPoolRender(startTab, pid);
+          },
+          { configLockedAction: true },
+        );
+      });
+    }
+  });
+
   byId('btn-add-key')?.addEventListener('click', async (ev) => {
     const startTab = uiState.tab;
     const startPool = uiState.selectedKeyPool;
     const label = (byId('new-key-label')?.value ?? '').trim();
     const secret = (byId('new-key-secret')?.value ?? '').trim();
+    const tokenGroups = readPickerCheckedGroups(byId('new-key-packy-group'));
     if (!secret) return showToast(tr('toastEnterKey'));
-    await runMutation(
-      ev.currentTarget,
-      async (epoch) => {
-        const keysSeq = ++uiState.keysReqSeq;
-        const res = await callTool('app_manage_keys', {
-          providerId: startPool,
-          action: 'add',
-          label,
-          secret,
-        });
-        if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
-        uiState.data.keys = res.keys;
-        uiState.data.config = res.config;
-        if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
-        if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
-        showToast(tr('toastKeyAdded'));
-        finishKeyPoolRender(startTab, startPool);
-      },
-      { configLockedAction: true },
-    );
+    const btn = ev.currentTarget;
+    const prevBtnText = btn.textContent;
+    btn.textContent = tr('addingAndSyncing');
+    try {
+      await runMutation(
+        btn,
+        async (epoch) => {
+          const keysSeq = ++uiState.keysReqSeq;
+          const res = await callTool('app_manage_keys', {
+            providerId: startPool,
+            action: 'add',
+            label,
+            secret,
+            ...(tokenGroups.length > 0 ? { tokenGroups } : {}),
+          });
+          if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
+          uiState.data.keys = res.keys;
+          uiState.data.config = res.config;
+          if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
+          if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+          if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+          showToast(formatAutoSyncToast(res.autoSync, { bulk: false }));
+          finishKeyPoolRender(startTab, startPool);
+        },
+        { configLockedAction: true },
+      );
+    } finally {
+      if (btn.isConnected) btn.textContent = prevBtnText;
+    }
   });
 
   byId('btn-bulk-import')?.addEventListener('click', async (ev) => {
     const startTab = uiState.tab;
     const startPool = uiState.selectedKeyPool;
     const rawText = byId('bulk-keys-text')?.value ?? '';
+    const tokenGroups = readPickerCheckedGroups(byId('new-key-packy-group'));
     if (!rawText.trim()) return showToast(tr('toastBulkEmpty'));
-    await runMutation(
-      ev.currentTarget,
-      async (epoch) => {
-        const keysSeq = ++uiState.keysReqSeq;
-        const res = await callTool('app_manage_keys', {
-          providerId: startPool,
-          action: 'bulk_import',
-          rawText,
-        });
-        if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
-        uiState.data.keys = res.keys;
-        uiState.data.config = res.config;
-        if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
-        if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
-        const added = typeof res.addedCount === 'number' ? res.addedCount : 0;
-        showToast(tr('toastBulkAdded', { count: added }));
-        finishKeyPoolRender(startTab, startPool);
-      },
-      { configLockedAction: true },
-    );
+    const btn = ev.currentTarget;
+    const prevBtnText = btn.textContent;
+    btn.textContent = tr('importingAndSyncing');
+    try {
+      await runMutation(
+        btn,
+        async (epoch) => {
+          const keysSeq = ++uiState.keysReqSeq;
+          const res = await callTool('app_manage_keys', {
+            providerId: startPool,
+            action: 'bulk_import',
+            rawText,
+            ...(tokenGroups.length > 0 ? { tokenGroups } : {}),
+          });
+          if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
+          uiState.data.keys = res.keys;
+          uiState.data.config = res.config;
+          if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
+          if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+          if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+          const added = typeof res.addedCount === 'number' ? res.addedCount : 0;
+          showToast(formatAutoSyncToast(res.autoSync, { bulk: true, addedCount: added }));
+          finishKeyPoolRender(startTab, startPool);
+        },
+        { configLockedAction: true },
+      );
+    } finally {
+      if (btn.isConnected) btn.textContent = prevBtnText;
+    }
   });
 
   panelRoot.querySelectorAll('[data-set-rotation]').forEach((btn) => {
@@ -602,6 +1105,23 @@ export function createKeysTab(ctx) {
               } else {
                 showToast(tr('toastKeyTestFail', { err: translateServerMessage(uiState.lang, res.error || tr('actionFailed')) }));
               }
+            } else if (action === 'confirm_group') {
+              const keysSeq = ++uiState.keysReqSeq;
+              const rowEl = btn.closest('[data-key-row-id]');
+              const chosenGroup = rowEl?.querySelector('[data-key-group-select]')?.value?.trim() || '';
+              const res = await callTool('app_manage_keys', {
+                providerId,
+                action: 'set_group',
+                keyId,
+                ...(chosenGroup ? { tokenGroup: chosenGroup } : {}),
+                confirmGroup: true,
+              });
+              if (epoch !== uiState.stateEpoch || keysSeq !== uiState.keysReqSeq) return;
+              uiState.data.keys = res.keys;
+              if (res.config) uiState.data.config = res.config;
+              if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+              if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
+              showToast(tr('toastPackyGroupConfirmed', { group: chosenGroup || '' }));
             } else if (action === 'move_up' || action === 'move_down') {
               const keysSeq = ++uiState.keysReqSeq;
               const res = await callTool('app_manage_keys', {

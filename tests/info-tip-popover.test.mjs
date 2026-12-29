@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { verifyStyleRules } from '#compliance/verify-style-rules.mjs';
+import { readUiAppSource, readUiStylesSource } from './helpers/ui-source.mjs';
+
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('shared info-tip popover uses native Popover API, multi-instance scoping, and safe fallback', async () => {
+  const appSource = await readUiAppSource();
+
+  assert.match(appSource, /function renderInfoTip\(/u);
+  assert.match(appSource, /function bindInfoTips\(/u);
+  assert.match(appSource, /popover="auto"/u);
+  assert.match(appSource, /popovertarget="\$\{esc\(popId\)\}"/u);
+  assert.match(appSource, /popovertargetaction="hide"/u);
+  assert.match(appSource, /domId\(`tip-\$\{safeId\}`\)/u);
+  assert.match(appSource, /trigger(?:\?)?\.focus(?:\?)?\(\{\s*preventScroll:\s*true\s*\}\)/u);
+  assert.match(appSource, /Object\.hasOwn\(HTMLElement\.prototype,\s*'popover'\)/u);
+  assert.match(appSource, /CSS\.supports\('position-area',\s*'block-end'\)/u);
+
+  // Never combine commandfor and popovertarget on the same popover button
+  assert.doesNotMatch(appSource, /commandfor=/u);
+  // Keep global-mode inactive notice inline on Triggers tab
+  assert.match(appSource, /<div class="notice trigger-mode-keywords-notice">\$\{esc\(tr\('triggerModeKeywordsInactive'\)\)\}<\/div>/u);
+});
+
+test('info-tip CSS obeys style compliance rules and gates anchor positioning cleanly', async () => {
+  const baseCss = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
+  const stylesSource = await readUiStylesSource();
+
+  assert.match(baseCss, /\.ms-root \.info-tip-btn\s*\{[^}]*border-radius:\s*50%;[^}]*corner-shape:\s*round;/su);
+  assert.match(baseCss, /\.ms-root \.info-tip-close\s*\{[^}]*border-radius:\s*50%;[^}]*corner-shape:\s*round;/su);
+  assert.match(baseCss, /@supports \(position-area: block-end\) and \(position-try-fallbacks: flip-block\)/u);
+  assert.match(baseCss, /@supports not selector\(:popover-open\)/u);
+  assert.match(stylesSource, /@media \(hover: hover\)[\s\S]*?\.ms-root \.info-tip-btn:hover/u);
+
+  const res = await verifyStyleRules({
+    cssPaths: [join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css')],
+    clientDirs: [join(rootDir, 'packages', 'ui', 'src')],
+  });
+  assert.equal(res.ok, true);
+});
+
+test('no tab or extension nests renderInfoTip inside a <label> element', async () => {
+  const tabsDir = join(rootDir, 'packages', 'ui', 'src', 'tabs');
+  const tabFiles = (await readdir(tabsDir)).filter((f) => f.endsWith('.js')).map((f) => join(tabsDir, f));
+  const extFiles = [
+    join(rootDir, 'adapters', 'agy', 'src', 'ui', 'agy-extensions.js'),
+    join(rootDir, 'adapters', 'dsh', 'src', 'client', 'dsh-extensions.js'),
+    join(rootDir, 'adapters', 'opencode', 'src', 'ui', 'opencode-extensions.js'),
+    join(rootDir, 'adapters', 'codex', 'src', 'ui', 'codex-extensions.js'),
+  ];
+
+  for (const filePath of [...tabFiles, ...extFiles]) {
+    const src = await readFile(filePath, 'utf8');
+    const labels = [...src.matchAll(/<label\b[^>]*>[\s\S]*?<\/label>/gu)];
+    for (const m of labels) {
+      assert.equal(
+        m[0].includes('renderInfoTip('),
+        false,
+        `${filePath} must not nest renderInfoTip() inside <label>`,
+      );
+    }
+  }
+});

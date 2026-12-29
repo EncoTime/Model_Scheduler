@@ -9,7 +9,13 @@
 
 import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
 import { getDshAttributionHeaders, streamWireProvider } from '#dsh/llm-stream.mjs';
-import { getAlternatePackyEndpoint, getPackyGroupCompliance } from '#core/packycode.mjs';
+import {
+  getAlternatePackyEndpoint,
+  getKeyEffectivePackyGroups,
+  getPackyGroupCompliance,
+  isUnifiedPackyProvider,
+  resolvePackyGroupWireApi,
+} from '#core/packycode.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
 import { getEffectiveBaseUrl, resolveSlotCooldownModelKey } from '#dsh/store.mjs';
 
@@ -94,9 +100,20 @@ function splitModelRouteId(rawModelId) {
   if (!s || s === AUTO_FAILOVER_MODEL_ID) return null;
   const slash = s.indexOf('/');
   if (slash <= 0 || slash >= s.length - 1) return null;
+  const head = s.slice(0, slash);
+  const model = s.slice(slash + 1);
+  const sep = head.indexOf('::');
+  if (sep > 0 && sep < head.length - 2) {
+    return {
+      providerId: head.slice(0, sep),
+      tokenGroup: head.slice(sep + 2).trim().toLowerCase(),
+      model,
+    };
+  }
   return {
-    providerId: s.slice(0, slash),
-    model: s.slice(slash + 1),
+    providerId: head,
+    tokenGroup: '',
+    model,
   };
 }
 
@@ -121,8 +138,19 @@ export function buildDirectModelCatalog(config = {}) {
   const queueRank = new Map();
 
   // 1. Virtual "Auto Failover" entry walking the failover queue top-to-bottom.
-  if (enabledSlots.length > 0) {
-    const chainDesc = enabledSlots
+  const visibleSlots = enabledSlots.filter((s) => {
+    const prov = ownProvider(providers, s.providerId);
+    if (!prov) return false;
+    const isUnifiedPacky = isUnifiedPackyProvider(prov);
+    const effGroup = String(s.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
+    if (isUnifiedPacky && !effGroup) return false;
+    if (getPackyGroupCompliance(prov, getEffectiveBaseUrl(prov), { tokenGroupOverride: effGroup }).restricted) {
+      return false;
+    }
+    return true;
+  });
+  if (visibleSlots.length > 0) {
+    const chainDesc = visibleSlots
       .map((s, idx) => {
         const prov = ownProvider(providers, s.providerId);
         const name = s.label || prov?.name || s.providerId;
@@ -145,23 +173,28 @@ export function buildDirectModelCatalog(config = {}) {
   }
 
   // 2. Explicit models from the direct failover queue (preserving priority rank badges).
-  enabledSlots.forEach((slot, idx) => {
+  visibleSlots.forEach((slot, idx) => {
     const prov = ownProvider(providers, slot.providerId);
     const modelName = String(slot.model || prov?.defaultModel || '').trim();
     // Skip empty-model built-in dsh entries in individual list (DSH already lists its own native models).
     if (!modelName) return;
-    const id = `${slot.providerId}/${modelName}`;
+    const isUnifiedPacky = isUnifiedPackyProvider(prov);
+    const effGroup = String(slot.tokenGroup || prov?.tokenGroup || '').trim().toLowerCase();
+    if (isUnifiedPacky && !effGroup) return;
+    if (getPackyGroupCompliance(prov, getEffectiveBaseUrl(prov), { tokenGroupOverride: effGroup }).restricted) return;
+    const id = isUnifiedPacky ? `${slot.providerId}::${effGroup}/${modelName}` : `${slot.providerId}/${modelName}`;
     if (!queueRank.has(id)) queueRank.set(id, idx + 1);
     if (seenIds.has(id)) return;
     seenIds.add(id);
     const customLabel = slot.label && slot.label.toLowerCase() !== String(prov?.name || '').toLowerCase()
       ? slot.label
       : prov?.name || slot.providerId;
+    const effWire = isUnifiedPacky ? resolvePackyGroupWireApi(effGroup) : prov?.wireApi || 'chat';
     models.push({
       provider: DIRECT_PROVIDER_ID,
       id,
-      name: `${modelName} · ${customLabel}`,
-      description: `${prov?.name || slot.providerId} (${prov?.wireApi || 'chat'}) — queue #${idx + 1}`,
+      name: isUnifiedPacky ? `${modelName} · ${customLabel} (${effGroup})` : `${modelName} · ${customLabel}`,
+      description: `${prov?.name || slot.providerId}${effGroup ? ` · ${effGroup}` : ''} (${effWire}) — queue #${idx + 1}`,
       inputModalities: ['text'],
       badge: {
         text: `#${idx + 1}`,
@@ -174,6 +207,34 @@ export function buildDirectModelCatalog(config = {}) {
   for (const prov of Object.values(providers)) {
     if (!prov || typeof prov !== 'object' || prov.enabled === false) continue;
     if (prov.cli === 'dsh' || prov.cli === 'agy') continue;
+    if (prov.kind === 'subscription' && prov.cli !== 'opencode') continue;
+    if (isUnifiedPackyProvider(prov)) {
+      if (prov.groupModels && typeof prov.groupModels === 'object') {
+        for (const [grpId, gm] of Object.entries(prov.groupModels)) {
+          const effGroup = String(grpId || '').trim().toLowerCase();
+          if (!effGroup) continue;
+          if (getPackyGroupCompliance(prov, getEffectiveBaseUrl(prov), { tokenGroupOverride: effGroup }).restricted) continue;
+          const selected = Array.isArray(gm?.selectedModels) ? gm.selectedModels : [];
+          const effWire = resolvePackyGroupWireApi(effGroup);
+          for (const rawModel of selected) {
+            const modelName = String(rawModel || '').trim();
+            if (!modelName) continue;
+            const id = `${prov.id}::${effGroup}/${modelName}`;
+            if (seenIds.has(id)) continue;
+            seenIds.add(id);
+            models.push({
+              provider: DIRECT_PROVIDER_ID,
+              id,
+              name: `${modelName} · ${prov.name || prov.id} (${effGroup})`,
+              description: `${prov.name || prov.id} · ${effGroup} (${effWire})`,
+              inputModalities: ['text'],
+            });
+          }
+        }
+      }
+      continue;
+    }
+    if (getPackyGroupCompliance(prov, getEffectiveBaseUrl(prov)).restricted) continue;
     const selected = Array.isArray(prov.selectedModels) && prov.selectedModels.length > 0
       ? prov.selectedModels
       : prov.defaultModel
@@ -207,11 +268,12 @@ export function resolveDirectFailoverChain(modelId, config = {}) {
   const chain = [];
   const seen = new Set();
 
-  const pushCandidate = (providerId, model, label, effort = '', quotaGroup = '') => {
+  const pushCandidate = (providerId, model, label, effort = '', quotaGroup = '', tokenGroup = '') => {
     const prov = ownProvider(providers, providerId);
     if (!isDirectCapableProvider(prov)) return;
     const resolvedModel = String(model || prov.defaultModel || '').trim();
-    const dedupeKey = `${providerId}::${resolvedModel.toLowerCase()}`;
+    const normGroup = String(tokenGroup || '').trim().toLowerCase();
+    const dedupeKey = `${providerId}::${normGroup}::${resolvedModel.toLowerCase()}`;
     if (seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
     chain.push({
@@ -220,18 +282,35 @@ export function resolveDirectFailoverChain(modelId, config = {}) {
       label: String(label || prov.name || providerId),
       effort: String(effort || ''),
       quotaGroup: String(quotaGroup || ''),
+      tokenGroup: normGroup,
     });
   };
 
   const explicit = splitModelRouteId(modelId);
   if (explicit) {
     const prov = ownProvider(providers, explicit.providerId);
-    pushCandidate(explicit.providerId, explicit.model, prov?.name || explicit.providerId);
+    const normExplicitGroup = String(explicit.tokenGroup || '').trim().toLowerCase();
+    const normExplicitModel = String(explicit.model || prov?.defaultModel || '').trim().toLowerCase();
+    const matchedSlot = directSlots.find((s) => {
+      if (!s || typeof s !== 'object' || s.enabled === false) return false;
+      if (s.providerId !== explicit.providerId) return false;
+      const slotGroup = String(s.tokenGroup || '').trim().toLowerCase();
+      const slotModel = String(s.model || prov?.defaultModel || '').trim().toLowerCase();
+      return slotGroup === normExplicitGroup && slotModel === normExplicitModel;
+    });
+    pushCandidate(
+      explicit.providerId,
+      explicit.model,
+      matchedSlot?.label || prov?.name || explicit.providerId,
+      matchedSlot?.effort || '',
+      matchedSlot?.quotaGroup || '',
+      explicit.tokenGroup || '',
+    );
   }
 
   for (const slot of directSlots) {
     if (!slot || typeof slot !== 'object' || slot.enabled === false) continue;
-    pushCandidate(slot.providerId, slot.model, slot.label, slot.effort, slot.quotaGroup);
+    pushCandidate(slot.providerId, slot.model, slot.label, slot.effort, slot.quotaGroup, slot.tokenGroup || '');
   }
 
   return chain;
@@ -282,6 +361,7 @@ export function createModelSchedulerLlmAdapter(
   getLlm = () => null,
   { fetchImpl = fetch, attributionHeadersFn = getDshAttributionHeaders } = {},
 ) {
+  const subscriptionInFlight = new Map();
   const resolveModelInfo = (provider, model) => {
     const catalog = buildDirectModelCatalog(service.store.config);
     const match = catalog.find((m) => m.id === model);
@@ -341,13 +421,20 @@ export function createModelSchedulerLlmAdapter(
       const cdKey = modelKey ? `${candidate.providerId}:${modelKey}` : candidate.providerId;
       const cd = service.store.getProviderCooldown(cdKey, now) || service.store.getProviderCooldown(candidate.providerId, now);
       if (cd) {
-        cooling.push({ candidate, cdKey, untilMs: Date.parse(cd.until || '') || Number.MAX_SAFE_INTEGER });
+        cooling.push({
+          candidate,
+          cdKey,
+          cdStatus: cd.status || 'cooldown',
+          untilMs: Date.parse(cd.until || '') || Number.MAX_SAFE_INTEGER,
+        });
       } else {
         ready.push({ candidate, cdKey });
       }
     }
     cooling.sort((a, b) => a.untilMs - b.untilMs);
-    const ordered = [...ready, ...cooling].slice(0, maxProviderSwitches);
+    const nonExhaustedCooling =
+      ready.length > 0 ? cooling.filter((entry) => entry.cdStatus !== 'exhausted') : cooling;
+    const ordered = [...ready, ...nonExhaustedCooling].slice(0, maxProviderSwitches);
 
     const attemptErrors = [];
     let lastCode = 'PROVIDER_ERROR';
@@ -411,9 +498,36 @@ export function createModelSchedulerLlmAdapter(
               preOutputError = chunk.reason.failure?.message || 'Native DeepSeek route failed';
               lastCode = chunk.reason.failure?.code || 'PROVIDER_ERROR';
               lastStatus = chunk.reason.failure?.status;
+              const retryMs = Number(chunk.reason.failure?.providerRetryAfterMs);
+              const nativeFail = classifyFailure(
+                {
+                  status: lastStatus,
+                  message: preOutputError,
+                  ...(Number.isFinite(retryMs) && retryMs > 0
+                    ? { headers: { 'retry-after': String(Math.ceil(retryMs / 1000)) } }
+                    : {}),
+                  secrets,
+                },
+                config.failover,
+              );
+              if (
+                nativeFail.cooldownMs > 0 ||
+                nativeFail.kind === FAILURE_KINDS.RATE_LIMITED ||
+                nativeFail.kind === FAILURE_KINDS.QUOTA_EXHAUSTED
+              ) {
+                service.store.setProviderCooldown(cdKey, {
+                  status: nativeFail.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
+                  resetAt: nativeFail.resetAt,
+                  cooldownMs: nativeFail.cooldownMs || 60_000,
+                  reason: nativeFail.summary || safeShortMessage(preOutputError, secrets, 140),
+                });
+              }
               break;
             }
-            if (isOutputChunk(chunk)) yieldedAny = true;
+            if (isOutputChunk(chunk)) {
+              if (!yieldedAny) service.store.clearProviderCooldown?.(cdKey);
+              yieldedAny = true;
+            }
             yield chunk;
           }
           if (!preOutputError) return;
@@ -442,7 +556,15 @@ export function createModelSchedulerLlmAdapter(
         attemptErrors.push(`${candidate.label}: missing Base URL`);
         continue;
       }
-      const packyCompliance = getPackyGroupCompliance(prov, baseUrl);
+      const isUnifiedPacky = isUnifiedPackyProvider(prov, baseUrl);
+      const effectiveGroup = String(candidate.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
+      if (isUnifiedPacky && !effectiveGroup) {
+        attemptErrors.push(`${candidate.label}: PackyCode token group is required for direct streaming`);
+        continue;
+      }
+      const packyCompliance = getPackyGroupCompliance(prov, baseUrl, {
+        tokenGroupOverride: effectiveGroup,
+      });
       if (packyCompliance.restricted) {
         attemptErrors.push(`${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
         continue;
@@ -451,13 +573,38 @@ export function createModelSchedulerLlmAdapter(
         attemptErrors.push(`${candidate.label}: missing model ID`);
         continue;
       }
+      const effectiveWireApi =
+        isUnifiedPacky && effectiveGroup ? resolvePackyGroupWireApi(effectiveGroup) : prov.wireApi;
+      const effectiveProv = effectiveWireApi !== prov.wireApi ? { ...prov, wireApi: effectiveWireApi } : prov;
+
+      const isSubProvider = prov.kind === 'subscription';
+      if (isSubProvider && (subscriptionInFlight.get(prov.id) || 0) >= 1) {
+        attemptErrors.push(`${candidate.label}: subscription channel busy (max concurrency 1)`);
+        continue;
+      }
 
       const keyCandidates = service.store
-        .selectCandidateKeys(prov.id, Date.now(), { advanceCursor: true })
+        .selectCandidateKeys(prov.id, Date.now(), { advanceCursor: true, tokenGroup: effectiveGroup })
+        .filter((k) => {
+          if (!packyCompliance.isPacky) return true;
+          if (k.groupSource === 'inferred') return false;
+          const keyGroups = getKeyEffectivePackyGroups(k);
+          const kc = getPackyGroupCompliance(prov, baseUrl, {
+            tokenGroupOverride: effectiveGroup || keyGroups[0] || '',
+            autoGroups: k.autoGroups || null,
+            keyTokenGroups: keyGroups,
+            targetModel: candidate.model,
+          });
+          return kc.allowDirectHttp;
+        })
         .slice(0, maxKeyRetries);
       if (keyCandidates.length === 0) {
         attemptErrors.push(`${candidate.label}: no healthy API keys`);
         continue;
+      }
+
+      if (isSubProvider) {
+        subscriptionInFlight.set(prov.id, (subscriptionInFlight.get(prov.id) || 0) + 1);
       }
 
       const endpoints = [baseUrl];
@@ -467,6 +614,9 @@ export function createModelSchedulerLlmAdapter(
       }
 
       let providerSucceeded = false;
+      let rateOrQuotaFailures = 0;
+      let lastRateOrQuotaFailure = null;
+      try {
       for (const keyEntry of keyCandidates) {
         if (signal?.aborted) {
           yield {
@@ -485,7 +635,7 @@ export function createModelSchedulerLlmAdapter(
           let yieldedAny = false;
           try {
             const gen = streamWireProvider({
-              provider: prov,
+              provider: effectiveProv,
               baseUrl: ep,
               apiKey: keyEntry.secret,
               model: candidate.model,
@@ -532,8 +682,17 @@ export function createModelSchedulerLlmAdapter(
               return;
             }
 
+            const retryAfterHeaders =
+              Number.isFinite(err?.providerRetryAfterMs) && err.providerRetryAfterMs > 0
+                ? { 'retry-after': String(Math.max(1, Math.ceil(err.providerRetryAfterMs / 1000))) }
+                : undefined;
             const failure = classifyFailure(
-              { status: err?.status ?? null, message: err?.message || String(err), secrets },
+              {
+                status: err?.status ?? null,
+                headers: retryAfterHeaders,
+                message: err?.message || String(err),
+                secrets,
+              },
               failover,
             );
             lastCode = err?.code || 'PROVIDER_ERROR';
@@ -562,16 +721,36 @@ export function createModelSchedulerLlmAdapter(
             `${candidate.label}/${candidate.model}: ${safeShortMessage(keyFailed.err?.message || 'failed', secrets, 120)}`,
           );
           if (keyFailed.failure.kind === FAILURE_KINDS.RATE_LIMITED || keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED) {
-            service.store.setProviderCooldown(cdKey, {
-              status: keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
-              resetAt: keyFailed.failure.resetAt,
-              cooldownMs: keyFailed.failure.cooldownMs,
-              reason: keyFailed.failure.summary,
-            });
+            rateOrQuotaFailures++;
+            lastRateOrQuotaFailure = keyFailed.failure;
+            if (keyFailed.failure.providerOutage) {
+              service.store.setProviderCooldown(cdKey, {
+                status: keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
+                resetAt: keyFailed.failure.resetAt,
+                cooldownMs: keyFailed.failure.cooldownMs,
+                reason: keyFailed.failure.summary,
+              });
+              break;
+            }
           } else if (keyFailed.failure.kind === FAILURE_KINDS.CLIENT_ERROR) {
             // Bad request payload won't succeed by rotating keys on the same model/provider
             break;
           }
+        }
+      }
+      if (!providerSucceeded && lastRateOrQuotaFailure && rateOrQuotaFailures >= keyCandidates.length) {
+        service.store.setProviderCooldown(cdKey, {
+          status: lastRateOrQuotaFailure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
+          resetAt: lastRateOrQuotaFailure.resetAt,
+          cooldownMs: lastRateOrQuotaFailure.cooldownMs,
+          reason: lastRateOrQuotaFailure.summary,
+        });
+      }
+      } finally {
+        if (isSubProvider) {
+          const cur = subscriptionInFlight.get(prov.id) || 0;
+          if (cur <= 1) subscriptionInFlight.delete(prov.id);
+          else subscriptionInFlight.set(prov.id, cur - 1);
         }
       }
 

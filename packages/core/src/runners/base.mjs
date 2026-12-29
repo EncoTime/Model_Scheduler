@@ -70,6 +70,12 @@ export const STRIPPED_THIRD_PARTY_ENV_KEYS = new Set([
   'CLAUDE_CODE_DISABLE_1M_CONTEXT',
   'CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS',
   'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
+  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_CODE_SIMPLE',
+  'CLAUDE_CODE_ATTRIBUTION_HEADER',
+  'ANTHROPIC_PROFILE',
+  'OPENAI_ORGANIZATION',
+  'OPENAI_ADMIN_KEY',
   'DEEPSEEK_API_KEY',
   'DEEPSEEK_BASE_URL',
   'DEEPSEEK_MODEL',
@@ -209,16 +215,41 @@ const STRIPPED_AGY_PARENT_ENV_KEYS = new Set([
   'ANTIGRAVITY_SOURCE_METADATA',
 ]);
 
+const STRIPPED_AGY_PARENT_ENV_PREFIXES = [
+  'ANTIGRAVITY_SESSION_',
+  'ANTIGRAVITY_IPC_',
+  'ANTIGRAVITY_RPC_',
+  'ANTIGRAVITY_TOKEN',
+  'ANTIGRAVITY_AUTH',
+  'ANTIGRAVITY_AGENT_',
+  'ANTIGRAVITY_PARENT_',
+];
+
+const GEMINI_API_ENV_KEYS = new Set([
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GOOGLE_GEMINI_BASE_URL',
+]);
+
 /**
  * Build a sanitized environment for official Antigravity CLI (`agy`) child runs:
  * strips parent conversation/session IPC tokens and unrelated third-party provider keys
  * while preserving system PATH/HOME/LANG and `agy`'s own CLI auth state.
  */
-export function buildAgyIsolatedEnv(overrides = {}, baseEnv = process.env) {
+export function buildAgyIsolatedEnv(overrides = {}, baseEnv = process.env, { preserveGeminiApiKey = true } = {}) {
   const clean = {};
   for (const [k, v] of Object.entries(baseEnv || {})) {
     const upper = k.toUpperCase();
-    if (STRIPPED_AGY_PARENT_ENV_KEYS.has(upper) || upper.startsWith('CODEIUM_')) continue;
+    if (
+      STRIPPED_AGY_PARENT_ENV_KEYS.has(upper) ||
+      STRIPPED_AGY_PARENT_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix)) ||
+      upper.startsWith('CODEIUM_')
+    ) {
+      continue;
+    }
+    if (!preserveGeminiApiKey && GEMINI_API_ENV_KEYS.has(upper)) {
+      continue;
+    }
     if (STRIPPED_THIRD_PARTY_ENV_KEYS.has(upper) && !AGY_PRESERVED_ENV_KEYS.has(upper)) continue;
     clean[k] = v;
   }

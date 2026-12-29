@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { isSameEntryPath } from '#core/runners/base.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.toml', '.yml', '.yaml']);
+const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.txt', '.toml', '.yml', '.yaml']);
 
 const REQUIRED_OPENCODE_FILES = Object.freeze([
   'package.json',
@@ -26,6 +26,7 @@ const REQUIRED_OPENCODE_FILES = Object.freeze([
   'dist/rpc.js',
   'dist/tui.js',
   'dist/colab-drive-upload.mjs',
+  'dist/colab-create-runtime.mjs',
   'dist/ui/index.html',
   'dist/ui/console.js',
   'dist/ui/console.css',

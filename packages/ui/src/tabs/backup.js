@@ -15,6 +15,7 @@ export function createBackupTab(ctx) {
     isConfigLockedByActiveRun,
     render,
     renderAfterMutation,
+    renderInfoTip,
     renderRunningLockBanner,
     runMutation,
     selectCopyShortcutToast,
@@ -51,9 +52,9 @@ export function createBackupTab(ctx) {
       ${renderRunningLockBanner()}
       <section class="card">
         <div class="card-header">
-          <div>
+          <div class="card-title-row">
             <h2 class="card-title">${esc(tr('backupExportTitle'))}</h2>
-            <p class="card-sub">${esc(tr('backupExportSub', { version }))}</p>
+            ${renderInfoTip({ id: 'backup-export', title: tr('backupExportTitle'), text: tr('backupExportSub', { version }) })}
           </div>
           <div class="slot-actions">
             <button type="button" class="btn btn-primary btn-sm" ${idAttrs("btn-export-cfg")}>${esc(tr('backupGenerate'))}</button>
@@ -70,9 +71,9 @@ export function createBackupTab(ctx) {
 
       <section class="card">
         <div class="card-header">
-          <div>
+          <div class="card-title-row">
             <h2 class="card-title">${esc(tr('backupImportTitle'))}</h2>
-            <p class="card-sub">${esc(tr('backupImportSub'))}</p>
+            ${renderInfoTip({ id: 'backup-import', title: tr('backupImportTitle'), text: tr('backupImportSub') })}
           </div>
           <div class="slot-actions">
             <span class="file-pick-wrap">
@@ -240,6 +241,10 @@ export function createBackupTab(ctx) {
           uiState.confirmUninstallCliId = null;
           uiState.editingSlot = null;
           uiState.newTriggerDraft = '';
+          uiState.stagePromptsDraft = null;
+          uiState.stagePromptsExportText = '';
+          uiState.stagePromptsImportOpen = false;
+          uiState.stagePromptsImportText = '';
           const warnings = Array.isArray(res?.warnings) ? res.warnings.filter(Boolean) : [];
           if (warnings.length > 0) {
             const translatedWarnings = warnings.map((w) => translateServerMessage(uiState.lang, w));

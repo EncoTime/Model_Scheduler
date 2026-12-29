@@ -43,7 +43,7 @@ export function openLoopbackUrlInBrowser(url) {
     if (process.platform === 'darwin') {
       child = spawn('open', [safe], { detached: true, stdio: 'ignore' });
     } else if (process.platform === 'win32') {
-      child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'start', '', safe], {
+      child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', safe], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
@@ -175,6 +175,18 @@ async function readJsonBody(req) {
       }
     });
     req.on('error', fail);
+    req.on('aborted', () => {
+      const err = new Error('Request aborted');
+      err.statusCode = 400;
+      fail(err);
+    });
+    req.on('close', () => {
+      if (!settled && !req.complete) {
+        const err = new Error('Client closed connection');
+        err.statusCode = 400;
+        fail(err);
+      }
+    });
   });
 }
 
@@ -483,6 +495,9 @@ export class LoopbackConsoleServer {
             }
           });
         });
+        server.headersTimeout = 15_000;
+        server.requestTimeout = 60_000;
+        server.keepAliveTimeout = 5_000;
 
         this._pendingServer = server;
         this._resolvePendingStart = resolveStart;

@@ -23,8 +23,11 @@ import {
 import { abortableSleep, computeJitteredDelayMs } from './net-retry.mjs';
 import {
   getAlternatePackyEndpoint,
+  getKeyEffectivePackyGroups,
   getPackyGroupCompliance,
   isPackyCodeProvider,
+  isUnifiedPackyProvider,
+  resolvePackyGroupWireApi,
 } from './packycode.mjs';
 import { maskKey, redactSecrets, safeShortMessage, sliceUtf16Safe } from './redactor.mjs';
 import {
@@ -510,7 +513,26 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
     return { ok: true, runnerId: cliId, executable: cliInfo.executable, error: '' };
   }
 
-  const packyCompliance = getPackyGroupCompliance(provider);
+  const isUnifiedPacky = isUnifiedPackyProvider(provider);
+  const slotTokenGroup = String(slot?.tokenGroup || '').trim().toLowerCase();
+  const effectivePackyGroup = isPackyCodeProvider(provider)
+    ? slotTokenGroup || String(provider.tokenGroup || '').trim().toLowerCase()
+    : '';
+  if (isUnifiedPacky && !effectivePackyGroup) {
+    return {
+      ok: false,
+      runnerId: 'auto',
+      executable: null,
+      error: 'PackyCode slot requires selecting a confirmed token group before running.',
+    };
+  }
+  const effectiveWireApi =
+    isUnifiedPacky && effectivePackyGroup
+      ? resolvePackyGroupWireApi(effectivePackyGroup)
+      : provider.wireApi;
+  const packyCompliance = getPackyGroupCompliance(provider, getEffectiveBaseUrl(provider), {
+    tokenGroupOverride: effectivePackyGroup,
+  });
 
   // 1b. PackyCode compliance guard (P0): restricted groups (`cc`, `codex`, `codex-sale`)
   //     strictly forbid third-party / direct HTTP clients to prevent PackyAPI environment-check bans.
@@ -536,7 +558,7 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
     return { ok: true, runnerId: reqCli, executable: cliInfo.executable, error: '' };
   }
 
-  if (provider.wireApi === 'gemini') {
+  if (effectiveWireApi === 'gemini') {
     if (stage === 'implement') {
       return {
         ok: false,
@@ -617,13 +639,15 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
   //    Note: Codex CLI v0.178+ strictly speaks OpenAI Responses API (`wire_api = "responses"`),
   //    so for non-OpenAI models configured on `wireApi === "chat"` during read-only planning,
   //    prefer direct HTTP (`chat/completions`) instead of failing on `/responses`.
-  const candidates = getPreferredCliCandidates(provider, slot?.model);
+  const effectiveProviderForCandidates =
+    effectiveWireApi !== provider.wireApi ? { ...provider, wireApi: effectiveWireApi } : provider;
+  const candidates = getPreferredCliCandidates(effectiveProviderForCandidates, slot?.model);
   const effModelLower = String(slot?.model || provider.defaultModel || '').toLowerCase();
   const isResponsesCompatibleModel = /^(?:gpt-|o[134](?:-|$)|codex)/iu.test(effModelLower);
   if (
     stage === 'implement' &&
     requested === 'auto' &&
-    provider.wireApi === 'chat' &&
+    effectiveWireApi === 'chat' &&
     candidates.length === 1 &&
     candidates[0] === 'codex' &&
     effModelLower &&
@@ -647,7 +671,7 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
   for (const cliId of candidates) {
     if (
       stage === 'plan' &&
-      provider.wireApi === 'chat' &&
+      effectiveWireApi === 'chat' &&
       cliId === 'codex' &&
       effModelLower &&
       !isResponsesCompatibleModel
@@ -683,6 +707,7 @@ export class ModelRouter {
     transientRetryBaseMs = 350,
     ensembleQuorumGraceMs = DEFAULT_ENSEMBLE_QUORUM_GRACE_MS,
     pluginVersion = '',
+    pollToolName = 'poll_scheduler_run',
   }) {
     this.store = store;
     this.cliManager = cliManager;
@@ -690,6 +715,7 @@ export class ModelRouter {
     this.opencodeEffortsCache = opencodeEffortsCache;
     this.logger = logger;
     this.pluginVersion = String(pluginVersion ?? '').trim().replace(/^v/iu, '').trim().slice(0, 32);
+    this.pollToolName = String(pollToolName || 'poll_scheduler_run').trim() || 'poll_scheduler_run';
     this.transientRetryBaseMs = Number.isFinite(Number(transientRetryBaseMs)) ? Number(transientRetryBaseMs) : 350;
     this.ensembleQuorumGraceMs =
       Number.isFinite(ensembleQuorumGraceMs) && ensembleQuorumGraceMs > 0
@@ -1134,8 +1160,8 @@ export class ModelRouter {
           activeRunIds,
           error:
             planMode === 'parallel'
-              ? `Reached max concurrent plan runs (${cap}: ${activeStageRuns.map((r) => r.id).join(', ')}). Poll with poll_scheduler_run or cancel an active run.`
-              : `Another task (${firstActive.id}, stage=${firstActive.stage}) is already running. Poll it with poll_scheduler_run or cancel it in the Runs tab.`,
+              ? `Reached max concurrent plan runs (${cap}: ${activeStageRuns.map((r) => r.id).join(', ')}). Poll with ${this.pollToolName} or cancel an active run.`
+              : `Another task (${firstActive.id}, stage=${firstActive.stage}) is already running. Poll it with ${this.pollToolName} or cancel it in the Runs tab.`,
           attempts: [],
         };
       }
@@ -1157,8 +1183,8 @@ export class ModelRouter {
           activeRunIds,
           error:
             implementMode === 'parallel'
-              ? `Reached max concurrent implement runs (${cap}: ${activeStageRuns.map((r) => r.id).join(', ')}). Poll with poll_scheduler_run or cancel an active run.`
-              : `Another task (${firstActive.id}, stage=${firstActive.stage}) is already running; concurrent Stage 3 runs are rejected while serial mode is active or when canonical targetFiles are missing. Poll it with poll_scheduler_run or cancel it in the Runs tab.`,
+              ? `Reached max concurrent implement runs (${cap}: ${activeStageRuns.map((r) => r.id).join(', ')}). Poll with ${this.pollToolName} or cancel an active run.`
+              : `Another task (${firstActive.id}, stage=${firstActive.stage}) is already running; concurrent Stage 3 runs are rejected while serial mode is active or when canonical targetFiles are missing. Poll it with ${this.pollToolName} or cancel it in the Runs tab.`,
           attempts: [],
         };
       }
@@ -1679,6 +1705,7 @@ export class ModelRouter {
     }
 
     // Build candidate key list
+    const slotTokenGroup = String(slot?.tokenGroup || '').trim().toLowerCase();
     const opencodeConfiguredCount =
       provider.cli === 'opencode'
         ? (Object.hasOwn(this.store.secrets.keys, slot.providerId) ? this.store.secrets.keys[slot.providerId] || [] : []).length
@@ -1690,7 +1717,7 @@ export class ModelRouter {
     const candidateKeys =
       provider.kind === 'payg'
         ? this.store
-            .selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false })
+            .selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false, tokenGroup: slotTokenGroup })
             .slice(0, failover.maxKeyRetriesPerProvider)
         : provider.cli === 'opencode'
           ? opencodeConfiguredCount > 0
@@ -1848,7 +1875,7 @@ export class ModelRouter {
           }
           effectivePrompt = prompt + buildHandoffPromptSection(failedAttemptsForHandoff, diffSnap);
         }
-        if (canonicalTargetFiles.length > 0) {
+        if (canonicalTargetFiles.length > 0 && !effectivePrompt.includes('## Allowed Target Files')) {
           const boundarySection = [
             '',
             '',
@@ -1868,6 +1895,7 @@ export class ModelRouter {
               (provider.cli === 'opencode' && dispatchKeys.some((k) => k !== null));
             const freshKeys = this.store.selectCandidateKeys(slot.providerId, Date.now(), {
               advanceCursor: true,
+              tokenGroup: String(slot?.tokenGroup || '').trim().toLowerCase(),
             });
             if (provider.kind === 'payg') {
               if (freshKeys.length > 0) {
@@ -1920,14 +1948,83 @@ export class ModelRouter {
         if (keyIndex > 0 && keyEntry) {
           const stillEligible = this.store.selectCandidateKeys(slot.providerId, Date.now(), {
             advanceCursor: false,
+            tokenGroup: String(slot?.tokenGroup || '').trim().toLowerCase(),
           });
           if (!stillEligible.some((k) => k && k.id === keyEntry.id)) {
             continue;
           }
         }
         const effModel = slot.model || provider.defaultModel;
-        const keyLabel = keyEntry ? `${keyEntry.label} (${maskKey(keyEntry.secret)})` : 'CLI Login';
         const primaryBaseUrl = getEffectiveBaseUrl(provider);
+        const slotEffectiveGroup = String(slot?.tokenGroup || provider.tokenGroup || '').trim().toLowerCase();
+        // Defense-in-depth key-level PackyCode anti-ban gate (protects custom cf.api.fan providers too)
+        if (keyEntry && isPackyCodeProvider(provider, primaryBaseUrl)) {
+          if (keyEntry.groupSource === 'inferred') {
+            const unconfirmedErr = 'PackyCode key group is unconfirmed (inferred); confirm it in Keys before dispatching.';
+            slotAttempts.push({
+              slotId: slot.id,
+              providerId: slot.providerId,
+              label: slot.label,
+              model: effModel,
+              runner: resolved.runnerId,
+              outcome: 'skipped',
+              failureKind: FAILURE_KINDS.CLIENT_ERROR,
+              durationMs: 0,
+              error: unconfirmedErr,
+            });
+            finalError = unconfirmedErr;
+            finalStatus = 'failed';
+            continue;
+          }
+          const keyGroups = getKeyEffectivePackyGroups(keyEntry);
+          const keyCompliance = getPackyGroupCompliance(provider, primaryBaseUrl, {
+            tokenGroupOverride: slotEffectiveGroup || keyGroups[0] || '',
+            autoGroups: keyEntry.autoGroups || null,
+            keyTokenGroups: keyGroups,
+            targetModel: effModel,
+          });
+          if (keyCompliance.restricted && resolved.runnerId !== keyCompliance.requiredCli) {
+            const restrictErr = keyCompliance.overlapRestrictedGroup
+              ? `PackyCode key also binds restricted group "${keyCompliance.overlapRestrictedGroup}" covering model "${effModel}"; requires official "${keyCompliance.requiredCli}" CLI (blocked on "${resolved.runnerId}").`
+              : `PackyCode "${keyCompliance.group}" key requires official "${keyCompliance.requiredCli}" CLI (blocked on "${resolved.runnerId}").`;
+            slotAttempts.push({
+              slotId: slot.id,
+              providerId: slot.providerId,
+              label: slot.label,
+              model: effModel,
+              runner: resolved.runnerId,
+              outcome: 'skipped',
+              failureKind: FAILURE_KINDS.CLIENT_ERROR,
+              durationMs: 0,
+              error: restrictErr,
+            });
+            finalError = restrictErr;
+            finalStatus = 'failed';
+            continue;
+          }
+          if (keyCompliance.group === 'auto' && keyCompliance.skipHttpProbe && resolved.runnerId === 'http') {
+            const autoErr = 'PackyCode "auto" key has unresolved auto_groups; bind System Access Token to sync console groups or use an official CLI runner (blocked on "http").';
+            slotAttempts.push({
+              slotId: slot.id,
+              providerId: slot.providerId,
+              label: slot.label,
+              model: effModel,
+              runner: resolved.runnerId,
+              outcome: 'skipped',
+              failureKind: FAILURE_KINDS.CLIENT_ERROR,
+              durationMs: 0,
+              error: autoErr,
+            });
+            finalError = autoErr;
+            finalStatus = 'failed';
+            continue;
+          }
+        }
+        const effectiveWireApi =
+          isUnifiedPackyProvider(provider) && slotEffectiveGroup
+            ? resolvePackyGroupWireApi(slotEffectiveGroup)
+            : provider.wireApi;
+        const keyLabel = keyEntry ? `${keyEntry.label} (${maskKey(keyEntry.secret)})` : 'CLI Login';
         let activeBaseUrl = primaryBaseUrl;
         let sameKeyPoolRetries = 0;
         let triedAlternateEndpoint = false;
@@ -1979,7 +2076,7 @@ export class ModelRouter {
               prompt: effectivePrompt,
               model: effModel,
               baseUrl: activeBaseUrl,
-              wireApi: provider.wireApi,
+              wireApi: effectiveWireApi,
               apiKey: keyEntry?.secret || '',
               workspacePath,
               dataDir: this.store.dataDir || '',
@@ -2687,7 +2784,13 @@ export class ModelRouter {
               continue;
             }
           }
-          const pairKey = `${slot.providerId}::${String(slot.model || provider?.defaultModel || '').trim().toLowerCase()}`;
+          const effPairGroup = isPackyCodeProvider(provider)
+            ? String(slot.tokenGroup || provider?.tokenGroup || '').trim().toLowerCase()
+            : '';
+          const effPairModel = String(slot.model || provider?.defaultModel || '').trim().toLowerCase();
+          const pairKey = effPairGroup
+            ? `${slot.providerId}::${effPairGroup}::${effPairModel}`
+            : `${slot.providerId}::${effPairModel}`;
           if (seenModelPairs.has(pairKey)) {
             remainingQueue.push({ idx: i, slot });
             continue;
@@ -2761,7 +2864,13 @@ export class ModelRouter {
               continue;
             }
           }
-          const pairKey = `${slot.providerId}::${String(slot.model || provider?.defaultModel || '').trim().toLowerCase()}`;
+          const effPairGroup = isPackyCodeProvider(provider)
+            ? String(slot.tokenGroup || provider?.tokenGroup || '').trim().toLowerCase()
+            : '';
+          const effPairModel = String(slot.model || provider?.defaultModel || '').trim().toLowerCase();
+          const pairKey = effPairGroup
+            ? `${slot.providerId}::${effPairGroup}::${effPairModel}`
+            : `${slot.providerId}::${effPairModel}`;
           if (cliSeenModelPairs.has(pairKey)) {
             remainingQueue.push({ idx: i, slot });
             continue;

@@ -173,11 +173,25 @@ export async function fetchOpencodeGoUsage({
       };
     }
     if (res.status === 429) {
+      let retryAfterMs = 0;
+      const rawRa = res.headers?.get?.('retry-after');
+      if (rawRa) {
+        const secs = Number(String(rawRa).trim());
+        if (Number.isFinite(secs) && secs > 0) {
+          retryAfterMs = Math.min(3600_000, Math.round(secs * 1000));
+        } else {
+          const parsedDate = Date.parse(String(rawRa).trim());
+          if (Number.isFinite(parsedDate)) {
+            retryAfterMs = Math.min(3600_000, Math.max(0, parsedDate - Date.now()));
+          }
+        }
+      }
       return {
         ok: false,
         status: 429,
         windows: [],
         errorCode: 'rate_limited',
+        ...(retryAfterMs > 0 ? { retryAfterMs } : {}),
         error: safeShortMessage(errDetail || 'HTTP 429: Rate limited', [token], 140),
         fetchedAt: new Date().toISOString(),
       };
@@ -268,6 +282,8 @@ export class OpencodeQuotaCache {
     this.onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
     this.cached = initialSnapshot && typeof initialSnapshot === 'object' ? initialSnapshot : null;
     this.cachedAt = this.cached?.fetchedAt ? Date.parse(this.cached.fetchedAt) || 0 : 0;
+    this.lastAttemptAtMs = this.cachedAt;
+    this.lastErrorCode = '';
     this.nextRetryAtMs = 0;
     this.inFlight = null;
     this._generation = 0;
@@ -290,6 +306,8 @@ export class OpencodeQuotaCache {
     this._generation++;
     this.cached = null;
     this.cachedAt = 0;
+    this.lastAttemptAtMs = 0;
+    this.lastErrorCode = '';
     this.nextRetryAtMs = 0;
     this.inFlight = null;
     this._notifyUpdate(null);
@@ -301,8 +319,19 @@ export class OpencodeQuotaCache {
     const now = hasExplicitNow ? options.now : Date.now();
     if (this.cached) {
       const ageMs = now - this.cachedAt;
+      const attemptAgeMs = this.lastAttemptAtMs > 0 ? now - this.lastAttemptAtMs : ageMs;
       const inErrorBackoff = this.nextRetryAtMs > 0 && now < this.nextRetryAtMs;
-      if (forceRefresh && ageMs >= 0 && ageMs < MANUAL_OPENCODE_BURST_GUARD_SEC * 1000 && this.cached.ok) {
+      const isRateLimitedBackoff =
+        inErrorBackoff && (this.lastErrorCode === 'rate_limited' || this.cached.errorCode === 'rate_limited');
+      if (forceRefresh && isRateLimitedBackoff) {
+        return this.cached;
+      }
+      if (
+        forceRefresh &&
+        attemptAgeMs >= 0 &&
+        attemptAgeMs < MANUAL_OPENCODE_BURST_GUARD_SEC * 1000 &&
+        (this.cached.ok || this.cached.errorCode === 'rate_limited' || inErrorBackoff)
+      ) {
         return this.cached;
       }
       const effectiveTtlMs = (this.cached.ok ? ttlSec : Math.min(ttlSec, 20)) * 1000;
@@ -321,22 +350,34 @@ export class OpencodeQuotaCache {
         const res = await this.fetcher();
         if (gen !== this._generation) return this.cached;
         const doneAt = hasExplicitNow ? now : Date.now();
+        this.lastAttemptAtMs = doneAt;
         if (res && typeof res === 'object') {
+          const isRateLimited = !res.ok && (res.status === 429 || res.errorCode === 'rate_limited');
+          const backoffMs = isRateLimited
+            ? Math.max(60_000, Number(res.retryAfterMs) || 0)
+            : Math.min(ttlSec, 20) * 1000;
           if (res.ok || res.errorCode === 'no_key' || res.errorCode === 'auth_failed' || res.errorCode === 'no_subscription' || !this.cached?.ok) {
             this.cached = {
               ...res,
               fetchedAt: res.fetchedAt || new Date(doneAt).toISOString(),
             };
             this.cachedAt = doneAt;
-            this.nextRetryAtMs = 0;
+            if (res.ok || res.errorCode === 'no_key') {
+              this.nextRetryAtMs = 0;
+              this.lastErrorCode = '';
+            } else {
+              this.nextRetryAtMs = doneAt + backoffMs;
+              this.lastErrorCode = String(res.errorCode || '');
+            }
             this._notifyUpdate(this.cached);
           } else {
-            // Transient network/5xx error: preserve last-known-good windows & true cachedAt timestamp
+            // Transient network/429/5xx error: preserve last-known-good windows & true cachedAt timestamp
             this.cached = {
               ...this.cached,
               lastError: res.error || '',
             };
-            this.nextRetryAtMs = doneAt + Math.min(ttlSec, 20) * 1000;
+            this.nextRetryAtMs = doneAt + backoffMs;
+            this.lastErrorCode = String(res.errorCode || '');
           }
         }
         return this.cached;

@@ -2,7 +2,12 @@
  * Official Claude Code CLI (`claude -p`) adapter for pay-as-you-go API keys.
  */
 
+import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import { normalizeBaseUrl } from '../catalog.mjs';
+import { isPackyCodeProvider } from '../packycode.mjs';
 import { redactSecrets } from '../redactor.mjs';
 import {
   buildIsolatedRunnerEnv,
@@ -309,6 +314,39 @@ export function parseClaudeOutput(stdout) {
   return { parsed, isError, isResultError, assistantError, output, usage };
 }
 
+function resolveClaudeScratchBaseDataDir(dataDir) {
+  if (dataDir) return dataDir;
+  if (process.env.MODEL_SCHEDULER_DATA_DIR) return process.env.MODEL_SCHEDULER_DATA_DIR;
+  if (process.env.PLUGIN_DATA) return process.env.PLUGIN_DATA;
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+}
+
+export async function sweepStaleClaudeTmp(dataDir, maxAgeMs = 24 * 60 * 60 * 1000) {
+  const baseDataDir = resolveClaudeScratchBaseDataDir(dataDir);
+  const claudeScratchBase = join(baseDataDir, '.claude-tmp');
+  try {
+    const entries = await readdir(claudeScratchBase);
+    const now = Date.now();
+    await Promise.all(
+      entries
+        .filter((name) => name.startsWith('run-'))
+        .map(async (name) => {
+          const full = join(claudeScratchBase, name);
+          try {
+            const st = await stat(full);
+            if (now - st.mtimeMs > maxAgeMs) {
+              await rm(full, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+            }
+          } catch {
+            // ignore
+          }
+        }),
+    );
+  } catch {
+    // scratch dir does not exist yet
+  }
+}
+
 export async function runClaudeTask({
   executable,
   prompt,
@@ -316,6 +354,7 @@ export async function runClaudeTask({
   baseUrl,
   apiKey,
   workspacePath,
+  dataDir = '',
   stage,
   effort = '',
   disableGitInstructions = true,
@@ -327,6 +366,23 @@ export async function runClaudeTask({
   // Claude Code CLI always appends `/v1/messages` to ANTHROPIC_BASE_URL, so strip a trailing `/v1`
   // to avoid `/v1/v1/messages` 404s on relays or official endpoints.
   const rawBaseUrl = String(baseUrl ?? '').trim();
+  const cleanApiKey = String(apiKey ?? '').trim();
+  if (rawBaseUrl && !cleanApiKey) {
+    return {
+      ok: false,
+      output: '',
+      error: 'API Key is missing.',
+      status: 401,
+      exitCode: 401,
+      code: null,
+      stderr: '401 API Key is missing.',
+      stdout: '',
+      timedOut: false,
+      timeoutReason: '',
+      aborted: false,
+      durationMs: 0,
+    };
+  }
   const rawNormalized = rawBaseUrl ? normalizeBaseUrl(rawBaseUrl, 'claude') : '';
   if (rawBaseUrl && !rawNormalized) {
     return {
@@ -361,10 +417,9 @@ export async function runClaudeTask({
     }
   }
   const isCustomRelay = Boolean(normalizedUrl && !isOfficialAnthropic);
+  const isPackyRelay = Boolean(isCustomRelay && cleanApiKey && isPackyCodeProvider({ baseUrl: normalizedUrl }, normalizedUrl));
 
   const envOverrides = {
-    // `--bare` mode strictly authenticates via ANTHROPIC_API_KEY (never reads keychain/OAuth)
-    ANTHROPIC_API_KEY: apiKey,
     MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
     // Prevent background updater, telemetry, and nonessential network traffic in headless runs
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -401,50 +456,100 @@ export async function runClaudeTask({
     envOverrides.CLAUDE_CODE_SUBAGENT_MODEL = trimmedModel;
   }
 
-  const env = buildIsolatedRunnerEnv(envOverrides);
+  const buildArgs = ({ useBare }) => {
+    const cliArgs = [
+      '-p',
+      ...(useBare ? ['--bare'] : ['--setting-sources', '']),
+      '--no-session-persistence',
+      '--strict-mcp-config',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--permission-mode',
+      'dontAsk',
+    ];
+    if (trimmedModel) {
+      cliArgs.push('--model', trimmedModel);
+    }
+    const normEffort = String(effort ?? '').trim().toLowerCase();
+    if (normEffort && normEffort !== 'none') {
+      // Claude Code CLI `--effort` supports low/medium/high/xhigh/max (omit `none` to avoid CLI rejection)
+      cliArgs.push('--effort', normEffort);
+    }
+    if (stage === 'plan') {
+      cliArgs.push('--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep');
+    } else {
+      cliArgs.push('--allowedTools', 'Read,Edit,Write,Glob,Grep,Bash');
+    }
+    return cliArgs;
+  };
 
-  // --bare skips user hooks/plugins/keychain (strictly uses ANTHROPIC_API_KEY),
-  // --no-session-persistence avoids writing one-shot headless sessions to ~/.claude/projects/,
-  // --permission-mode dontAsk guarantees headless runs never block on interactive prompts,
-  // --strict-mcp-config avoids loading unrelated user MCP servers.
-  const args = [
-    '-p',
-    '--bare',
-    '--no-session-persistence',
-    '--strict-mcp-config',
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--permission-mode',
-    'dontAsk',
-  ];
-  if (trimmedModel) {
-    args.push('--model', trimmedModel);
-  }
-  const normEffort = String(effort ?? '').trim().toLowerCase();
-  if (normEffort && normEffort !== 'none') {
-    // Claude Code CLI `--effort` supports low/medium/high/xhigh/max (omit `none` to avoid CLI rejection)
-    args.push('--effort', normEffort);
-  }
-  if (stage === 'plan') {
-    args.push('--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep');
-  } else {
-    args.push('--allowedTools', 'Read,Edit,Write,Glob,Grep,Bash');
-  }
-
-  const allSecrets = [...(Array.isArray(secrets) ? secrets : []), apiKey].filter(Boolean);
+  let tempClaudeDir = null;
+  const allSecrets = [...(Array.isArray(secrets) ? secrets : []), cleanApiKey].filter(Boolean);
   const { timeoutMs, idleTimeoutMs } = resolveChildTimeoutBudget({ timeoutSec, stage, streaming: true });
-  const res = await runChildProcess({
-    executable,
-    args,
-    cwd: workspacePath || process.cwd(),
-    env,
-    stdinText: prompt,
-    timeoutMs,
-    idleTimeoutMs,
-    signal,
-    secrets: allSecrets,
-  });
+  let res;
+  try {
+    let useBare = !isPackyRelay;
+    if (isPackyRelay) {
+      // PackyCode `cc` group inspects authentic Claude Code attribution headers and system prompt
+      // and expects `ANTHROPIC_AUTH_TOKEN` (Authorization: Bearer). Avoid `--bare` (which forces
+      // CLAUDE_CODE_SIMPLE=1 and strips attribution), while isolating user config/keychain via an
+      // ephemeral `0700` `CLAUDE_CONFIG_DIR` + `--setting-sources ""`.
+      const baseDataDir = resolveClaudeScratchBaseDataDir(dataDir);
+      const claudeScratchBase = join(baseDataDir, '.claude-tmp');
+      await mkdir(claudeScratchBase, { recursive: true, mode: 0o700 });
+      tempClaudeDir = await mkdtemp(join(claudeScratchBase, 'run-'));
+      envOverrides.CLAUDE_CONFIG_DIR = tempClaudeDir;
+      envOverrides.ANTHROPIC_AUTH_TOKEN = cleanApiKey;
+    } else {
+      // `--bare` mode strictly authenticates via ANTHROPIC_API_KEY (never reads keychain/OAuth)
+      envOverrides.ANTHROPIC_API_KEY = cleanApiKey || apiKey;
+    }
+
+    let env = buildIsolatedRunnerEnv(envOverrides);
+    res = await runChildProcess({
+      executable,
+      args: buildArgs({ useBare }),
+      cwd: workspacePath || process.cwd(),
+      env,
+      stdinText: prompt,
+      timeoutMs,
+      idleTimeoutMs,
+      signal,
+      secrets: allSecrets,
+    });
+
+    // Backward-compatibility fallback if an older Claude CLI rejects `--setting-sources`
+    if (
+      isPackyRelay &&
+      !res.ok &&
+      !res.timedOut &&
+      !res.aborted &&
+      /(?:unknown|unrecognized)\s+(?:option|flag)[^\n]*setting-sources/iu.test(`${res.stderr || ''}\n${res.error || ''}`)
+    ) {
+      useBare = true;
+      delete envOverrides.ANTHROPIC_AUTH_TOKEN;
+      envOverrides.ANTHROPIC_API_KEY = cleanApiKey;
+      env = buildIsolatedRunnerEnv(envOverrides);
+      const prevDur = res.durationMs || 0;
+      res = await runChildProcess({
+        executable,
+        args: buildArgs({ useBare }),
+        cwd: workspacePath || process.cwd(),
+        env,
+        stdinText: prompt,
+        timeoutMs,
+        idleTimeoutMs,
+        signal,
+        secrets: allSecrets,
+      });
+      res = { ...res, durationMs: prevDur + (res.durationMs || 0) };
+    }
+  } finally {
+    if (tempClaudeDir) {
+      await rm(tempClaudeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
+    }
+  }
 
   const trimmedOut = res.stdout.trim();
   const { parsed, isError, isResultError, assistantError, output: rawOutput, usage } = parseClaudeOutput(res.stdout);

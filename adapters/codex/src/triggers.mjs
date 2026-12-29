@@ -9,14 +9,17 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { sliceUtf16Safe } from '#core/redactor.mjs';
+import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
 import {
   DEFAULT_TRIGGER_ID,
   DEFAULT_TRIGGER_PHRASE,
   MAX_SKILL_DESCRIPTION_LENGTH,
   MAX_TRIGGER_COUNT,
   MAX_TRIGGER_LENGTH,
+  buildColabPresetsBlock,
+  buildWorkflowSkillBody,
   createDefaultTriggers,
-  getEnabledColabPresets,
   measureSkillDescriptionLength,
   normalizeTriggers,
   validateTriggerPhrase,
@@ -73,10 +76,9 @@ export function buildSkillDescription(triggers, triggerMode = 'keywords') {
   return formatSkillDescriptionFromPhrases(fitted);
 }
 
-export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '' } = {}) {
+export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '', createRuntimeScript = '' } = {}) {
   const triggerMode = config?.triggerMode === 'global' ? 'global' : 'keywords';
   const phrases = getActiveTriggerPhrases(config?.triggers);
-  const presets = getEnabledColabPresets(config);
   const desc = buildSkillDescription(config?.triggers, triggerMode);
   const lines = [
     '---',
@@ -88,60 +90,106 @@ export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '' 
     '',
     'Invoke explicitly with `$tri-model-workflow` or via the enabled trigger phrases.',
     '',
-    '1. **Stage 1 (Overall Plan)**: Understand the task, inspect the codebase, define scope and acceptance criteria.',
-    '2. **Stage 2 (Detail Plan)**: Call `run_detail_plan` (read-only). Supports `serial`, `parallel`, `race`, and `ensemble` modes.',
-    '3. **Stage 3 (Implementation)**: Call `run_code_implement` (workspace-write). Keep `targetFiles` disjoint when running in parallel.',
-    '4. **Stage 4 (Independent Review)**: Inspect `git diff`, re-run build/tests independently, and verify all requirements.',
+    buildWorkflowSkillBody({
+      planTool: 'run_detail_plan',
+      implTool: 'run_code_implement',
+      pollTool: 'poll_scheduler_run',
+      summaryTool: 'get_routing_summary',
+    }),
     '',
-    'For long tasks returning `status: "running"` with a `runId`, call `poll_scheduler_run` until finished.',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
-  if (presets.length > 0) {
-    lines.push('', '## Active Google Colab Quick Presets');
-    for (const preset of presets) {
-      const kws = Array.isArray(preset.keywords) ? preset.keywords.join(', ') : '';
-      lines.push(`- **${preset.name}** (${preset.accelerator || 'CPU'}): ${kws || preset.id}`);
-    }
-    if (config?.colabMonitor?.driveDirectUpload?.enabled === true && driveUploadScript) {
-      lines.push(
-        '',
-        `Direct Drive upload helper: \`node ${JSON.stringify(driveUploadScript)} --session <name> --remote-path <path>\``,
-      );
-    }
-  }
+  const stage1Block = buildStage1PromptBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    planToolName: 'run_detail_plan',
+  });
+  if (stage1Block) lines.push('', stage1Block);
+  const presetsBlock = buildColabPresetsBlock(config, {
+    createScript: createRuntimeScript,
+    uploadScript: driveUploadScript,
+  });
+  if (presetsBlock) lines.push('', presetsBlock);
   lines.push('');
   return lines.join('\n');
 }
 
-export function buildSessionHookContext(config = {}, { driveUploadScript = '' } = {}) {
+function fitStage1BlockToBudget(stage1Block, budget) {
+  if (!stage1Block || budget <= 0) return '';
+  if (stage1Block.length <= budget) return stage1Block;
+  const openMatch = stage1Block.match(/^[\s\S]*?<(stage1_req_[a-f0-9]+)>\n/u);
+  const closeMatch = stage1Block.match(/\n<\/(stage1_req_[a-f0-9]+)>\s*$/u);
+  if (!openMatch || !closeMatch || openMatch[1] !== closeMatch[1]) {
+    return '';
+  }
+  const suffix = `\n...</${closeMatch[1]}>`;
+  const avail = budget - suffix.length;
+  if (avail < openMatch[0].length + 1) return '';
+  return `${sliceUtf16Safe(stage1Block, avail)}${suffix}`;
+}
+
+export function buildSessionHookContext(config = {}, { driveUploadScript = '', createRuntimeScript = '' } = {}) {
+  const MAX_LEN = 2850;
   const triggerMode = config?.triggerMode === 'global' ? 'global' : 'keywords';
-  const presets = getEnabledColabPresets(config);
-  const lines = [];
+  const sections = [];
   if (triggerMode === 'global') {
-    lines.push(
-      '[Model Scheduler: Global Mode Active]',
-      'For substantive coding, refactoring, debugging, or codebase analysis tasks, delegate Stage 2 to `run_detail_plan` and Stage 3 to `run_code_implement` before final verification. Skip simple Q&A, pure prose docs (.md/.mdx/.txt), console requests, or explicit user opt-outs.',
+    sections.push(
+      [
+        '[Model Scheduler: Global Mode Active]',
+        'For substantive coding, refactoring, debugging, or codebase analysis tasks, delegate Stage 2 to `run_detail_plan` and Stage 3 to `run_code_implement` before final verification. Never bypass Stage 2/3 with direct source edits (including self-edits). Read-only analysis/review tasks stop after `run_detail_plan` without calling `run_code_implement`. Skip simple Q&A, pure prose docs (.md/.mdx/.txt), console requests, or explicit user opt-outs.',
+      ].join('\n'),
     );
   } else if (hasCustomTriggers(config?.triggers, triggerMode)) {
     const phrases = getActiveTriggerPhrases(config?.triggers);
-    lines.push(
-      '[Model Scheduler: Active Triggers]',
-      `Trigger phrases: ${phrases.map((p) => JSON.stringify(p)).join(', ')}.`,
+    sections.push(
+      [
+        '[Model Scheduler: Active Triggers]',
+        `Trigger phrases: ${phrases.map((p) => JSON.stringify(p)).join(', ')}.`,
+      ].join('\n'),
     );
   }
-  if (presets.length > 0) {
-    lines.push('[Colab Quick Presets]');
-    for (const p of presets.slice(0, 8)) {
-      const kws = Array.isArray(p.keywords) ? p.keywords.slice(0, 4).join(', ') : '';
-      lines.push(`- ${p.name} (${p.accelerator || 'CPU'}): ${kws || p.id}`);
-    }
-    if (config?.colabMonitor?.driveDirectUpload?.enabled === true && driveUploadScript) {
-      lines.push(`Drive upload: node ${JSON.stringify(driveUploadScript)} --session <name> --remote-path <path>`);
+  const presetsBlock = buildColabPresetsBlock(config, {
+    createScript: createRuntimeScript,
+    uploadScript: driveUploadScript,
+    compact: true,
+  });
+  const stage1Block = buildStage1PromptBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    planToolName: 'run_detail_plan',
+  });
+
+  const head = sections.join('\n').trim();
+  const parts = [];
+  if (head) parts.push(head);
+
+  if (presetsBlock) {
+    const used = parts.join('\n').length + (parts.length > 0 ? 1 : 0);
+    const reserveForStage1 = stage1Block ? Math.min(stage1Block.length + 1, 900) : 0;
+    const presetBudget = Math.max(0, MAX_LEN - used - reserveForStage1);
+    if (presetsBlock.length <= presetBudget) {
+      parts.push(presetsBlock);
+    } else if (presetBudget > 160) {
+      // Keep header + opening tag + closing tag + compliance rules intact when compacting presets.
+      // Never raw-slice past </colab_presets_...> or drop safety/billing rules.
+      const openMatch = presetsBlock.match(/^[\s\S]*?<(colab_presets_[a-f0-9]+)>\n/u);
+      const closeIdx = openMatch ? presetsBlock.lastIndexOf(`\n</${openMatch[1]}>`) : -1;
+      const headerEnd = openMatch ? openMatch[0].length : -1;
+      const tail = closeIdx !== -1 ? presetsBlock.slice(closeIdx) : '';
+      const headAvail = presetBudget - tail.length - 3;
+      if (openMatch && closeIdx > headerEnd && headAvail >= headerEnd + 20) {
+        parts.push(`${sliceUtf16Safe(presetsBlock.slice(0, closeIdx), headAvail)}...${tail}`);
+      }
     }
   }
-  const text = lines.join('\n').trim();
-  return text.length > 1400 ? `${text.slice(0, 1397)}...` : text;
+
+  if (stage1Block) {
+    const used = parts.join('\n').length + (parts.length > 0 ? 1 : 0);
+    const fitted = fitStage1BlockToBudget(stage1Block, MAX_LEN - used);
+    if (fitted) parts.push(fitted);
+  }
+
+  const text = parts.join('\n').trim();
+  return text.length > MAX_LEN ? `${sliceUtf16Safe(text, MAX_LEN - 3)}...` : text;
 }
 
 async function renameWithWindowsRetry(src, dest, retries = 3) {
@@ -169,6 +217,7 @@ export async function syncSkillTriggersIfWritable(pluginRoot, config = {}) {
     const dirPath = dirname(skillPath);
     const content = buildWorkflowSkillContent(config, {
       driveUploadScript: join(pluginRoot, 'scripts', 'colab-drive-upload.mjs'),
+      createRuntimeScript: join(pluginRoot, 'scripts', 'colab-create-runtime.mjs'),
     });
     const tmpPath = `${skillPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
     try {

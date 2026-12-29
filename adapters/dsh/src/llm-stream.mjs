@@ -11,7 +11,12 @@
 
 import { normalizeBaseUrl } from '#core/catalog.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
-import { applyThinkingParams, resolveGeminiFallbackBaseUrl } from '#core/runners/http-runner.mjs';
+import {
+  applyThinkingParams,
+  isThinkingParamRejection,
+  resolveGeminiFallbackBaseUrl,
+  stripThinkingParams,
+} from '#core/runners/http-runner.mjs';
 import { parseSafeHttpUrl } from '#core/store.mjs';
 
 const RFC_PRODUCT_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\/[!#$%&'*+.^_`|~0-9A-Za-z-]+)?$/u;
@@ -19,6 +24,7 @@ const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 8192;
 const MAX_ERROR_BODY_BYTES = 128 * 1024;
 const STREAM_IDLE_TIMEOUT_MS = 120_000;
+const MAX_STREAM_WALL_TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
  * Build DSH attribution headers matching `@deepseek-ai/dsh-llm/attribution`.
@@ -134,7 +140,7 @@ export function createWireStreamError(message, { status, code = 'PROVIDER_ERROR'
  * Parse SSE `data:` payloads from a Web `ReadableStream<Uint8Array>`.
  * Handles `\r\n`, multi-line `data:` fields, comments, and `[DONE]`.
  */
-export async function* parseSseLines(stream, signal) {
+export async function* parseSseLines(stream, signal, { onActivity = null } = {}) {
   if (!stream || typeof stream.getReader !== 'function') return;
   const reader = stream.getReader();
   const decoder = new TextDecoder('utf-8');
@@ -176,6 +182,9 @@ export async function* parseSseLines(stream, signal) {
       if (done) {
         streamDone = true;
         break;
+      }
+      if (value && value.byteLength > 0) {
+        onActivity?.();
       }
       buffer += decoder.decode(value, { stream: true });
       while (true) {
@@ -223,12 +232,21 @@ export async function* parseSseLines(stream, signal) {
 
 // ---- Request Builders ----
 
-function projectChatMessages(options) {
+function projectChatMessages(options, { preserveReasoningOnToolCalls = false, host = '' } = {}) {
   const out = [];
   if (typeof options.system === 'string' && options.system.trim()) {
     out.push({ role: 'system', content: options.system });
   }
-  for (const msg of options.messages || []) {
+  const rawMessages = Array.isArray(options.messages) ? options.messages : [];
+  let lastUserIdx = -1;
+  for (let i = rawMessages.length - 1; i >= 0; i -= 1) {
+    if (rawMessages[i]?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  for (let i = 0; i < rawMessages.length; i += 1) {
+    const msg = rawMessages[i];
     if (!msg || typeof msg !== 'object') continue;
     const role = msg.role;
     if (role === 'system' || role === 'developer') {
@@ -240,9 +258,11 @@ function projectChatMessages(options) {
     } else if (role === 'assistant') {
       const blocks = extractBlocks(msg.content);
       const textParts = [];
+      const reasoningParts = [];
       const toolCalls = [];
       for (const b of blocks) {
         if (b.type === 'text' && typeof b.text === 'string') textParts.push(b.text);
+        else if (b.type === 'reasoning' && typeof b.text === 'string' && b.text) reasoningParts.push(b.text);
         else if (b.type === 'tool-call' && b.id && b.name) {
           toolCalls.push({
             id: String(b.id),
@@ -256,6 +276,9 @@ function projectChatMessages(options) {
       }
       const entry = { role: 'assistant', content: textParts.length > 0 ? textParts.join('') : null };
       if (toolCalls.length > 0) entry.tool_calls = toolCalls;
+      if (preserveReasoningOnToolCalls && i > lastUserIdx && toolCalls.length > 0 && (reasoningParts.length > 0 || host === 'api.deepseek.com')) {
+        entry.reasoning_content = reasoningParts.join('');
+      }
       out.push(entry);
     } else if (role === 'tool') {
       const text = extractPlainText(msg.content);
@@ -278,9 +301,20 @@ export function buildChatStreamRequest({ baseUrl, apiKey, model, options = {}, e
   if (!parseSafeHttpUrl(url)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
   }
+  let host = '';
+  try {
+    host = new URL(normalized).hostname.toLowerCase();
+  } catch {
+    host = '';
+  }
+  const normEffort = String(effort ?? '').trim().toLowerCase();
+  const preserveReasoningOnToolCalls =
+    host === 'api.deepseek.com' ||
+    /deepseek|reasoner|kimi|moonshot|glm|minimax/iu.test(String(model || '')) ||
+    Boolean(normEffort && normEffort !== 'none');
   const body = {
     model,
-    messages: projectChatMessages(options),
+    messages: projectChatMessages(options, { preserveReasoningOnToolCalls, host }),
     stream: true,
     stream_options: { include_usage: true },
   };
@@ -301,16 +335,23 @@ export function buildChatStreamRequest({ baseUrl, apiKey, model, options = {}, e
     body.max_tokens = Math.round(options.maxTokens);
   }
   if (Array.isArray(options.stop) && options.stop.length > 0) body.stop = options.stop;
+  const originalMaxTokens = body.max_tokens;
+  let appliedThinkingParams = false;
   if (effort) {
-    applyThinkingParams(body, { wireApi: 'chat', normalizedBaseUrl: normalized, model, effort });
+    ({ appliedThinkingParams } = applyThinkingParams(body, { wireApi: 'chat', normalizedBaseUrl: normalized, model, effort }));
   }
+  const raisedMaxTokens = Boolean(
+    appliedThinkingParams &&
+      typeof body.max_tokens === 'number' &&
+      (originalMaxTokens === undefined || body.max_tokens > originalMaxTokens),
+  );
   const headers = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
     ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
   };
-  return { url, headers, body };
+  return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
 }
 
 function projectResponsesInput(options) {
@@ -387,16 +428,39 @@ export function buildResponsesStreamRequest({ baseUrl, apiKey, model, options = 
   if (typeof options.maxTokens === 'number' && Number.isFinite(options.maxTokens) && options.maxTokens > 0) {
     body.max_output_tokens = Math.round(options.maxTokens);
   }
+  const originalMaxTokens = body.max_tokens;
+  let appliedThinkingParams = false;
   if (effort) {
-    applyThinkingParams(body, { wireApi: 'responses', normalizedBaseUrl: normalized, model, effort });
+    ({ appliedThinkingParams } = applyThinkingParams(body, { wireApi: 'responses', normalizedBaseUrl: normalized, model, effort }));
   }
+  const raisedMaxTokens = Boolean(
+    appliedThinkingParams &&
+      typeof body.max_tokens === 'number' &&
+      (originalMaxTokens === undefined || body.max_tokens > originalMaxTokens),
+  );
   const headers = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
     ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
   };
-  return { url, headers, body };
+  return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
+}
+
+const MAX_ANTHROPIC_THINKING_LRU = 256;
+const anthropicThinkingByToolCallId = new Map();
+
+function rememberAnthropicThinking(toolCallIds, thinkingBlocks) {
+  if (!Array.isArray(toolCallIds) || !Array.isArray(thinkingBlocks) || thinkingBlocks.length === 0) return;
+  for (const id of toolCallIds) {
+    if (!id) continue;
+    anthropicThinkingByToolCallId.delete(id);
+    anthropicThinkingByToolCallId.set(id, thinkingBlocks);
+  }
+  while (anthropicThinkingByToolCallId.size > MAX_ANTHROPIC_THINKING_LRU) {
+    const oldest = anthropicThinkingByToolCallId.keys().next().value;
+    anthropicThinkingByToolCallId.delete(oldest);
+  }
 }
 
 function projectAnthropicMessages(options) {
@@ -404,6 +468,15 @@ function projectAnthropicMessages(options) {
   if (typeof options.system === 'string' && options.system.trim()) {
     systemParts.push(options.system.trim());
   }
+  const rawMessages = Array.isArray(options.messages) ? options.messages : [];
+  let lastUserIdx = -1;
+  for (let i = rawMessages.length - 1; i >= 0; i -= 1) {
+    if (rawMessages[i]?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  let missingSignatureOnTurnToolUse = false;
   const messages = [];
   const pushMessage = (role, blocks) => {
     if (blocks.length === 0) return;
@@ -414,7 +487,8 @@ function projectAnthropicMessages(options) {
       messages.push({ role, content: blocks });
     }
   };
-  for (const msg of options.messages || []) {
+  for (let i = 0; i < rawMessages.length; i += 1) {
+    const msg = rawMessages[i];
     if (!msg || typeof msg !== 'object') continue;
     if (msg.role === 'system' || msg.role === 'developer') {
       const text = extractPlainText(msg.content);
@@ -424,16 +498,30 @@ function projectAnthropicMessages(options) {
       if (text) pushMessage('user', [{ type: 'text', text }]);
     } else if (msg.role === 'assistant') {
       const blocks = [];
+      const toolIds = [];
+      let cachedThinking = null;
       for (const b of extractBlocks(msg.content)) {
         if (b.type === 'text' && typeof b.text === 'string' && b.text) {
           blocks.push({ type: 'text', text: b.text });
         } else if (b.type === 'tool-call' && b.id && b.name) {
+          const id = String(b.id);
+          toolIds.push(id);
+          if (!cachedThinking && anthropicThinkingByToolCallId.has(id)) {
+            cachedThinking = anthropicThinkingByToolCallId.get(id);
+          }
           blocks.push({
             type: 'tool_use',
-            id: String(b.id),
+            id,
             name: String(b.name),
             input: safeParseJsonObject(b.arguments),
           });
+        }
+      }
+      if (toolIds.length > 0 && i > lastUserIdx) {
+        if (cachedThinking && cachedThinking.length > 0) {
+          blocks.unshift(...cachedThinking);
+        } else {
+          missingSignatureOnTurnToolUse = true;
         }
       }
       pushMessage('assistant', blocks);
@@ -448,7 +536,7 @@ function projectAnthropicMessages(options) {
       ]);
     }
   }
-  return { system: systemParts.join('\n\n'), messages };
+  return { system: systemParts.join('\n\n'), messages, missingSignatureOnTurnToolUse };
 }
 
 export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
@@ -461,7 +549,7 @@ export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = 
   if (!parseSafeHttpUrl(url)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
   }
-  const { system, messages } = projectAnthropicMessages(options);
+  const { system, messages, missingSignatureOnTurnToolUse } = projectAnthropicMessages(options);
   const body = {
     model,
     messages,
@@ -483,17 +571,61 @@ export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = 
     body.temperature = options.temperature;
   }
   if (Array.isArray(options.stop) && options.stop.length > 0) body.stop_sequences = options.stop;
-  if (effort) {
-    applyThinkingParams(body, { wireApi: 'anthropic', normalizedBaseUrl: cleanRoot, model, effort });
+  const originalMaxTokens = body.max_tokens;
+  let appliedThinkingParams = false;
+  if (effort && !(missingSignatureOnTurnToolUse && String(effort).trim().toLowerCase() !== 'none')) {
+    ({ appliedThinkingParams } = applyThinkingParams(body, { wireApi: 'anthropic', normalizedBaseUrl: cleanRoot, model, effort }));
   }
+  if (body.thinking && body.thinking.type !== 'disabled' && body.temperature !== undefined && body.temperature !== 1) {
+    delete body.temperature;
+  }
+  const raisedMaxTokens = Boolean(
+    appliedThinkingParams &&
+      typeof body.max_tokens === 'number' &&
+      (originalMaxTokens === undefined || body.max_tokens > originalMaxTokens),
+  );
+  let anthropicHost = '';
+  try {
+    anthropicHost = new URL(cleanRoot).hostname.toLowerCase();
+  } catch {
+    anthropicHost = '';
+  }
+  const authHeaders = !apiKey
+    ? {}
+    : anthropicHost === 'api.anthropic.com'
+      ? { 'x-api-key': apiKey }
+      : { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}` };
   const headers = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
     'anthropic-version': DEFAULT_ANTHROPIC_VERSION,
     ...attributionHeaders,
-    ...(apiKey ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}` } : {}),
+    ...authHeaders,
   };
-  return { url, headers, body };
+  return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
+}
+
+const MAX_GEMINI_THOUGHT_SIG_LRU = 256;
+const geminiThoughtSignatureByToolCallId = new Map();
+
+function rememberGeminiThoughtSignature(id, sig) {
+  if (!id || !sig) return;
+  geminiThoughtSignatureByToolCallId.delete(id);
+  geminiThoughtSignatureByToolCallId.set(id, sig);
+  while (geminiThoughtSignatureByToolCallId.size > MAX_GEMINI_THOUGHT_SIG_LRU) {
+    const oldest = geminiThoughtSignatureByToolCallId.keys().next().value;
+    geminiThoughtSignatureByToolCallId.delete(oldest);
+  }
+}
+
+function getGeminiThoughtSignature(id) {
+  if (!id) return '';
+  const sig = geminiThoughtSignatureByToolCallId.get(id) || '';
+  if (sig) {
+    geminiThoughtSignatureByToolCallId.delete(id);
+    geminiThoughtSignatureByToolCallId.set(id, sig);
+  }
+  return sig;
 }
 
 function projectGeminiContents(options) {
@@ -526,12 +658,15 @@ function projectGeminiContents(options) {
         if (b.type === 'text' && typeof b.text === 'string' && b.text) {
           parts.push({ text: b.text });
         } else if (b.type === 'tool-call' && b.name) {
-          if (b.id) toolNameByCallId.set(String(b.id), String(b.name));
+          const callId = b.id ? String(b.id) : '';
+          if (callId) toolNameByCallId.set(callId, String(b.name));
+          const thoughtSignature = callId ? getGeminiThoughtSignature(callId) : '';
           parts.push({
             functionCall: {
               name: String(b.name),
               args: safeParseJsonObject(b.arguments),
             },
+            ...(thoughtSignature ? { thoughtSignature } : {}),
           });
         }
       }
@@ -598,16 +733,23 @@ export function buildGeminiStreamRequest({ baseUrl, apiKey, model, options = {},
   }
   if (Array.isArray(options.stop) && options.stop.length > 0) genCfg.stopSequences = options.stop;
   if (Object.keys(genCfg).length > 0) body.generationConfig = genCfg;
+  const originalMaxTokens = body.max_tokens;
+  let appliedThinkingParams = false;
   if (effort) {
-    applyThinkingParams(body, { wireApi: 'gemini', normalizedBaseUrl: normalized, model: cleanModel, effort });
+    ({ appliedThinkingParams } = applyThinkingParams(body, { wireApi: 'gemini', normalizedBaseUrl: normalized, model: cleanModel, effort }));
   }
+  const raisedMaxTokens = Boolean(
+    appliedThinkingParams &&
+      typeof body.max_tokens === 'number' &&
+      (originalMaxTokens === undefined || body.max_tokens > originalMaxTokens),
+  );
   const headers = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
     ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
   };
-  return { url: parsedUrl.toString(), headers, body };
+  return { url: parsedUrl.toString(), headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
 }
 
 // ---- Wire-to-StreamChunk Translators ----
@@ -701,7 +843,15 @@ async function* translateChatSse(sseStream, { secrets = [], maxTokens } = {}) {
         sawAnyOutput = true;
         yield* closeReasoning();
         yield* closeText();
-        const wireIdx = Number.isInteger(tc.index) ? tc.index : 0;
+        let wireIdx;
+        if (Number.isInteger(tc.index)) {
+          wireIdx = tc.index;
+        } else if (tc.id) {
+          const existingEntry = [...toolSlots.entries()].find(([, s]) => s.id === String(tc.id));
+          wireIdx = existingEntry ? existingEntry[0] : toolSlots.size;
+        } else {
+          wireIdx = Math.max(0, toolSlots.size - 1);
+        }
         let slot = toolSlots.get(wireIdx);
         if (!slot) {
           slot = {
@@ -880,6 +1030,8 @@ async function* translateResponsesSse(sseStream, { secrets = [], maxTokens } = {
 
 async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {}) {
   const blocks = new Map(); // anthropic index -> { idx, type, id, name, text, args }
+  const seenToolCallIds = [];
+  const capturedThinkingBlocks = [];
   let nextIdx = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -913,20 +1065,25 @@ async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {
     } else if (type === 'content_block_start') {
       const cb = ev.content_block || {};
       const aIdx = Number.isInteger(ev.index) ? ev.index : blocks.size;
-      const idx = nextIdx++;
-      sawAnyOutput = true;
-      if (cb.type === 'thinking') {
-        blocks.set(aIdx, { idx, type: 'reasoning', text: '' });
-        yield { type: 'block-start', index: idx, blockType: 'reasoning' };
-      } else if (cb.type === 'tool_use') {
-        const id = String(cb.id || `toolu_${idx}`);
-        const name = String(cb.name || '');
-        blocks.set(aIdx, { idx, type: 'tool-call', id, name, args: '' });
-        yield { type: 'block-start', index: idx, blockType: 'tool-call' };
-        yield { type: 'tool-call-delta', index: idx, id, name, argumentsDelta: '' };
+      if (cb.type === 'redacted_thinking') {
+        // Never emit redacted_thinking as visible assistant text; preserve opaque payload for tool-use replay.
+        blocks.set(aIdx, { idx: -1, type: 'redacted_thinking', data: String(cb.data || '') });
       } else {
-        blocks.set(aIdx, { idx, type: 'text', text: '' });
-        yield { type: 'block-start', index: idx, blockType: 'text' };
+        const idx = nextIdx++;
+        sawAnyOutput = true;
+        if (cb.type === 'thinking') {
+          blocks.set(aIdx, { idx, type: 'reasoning', text: '', signature: String(cb.signature || '') });
+          yield { type: 'block-start', index: idx, blockType: 'reasoning' };
+        } else if (cb.type === 'tool_use') {
+          const id = String(cb.id || `toolu_${idx}`);
+          const name = String(cb.name || '');
+          blocks.set(aIdx, { idx, type: 'tool-call', id, name, args: '' });
+          yield { type: 'block-start', index: idx, blockType: 'tool-call' };
+          yield { type: 'tool-call-delta', index: idx, id, name, argumentsDelta: '' };
+        } else {
+          blocks.set(aIdx, { idx, type: 'text', text: '' });
+          yield { type: 'block-start', index: idx, blockType: 'text' };
+        }
       }
     } else if (type === 'content_block_delta') {
       const aIdx = Number.isInteger(ev.index) ? ev.index : 0;
@@ -939,6 +1096,8 @@ async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {
       } else if (d.type === 'thinking_delta' && typeof d.thinking === 'string' && d.thinking) {
         slot.text += d.thinking;
         yield { type: 'reasoning-delta', index: slot.idx, text: d.thinking };
+      } else if (d.type === 'signature_delta' && typeof d.signature === 'string' && d.signature && slot.type === 'reasoning') {
+        slot.signature = (slot.signature || '') + d.signature;
       } else if (d.type === 'input_json_delta' && typeof d.partial_json === 'string' && d.partial_json) {
         slot.args += d.partial_json;
         yield { type: 'tool-call-delta', index: slot.idx, id: slot.id, argumentsDelta: d.partial_json };
@@ -949,13 +1108,21 @@ async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {
       if (!slot) continue;
       blocks.delete(aIdx);
       if (slot.type === 'tool-call') {
+        seenToolCallIds.push(slot.id);
         yield {
           type: 'block-end',
           index: slot.idx,
           block: { type: 'tool-call', id: slot.id, name: slot.name, arguments: slot.args || '{}' },
         };
       } else if (slot.type === 'reasoning') {
+        if (slot.signature) {
+          capturedThinkingBlocks.push({ type: 'thinking', thinking: slot.text, signature: slot.signature });
+        }
         yield { type: 'block-end', index: slot.idx, block: { type: 'reasoning', text: slot.text } };
+      } else if (slot.type === 'redacted_thinking') {
+        if (slot.data) {
+          capturedThinkingBlocks.push({ type: 'redacted_thinking', data: slot.data });
+        }
       } else {
         yield { type: 'block-end', index: slot.idx, block: { type: 'text', text: slot.text } };
       }
@@ -972,6 +1139,7 @@ async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {
     }
   }
 
+  rememberAnthropicThinking(seenToolCallIds, capturedThinkingBlocks);
   for (const slot of blocks.values()) {
     if (slot.type === 'tool-call') {
       yield {
@@ -981,6 +1149,8 @@ async function* translateAnthropicSse(sseStream, { secrets = [], maxTokens } = {
       };
     } else if (slot.type === 'reasoning') {
       yield { type: 'block-end', index: slot.idx, block: { type: 'reasoning', text: slot.text } };
+    } else if (slot.type === 'redacted_thinking') {
+      // Do not emit opaque redacted_thinking payload as assistant text.
     } else {
       yield { type: 'block-end', index: slot.idx, block: { type: 'text', text: slot.text } };
     }
@@ -1084,6 +1254,13 @@ async function* translateGeminiSse(sseStream, { secrets = [], maxTokens } = {}) 
           yield* closeText();
           const idx = nextIdx++;
           const id = String(part.functionCall.id || `gcall_${idx}_${Date.now().toString(36)}`);
+          const sig =
+            typeof part.thoughtSignature === 'string'
+              ? part.thoughtSignature
+              : typeof part.thought_signature === 'string'
+                ? part.thought_signature
+                : '';
+          if (sig) rememberGeminiThoughtSignature(id, sig);
           const name = String(part.functionCall.name);
           const args = JSON.stringify(part.functionCall.args || {});
           yield { type: 'block-start', index: idx, blockType: 'tool-call' };
@@ -1171,6 +1348,7 @@ export async function* streamWireProvider({
   attributionHeaders = getDshAttributionHeaders(),
   secrets = [],
   idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
+  maxWallTimeoutMs = MAX_STREAM_WALL_TIMEOUT_MS,
 }) {
   const effectiveSecrets = apiKey ? [...(Array.isArray(secrets) ? secrets : []), apiKey] : (Array.isArray(secrets) ? secrets : []);
   const wireApi = String(provider?.wireApi || 'chat').trim().toLowerCase();
@@ -1183,6 +1361,17 @@ export async function* streamWireProvider({
 
   const timeoutController = new AbortController();
   let idleTimer = null;
+  let wallTimer = null;
+  const clearTimers = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+  };
   const resetIdle = () => {
     if (idleTimer) clearTimeout(idleTimer);
     if (idleTimeoutMs > 0) {
@@ -1190,38 +1379,66 @@ export async function* streamWireProvider({
       idleTimer.unref?.();
     }
   };
+  if (maxWallTimeoutMs > 0) {
+    wallTimer = setTimeout(() => timeoutController.abort(new Error('Stream max duration exceeded')), maxWallTimeoutMs);
+    wallTimer.unref?.();
+  }
   const combinedSignal =
     signal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([signal, timeoutController.signal])
       : signal || timeoutController.signal;
 
-  resetIdle();
-  let res;
-  try {
-    res = await fetchImpl(req.url, {
-      method: 'POST',
-      headers: req.headers,
-      body: JSON.stringify(req.body),
-      redirect: 'error',
-      signal: combinedSignal,
-    });
-  } catch (err) {
-    if (idleTimer) clearTimeout(idleTimer);
-    const isAborted = Boolean(signal?.aborted);
-    throw createWireStreamError(err?.message || 'Network request failed', {
-      code: isAborted ? 'ABORTED' : timeoutController.signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
-      afterOutput: false,
-      secrets: effectiveSecrets,
-    });
+  const postRequest = async (bodyPayload) => {
+    resetIdle();
+    try {
+      return await fetchImpl(req.url, {
+        method: 'POST',
+        headers: req.headers,
+        body: JSON.stringify(bodyPayload),
+        redirect: 'error',
+        signal: combinedSignal,
+      });
+    } catch (err) {
+      clearTimers();
+      const isAborted = Boolean(signal?.aborted);
+      throw createWireStreamError(err?.message || 'Network request failed', {
+        code: isAborted ? 'ABORTED' : timeoutController.signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
+        afterOutput: false,
+        secrets: effectiveSecrets,
+      });
+    }
+  };
+
+  let res = await postRequest(req.body);
+  let bodyText = '';
+
+  if (!res.ok) {
+    try {
+      bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);
+    } catch (readErr) {
+      clearTimers();
+      throw readErr;
+    }
+    if (
+      req.appliedThinkingParams &&
+      isThinkingParamRejection(res.status, bodyText, { raisedMaxTokens: req.raisedMaxTokens })
+    ) {
+      const strippedBody = stripThinkingParams(req.body, { originalMaxTokens: req.originalMaxTokens });
+      res = await postRequest(strippedBody);
+      if (!res.ok) {
+        try {
+          bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);
+        } finally {
+          clearTimers();
+        }
+      }
+    } else {
+      clearTimers();
+    }
   }
 
   if (!res.ok) {
-    let bodyText = '';
-    try {
-      bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);
-    } finally {
-      if (idleTimer) clearTimeout(idleTimer);
-    }
+    clearTimers();
     const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
     const msg = extractUpstreamErrorMessage(bodyText, res.status);
     const code =
@@ -1242,7 +1459,7 @@ export async function* streamWireProvider({
   }
 
   const sse = (async function* () {
-    for await (const line of parseSseLines(res.body, combinedSignal)) {
+    for await (const line of parseSseLines(res.body, combinedSignal, { onActivity: resetIdle })) {
       resetIdle();
       yield line;
     }
@@ -1292,6 +1509,6 @@ export async function* streamWireProvider({
       secrets: effectiveSecrets,
     });
   } finally {
-    if (idleTimer) clearTimeout(idleTimer);
+    clearTimers();
   }
 }

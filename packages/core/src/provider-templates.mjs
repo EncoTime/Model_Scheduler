@@ -270,57 +270,6 @@ export const PROVIDER_TEMPLATES = deepFreeze([
     keywords: ['openrouter'],
   },
   {
-    id: 'packycode-codex',
-    name: 'PackyCode (Codex)',
-    group: 'P',
-    kind: 'payg',
-    cli: 'auto',
-    defaultBaseUrl: 'https://cf.api.fan',
-    wireApi: 'responses',
-    tokenGroup: 'codex',
-    consoleUrl: PACKYCODE_CONSOLE_URL,
-    endpointFailover: true,
-    endpoints: PACKYCODE_ENDPOINTS,
-    docsUrl: PACKYCODE_DOCS_URL,
-    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
-    monitorUrl: PACKYCODE_MONITOR_URL,
-    keywords: ['packy', 'packycode', 'codex'],
-  },
-  {
-    id: 'packycode-claude',
-    name: 'PackyCode (Claude Code)',
-    group: 'P',
-    kind: 'payg',
-    cli: 'auto',
-    defaultBaseUrl: 'https://cf.api.fan',
-    wireApi: 'anthropic',
-    tokenGroup: 'cc',
-    consoleUrl: PACKYCODE_CONSOLE_URL,
-    endpointFailover: true,
-    endpoints: PACKYCODE_ENDPOINTS,
-    docsUrl: PACKYCODE_DOCS_URL,
-    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
-    monitorUrl: PACKYCODE_MONITOR_URL,
-    keywords: ['packy', 'packycode', 'claude', 'cc'],
-  },
-  {
-    id: 'packycode-gemini',
-    name: 'PackyCode (Gemini)',
-    group: 'P',
-    kind: 'payg',
-    cli: 'auto',
-    defaultBaseUrl: 'https://cf.api.fan',
-    wireApi: 'gemini',
-    tokenGroup: 'gemini',
-    consoleUrl: PACKYCODE_CONSOLE_URL,
-    endpointFailover: true,
-    endpoints: PACKYCODE_ENDPOINTS,
-    docsUrl: PACKYCODE_DOCS_URL,
-    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
-    monitorUrl: PACKYCODE_MONITOR_URL,
-    keywords: ['packy', 'packycode', 'gemini'],
-  },
-  {
     id: 'packycode',
     name: 'PackyCode',
     group: 'P',
@@ -329,13 +278,14 @@ export const PROVIDER_TEMPLATES = deepFreeze([
     defaultBaseUrl: 'https://cf.api.fan',
     wireApi: 'chat',
     tokenGroup: '',
+    unifiedGroups: true,
     consoleUrl: PACKYCODE_CONSOLE_URL,
     endpointFailover: true,
     endpoints: PACKYCODE_ENDPOINTS,
     docsUrl: PACKYCODE_DOCS_URL,
     pricingUrl: PACKYCODE_PRICING_PAGE_URL,
     monitorUrl: PACKYCODE_MONITOR_URL,
-    keywords: ['packy', 'packycode'],
+    keywords: ['packy', 'packycode', 'codex', 'claude', 'cc', 'gemini'],
   },
   {
     id: 'qianfan',
@@ -544,11 +494,73 @@ export const CODEX_PROVIDER_TEMPLATES = deepFreeze([
   ...PROVIDER_TEMPLATES,
 ]);
 
+/**
+ * Legacy fixed-group PackyCode template aliases retained strictly for backward-compatible
+ * resolution of older configs, backups, and tests. Not listed in the "+ Add Provider" picker.
+ */
+const LEGACY_PROVIDER_TEMPLATES = deepFreeze([
+  {
+    id: 'packycode-codex',
+    name: 'PackyCode (Codex)',
+    group: 'P',
+    kind: 'payg',
+    cli: 'auto',
+    defaultBaseUrl: 'https://cf.api.fan',
+    wireApi: 'responses',
+    tokenGroup: 'codex',
+    consoleUrl: PACKYCODE_CONSOLE_URL,
+    endpointFailover: true,
+    endpoints: PACKYCODE_ENDPOINTS,
+    docsUrl: PACKYCODE_DOCS_URL,
+    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
+    monitorUrl: PACKYCODE_MONITOR_URL,
+    keywords: ['packy', 'packycode', 'codex'],
+  },
+  {
+    id: 'packycode-claude',
+    name: 'PackyCode (Claude Code)',
+    group: 'P',
+    kind: 'payg',
+    cli: 'auto',
+    defaultBaseUrl: 'https://cf.api.fan',
+    wireApi: 'anthropic',
+    tokenGroup: 'cc',
+    consoleUrl: PACKYCODE_CONSOLE_URL,
+    endpointFailover: true,
+    endpoints: PACKYCODE_ENDPOINTS,
+    docsUrl: PACKYCODE_DOCS_URL,
+    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
+    monitorUrl: PACKYCODE_MONITOR_URL,
+    keywords: ['packy', 'packycode', 'claude', 'cc'],
+  },
+  {
+    id: 'packycode-gemini',
+    name: 'PackyCode (Gemini)',
+    group: 'P',
+    kind: 'payg',
+    cli: 'auto',
+    defaultBaseUrl: 'https://cf.api.fan',
+    wireApi: 'gemini',
+    tokenGroup: 'gemini',
+    consoleUrl: PACKYCODE_CONSOLE_URL,
+    endpointFailover: true,
+    endpoints: PACKYCODE_ENDPOINTS,
+    docsUrl: PACKYCODE_DOCS_URL,
+    pricingUrl: PACKYCODE_PRICING_PAGE_URL,
+    monitorUrl: PACKYCODE_MONITOR_URL,
+    keywords: ['packy', 'packycode', 'gemini'],
+  },
+]);
+
 export function findProviderTemplate(templateId, { templates = PROVIDER_TEMPLATES } = {}) {
   const norm = typeof templateId === 'string' ? templateId.trim().toLowerCase() : '';
   if (!norm) return null;
   const list = Array.isArray(templates) ? templates : PROVIDER_TEMPLATES;
-  return list.find((t) => t.id === norm) || null;
+  return (
+    list.find((t) => t.id === norm) ||
+    LEGACY_PROVIDER_TEMPLATES.find((t) => t.id === norm) ||
+    null
+  );
 }
 
 export function resolveTemplateDefaultBaseUrl(template, wireApi = '') {

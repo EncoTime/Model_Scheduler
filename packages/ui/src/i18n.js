@@ -279,6 +279,7 @@ export function createI18n({
     if (text.includes('Google Colab authorization expired or failed')) return t(lang, 'colabAuthFailed');
     if (text.includes('Unable to access OS keyring for Google Colab credentials')) return t(lang, 'colabKeyringError');
     if (text.includes('Google Colab CLI (colab) is not installed')) return t(lang, 'colabCliMissing');
+    if (text === 'Runtime creation cancelled.') return t(lang, 'toastColabCreateCancelled');
     const kwConflictMatch = /^Colab preset keyword conflict: "([^"]+)" is used by both "([^"]+)" and "([^"]+)"\.$/u.exec(text);
     if (kwConflictMatch) {
       return t(lang, 'errColabKwConflict', { kw: kwConflictMatch[1], a: kwConflictMatch[2], b: kwConflictMatch[3] });
@@ -326,6 +327,9 @@ export function createI18n({
     if (text.includes('日志等级仅支持')) return t(lang, 'errLogLevelInvalid');
     if (text.includes('超出官方技能描述上限') || text.includes('触发词总长度超出')) return t(lang, 'errTriggerDescLimit');
     if (text.includes('触发词') && text.includes('不可删除')) return t(lang, 'errTriggerProtected');
+    if (text.includes('提示词不能包含密钥片段')) return t(lang, 'errStagePromptSecret');
+    if (text.includes('单个阶段提示词长度不能超过')) return t(lang, 'errStagePromptTooLong');
+    if (text.includes('提示词包含非法字符')) return t(lang, 'errParamInvalid');
     if (text.includes('不可删除')) return t(lang, 'errBuiltinProviderProtected');
     if (
       text.includes('触发词长度') ||

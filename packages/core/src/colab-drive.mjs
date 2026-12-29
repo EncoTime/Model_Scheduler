@@ -31,9 +31,21 @@ export const COLAB_DRIVE_LOGIN_CMD =
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DRIVE_FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
 export const DRIVE_RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024; // exact multiple of 256 KiB
+export const DEFAULT_ADC_DRIVE_STATUS_TTL_SEC = 300;
+export const ADC_DRIVE_ERROR_RETRY_TTL_SEC = 30;
+export const MANUAL_ADC_DRIVE_BURST_GUARD_SEC = 10;
+const ADC_AUTH_WAIT_CACHE_TTL_MS = 15_000;
+const ADC_AUTH_WAIT_MIN_FORCE_GAP_MS = 3_000;
+const FALLBACK_QUOTA_PROJECT_TTL_MS = 300_000;
 const CHUNK_ALIGN_BYTES = 256 * 1024;
 const DRIVE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 const QUOTA_PROJECT_RE = /^[a-z][a-z0-9-]{4,29}$/u;
+
+let cachedFallbackQuotaProject = { value: '', fetchedAtMs: 0 };
+
+export function clearAdcFallbackProjectCache() {
+  cachedFallbackQuotaProject = { value: '', fetchedAtMs: 0 };
+}
 
 const MIME_BY_EXT = Object.freeze({
   '.mp4': 'video/mp4',
@@ -194,7 +206,22 @@ export function buildGcloudEnv(baseEnv = process.env) {
   return buildIsolatedRunnerEnv(overrides, baseEnv);
 }
 
-async function defaultRunGcloud(args, { timeoutMs = 15_000, secrets = [] } = {}) {
+function combineTimeoutSignal(timeoutMs, signal = null) {
+  const timeoutSig = AbortSignal.timeout?.(timeoutMs);
+  if (!signal) return timeoutSig;
+  if (typeof AbortSignal?.any === 'function' && timeoutSig) {
+    return AbortSignal.any([timeoutSig, signal]);
+  }
+  return signal;
+}
+
+async function defaultRunGcloud(
+  args,
+  { timeoutMs = 15_000, secrets = [], signal = null, redactStdout = true } = {},
+) {
+  if (signal?.aborted) {
+    return { ok: false, stdout: '', stderr: 'Cancelled', errorCode: 'aborted' };
+  }
   const executable = await resolveGcloudExecutable();
   if (!executable) {
     return { ok: false, stdout: '', stderr: 'gcloud CLI not found', errorCode: 'gcloud_missing' };
@@ -207,20 +234,46 @@ async function defaultRunGcloud(args, { timeoutMs = 15_000, secrets = [] } = {})
     env,
     stdinText: '',
     timeoutMs,
+    signal,
     secrets,
+    redactStdout,
   });
   return {
     ok: Boolean(res.ok && !res.timedOut && !res.aborted),
     stdout: String(res.stdout || ''),
     stderr: String(res.stderr || ''),
-    errorCode: res.timedOut ? 'timeout' : res.ok ? '' : 'gcloud_error',
+    errorCode: res.aborted ? 'aborted' : res.timedOut ? 'timeout' : res.ok ? '' : 'gcloud_error',
   };
 }
 
-async function fetchAdcTokenAndProject({ quotaProject = '', gcloudRunner = null } = {}) {
+async function fetchAdcTokenAndProject({ quotaProject = '', gcloudRunner = null, signal = null } = {}) {
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      gcloudInstalled: true,
+      accessToken: '',
+      quotaProject: '',
+      errorCode: 'aborted',
+      error: 'Upload cancelled.',
+    };
+  }
   const runGcloud = typeof gcloudRunner === 'function' ? gcloudRunner : defaultRunGcloud;
-  const tokRes = await runGcloud(['auth', 'application-default', 'print-access-token'], { timeoutMs: 15_000 });
+  const tokRes = await runGcloud(['auth', 'application-default', 'print-access-token'], {
+    timeoutMs: 15_000,
+    signal,
+    redactStdout: false,
+  });
   if (!tokRes.ok) {
+    if (tokRes.errorCode === 'aborted' || signal?.aborted) {
+      return {
+        ok: false,
+        gcloudInstalled: true,
+        accessToken: '',
+        quotaProject: '',
+        errorCode: 'aborted',
+        error: 'Upload cancelled.',
+      };
+    }
     if (tokRes.errorCode === 'gcloud_missing') {
       return {
         ok: false,
@@ -254,14 +307,45 @@ async function fetchAdcTokenAndProject({ quotaProject = '', gcloudRunner = null 
 
   let resolvedProject = String(quotaProject ?? '').trim();
   if (!resolvedProject || !QUOTA_PROJECT_RE.test(resolvedProject)) {
-    resolvedProject = '';
-    for (const key of ['billing/quota_project', 'core/project']) {
-      const pRes = await runGcloud(['config', 'get-value', key], { timeoutMs: 6_000 });
-      if (!pRes.ok) continue;
-      const val = String(pRes.stdout || '').trim().split(/\r?\n/u)[0]?.trim() || '';
-      if (val && val !== '(unset)' && QUOTA_PROJECT_RE.test(val)) {
-        resolvedProject = val;
-        break;
+    const useCache = gcloudRunner === null;
+    const nowMs = Date.now();
+    if (useCache && nowMs - cachedFallbackQuotaProject.fetchedAtMs < FALLBACK_QUOTA_PROJECT_TTL_MS && cachedFallbackQuotaProject.fetchedAtMs > 0) {
+      resolvedProject = cachedFallbackQuotaProject.value;
+    } else {
+      resolvedProject = '';
+      for (const key of ['billing/quota_project', 'core/project']) {
+        if (signal?.aborted) {
+          return {
+            ok: false,
+            gcloudInstalled: true,
+            accessToken: '',
+            quotaProject: '',
+            errorCode: 'aborted',
+            error: 'Upload cancelled.',
+          };
+        }
+        const pRes = await runGcloud(['config', 'get-value', key], { timeoutMs: 6_000, signal });
+        if (pRes.errorCode === 'aborted' || signal?.aborted) {
+          return {
+            ok: false,
+            gcloudInstalled: true,
+            accessToken: '',
+            quotaProject: '',
+            errorCode: 'aborted',
+            error: 'Upload cancelled.',
+          };
+        }
+        if (!pRes.ok) continue;
+        const val = String(pRes.stdout || '').trim().split(/\r?\n/u)[0]?.trim() || '';
+        if (val && val !== '(unset)' && QUOTA_PROJECT_RE.test(val)) {
+          resolvedProject = val;
+          break;
+        }
+      }
+      if (useCache && resolvedProject) {
+        cachedFallbackQuotaProject = { value: resolvedProject, fetchedAtMs: nowMs };
+      } else if (useCache) {
+        cachedFallbackQuotaProject = { value: '', fetchedAtMs: 0 };
       }
     }
   }
@@ -320,6 +404,12 @@ export async function getAdcDriveStatus({ quotaProject = '', fetchImpl = fetch, 
       .filter(Boolean);
     const hasDriveFileScope = scopes.includes(DRIVE_FILE_SCOPE) || scopes.includes(DRIVE_FULL_SCOPE);
     const email = typeof info?.email === 'string' && info.email.includes('@') ? info.email : '';
+    const rawExpiresIn =
+      info?.expires_in === null || info?.expires_in === undefined || info?.expires_in === ''
+        ? NaN
+        : Number(info.expires_in);
+    const expiresInSec =
+      Number.isFinite(rawExpiresIn) && rawExpiresIn >= 0 ? Math.floor(rawExpiresIn) : null;
     return {
       ok: hasDriveFileScope,
       gcloudInstalled: true,
@@ -327,6 +417,7 @@ export async function getAdcDriveStatus({ quotaProject = '', fetchImpl = fetch, 
       hasDriveFileScope,
       quotaProject: auth.quotaProject,
       email,
+      expiresInSec,
       errorCode: hasDriveFileScope ? '' : 'missing_scope',
       error: hasDriveFileScope ? '' : 'ADC credentials are missing the drive.file scope.',
     };
@@ -347,13 +438,100 @@ export async function getAdcDriveStatus({ quotaProject = '', fetchImpl = fetch, 
   }
 }
 
+export class AdcDriveStatusCache {
+  constructor(fetcher = getAdcDriveStatus) {
+    this._fetcher = typeof fetcher === 'function' ? fetcher : getAdcDriveStatus;
+    this._entries = new Map();
+    this._inFlight = new Map();
+    this._generation = 0;
+  }
+
+  clear() {
+    this._generation++;
+    this._entries.clear();
+    this._inFlight.clear();
+    clearAdcFallbackProjectCache();
+  }
+
+  getCached(quotaProject = '') {
+    const key = String(quotaProject ?? '').trim();
+    return this._entries.get(key)?.status || null;
+  }
+
+  async getStatus({ quotaProject = '', forceRefresh = false, now = Date.now() } = {}) {
+    if (forceRefresh) {
+      clearAdcFallbackProjectCache();
+    }
+    const key = String(quotaProject ?? '').trim();
+    const entry = this._entries.get(key);
+    if (entry) {
+      const ageMs = now - entry.fetchedAtMs;
+      if (ageMs >= 0) {
+        if (entry.status.ok) {
+          const rawExp = entry.status.expiresInSec;
+          const expSec =
+            rawExp === null || rawExp === undefined || rawExp === '' ? NaN : Number(rawExp);
+          const positiveTtlMs =
+            Number.isFinite(expSec) && expSec >= 0
+              ? Math.min(DEFAULT_ADC_DRIVE_STATUS_TTL_SEC * 1000, Math.max(0, (expSec - 60) * 1000))
+              : DEFAULT_ADC_DRIVE_STATUS_TTL_SEC * 1000;
+          if (!forceRefresh && ageMs < positiveTtlMs) {
+            return entry.status;
+          }
+          if (
+            forceRefresh &&
+            ageMs < Math.min(MANUAL_ADC_DRIVE_BURST_GUARD_SEC * 1000, positiveTtlMs)
+          ) {
+            return entry.status;
+          }
+        } else {
+          const code = String(entry.status.errorCode || '');
+          const isAuthWait = code === 'not_logged_in' || code === 'missing_scope' || code === 'gcloud_missing';
+          const negTtlMs = isAuthWait ? ADC_AUTH_WAIT_CACHE_TTL_MS : ADC_DRIVE_ERROR_RETRY_TTL_SEC * 1000;
+          const forceGapMs = isAuthWait ? ADC_AUTH_WAIT_MIN_FORCE_GAP_MS : MANUAL_ADC_DRIVE_BURST_GUARD_SEC * 1000;
+          if (!forceRefresh && ageMs < negTtlMs) {
+            return entry.status;
+          }
+          if (forceRefresh && ageMs < forceGapMs) {
+            return entry.status;
+          }
+        }
+      }
+    }
+
+    const active = this._inFlight.get(key);
+    if (active) return active;
+
+    const gen = this._generation;
+    const promise = (async () => {
+      try {
+        const status = await this._fetcher({ quotaProject: key });
+        if (gen === this._generation && status && typeof status === 'object') {
+          this._entries.set(key, { status, fetchedAtMs: now });
+        }
+        return status;
+      } finally {
+        if (this._inFlight.get(key) === promise) {
+          this._inFlight.delete(key);
+        }
+      }
+    })();
+    this._inFlight.set(key, promise);
+    return promise;
+  }
+}
+
 export async function ensureDriveOutputFolder({
   accessToken,
   quotaProject = '',
   folderId = '',
   folderName = DEFAULT_COLAB_DRIVE_FOLDER_NAME,
   fetchImpl = fetch,
+  signal = null,
 } = {}) {
+  if (signal?.aborted) {
+    return { ok: false, folderId: '', folderName: '', created: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+  }
   const token = String(accessToken ?? '').trim();
   if (!token) {
     return { ok: false, folderId: '', folderName: '', created: false, errorCode: 'not_logged_in', error: 'Missing ADC access token.' };
@@ -382,7 +560,7 @@ export async function ensureDriveOutputFolder({
       method: 'GET',
       headers: buildDriveHeaders(token, quotaProject),
       redirect: 'error',
-      signal: AbortSignal.timeout?.(15_000),
+      signal: combineTimeoutSignal(15_000, signal),
     });
     if (!listRes.ok) {
       const errText = await listRes.text().catch(() => '');
@@ -418,7 +596,7 @@ export async function ensureDriveOutputFolder({
         mimeType: 'application/vnd.google-apps.folder',
       }),
       redirect: 'error',
-      signal: AbortSignal.timeout?.(15_000),
+      signal: combineTimeoutSignal(15_000, signal),
     });
     if (!createRes.ok) {
       const errText = await createRes.text().catch(() => '');
@@ -452,6 +630,9 @@ export async function ensureDriveOutputFolder({
       error: '',
     };
   } catch (err) {
+    if (signal?.aborted) {
+      return { ok: false, folderId: '', folderName: safeFolderName, created: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+    }
     return {
       ok: false,
       folderId: '',
@@ -471,7 +652,11 @@ export async function initiateDriveResumableUpload({
   fileSizeBytes,
   folderId = '',
   fetchImpl = fetch,
+  signal = null,
 } = {}) {
+  if (signal?.aborted) {
+    return { ok: false, uploadUrl: '', errorCode: 'aborted', error: 'Upload cancelled.' };
+  }
   const token = String(accessToken ?? '').trim();
   const safeName = String(filename ?? '').replace(/[\0-\x1f\x7f]/gu, '').trim().slice(0, 200);
   const size = Number(fileSizeBytes);
@@ -501,7 +686,7 @@ export async function initiateDriveResumableUpload({
         headers,
         body,
         redirect: 'error',
-        signal: AbortSignal.timeout?.(15_000),
+        signal: combineTimeoutSignal(15_000, signal),
       },
     );
     if (!res.ok) {
@@ -520,6 +705,9 @@ export async function initiateDriveResumableUpload({
     }
     return { ok: true, uploadUrl: check.url, errorCode: '', error: '' };
   } catch (err) {
+    if (signal?.aborted) {
+      return { ok: false, uploadUrl: '', errorCode: 'aborted', error: 'Upload cancelled.' };
+    }
     return {
       ok: false,
       uploadUrl: '',
@@ -551,20 +739,33 @@ export function buildColabVmResumableUploadPython({
     'url = cfg["uploadUrl"]',
     'chunk_size = int(cfg["chunkBytes"])',
     'total = os.path.getsize(path)',
+    'class _NoRedirect(urllib.request.HTTPRedirectHandler):',
+    '    def redirect_request(self, req, fp, code, msg, headers, newurl):',
+    '        return None',
+    '_opener = urllib.request.build_opener(_NoRedirect())',
     'def _query_offset():',
-    '    req = urllib.request.Request(url, data=b"", method="PUT")',
-    '    req.add_header("Content-Length", "0")',
-    '    req.add_header("Content-Range", f"bytes */{total}")',
-    '    try:',
-    '        with urllib.request.urlopen(req, timeout=30) as resp:',
-    '            body = resp.read().decode("utf-8", "replace")',
-    '            return ("done", body)',
-    '    except urllib.error.HTTPError as e:',
-    '        if e.code == 308:',
-    '            rng = e.headers.get("Range") or e.headers.get("range") or ""',
-    '            m = re.search(r"bytes=\\d+-(\\d+)", rng)',
-    '            return ("resume", int(m.group(1)) + 1 if m else 0)',
-    '        raise',
+    '    for _q_attempt in range(4):',
+    '        req = urllib.request.Request(url, data=b"", method="PUT")',
+    '        req.add_header("Content-Length", "0")',
+    '        req.add_header("Content-Range", f"bytes */{total}")',
+    '        try:',
+    '            with _opener.open(req, timeout=30) as resp:',
+    '                body = resp.read().decode("utf-8", "replace")',
+    '                return ("done", body)',
+    '        except urllib.error.HTTPError as e:',
+    '            if e.code == 308:',
+    '                rng = e.headers.get("Range") or e.headers.get("range") or ""',
+    '                m = re.search(r"bytes=\\d+-(\\d+)", rng)',
+    '                return ("resume", int(m.group(1)) + 1 if m else 0)',
+    '            if e.code in (429, 500, 502, 503, 504) and _q_attempt < 3:',
+    '                time.sleep(min(8, 2 ** _q_attempt))',
+    '                continue',
+    '            raise',
+    '        except (urllib.error.URLError, TimeoutError):',
+    '            if _q_attempt < 3:',
+    '                time.sleep(min(8, 2 ** _q_attempt))',
+    '                continue',
+    '            raise',
     'offset = 0',
     'attempts = 0',
     'result_body = ""',
@@ -580,7 +781,7 @@ export function buildColabVmResumableUploadPython({
     '        req.add_header("Content-Length", str(len(data)))',
     '        req.add_header("Content-Range", f"bytes {offset}-{end}/{total}")',
     '        try:',
-    '            with urllib.request.urlopen(req, timeout=180) as resp:',
+    '            with _opener.open(req, timeout=180) as resp:',
     '                if resp.status in (200, 201):',
     '                    result_body = resp.read().decode("utf-8", "replace")',
     '                    offset = total',
@@ -676,6 +877,7 @@ export async function uploadColabFileDirectToDrive(
     secrets = [],
     fetchImpl = fetch,
     gcloudRunner = null,
+    signal = undefined,
   } = {},
 ) {
   const sCheck = validateColabSessionName(session);
@@ -700,6 +902,7 @@ export async function uploadColabFileDirectToDrive(
     timeoutSec: 20,
     authMode,
     secrets: safeSecrets,
+    signal,
   });
   if (!statRes.ok) {
     return { ok: false, errorCode: statRes.errorCode || 'query_failed', error: statRes.error || 'Failed to inspect remote file.' };
@@ -718,19 +921,26 @@ export async function uploadColabFileDirectToDrive(
   let resolvedFolderId = '';
   let createdFolder = false;
   try {
-    const auth = await fetchAdcTokenAndProject({ quotaProject, gcloudRunner });
+    if (signal?.aborted) {
+      return { ok: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+    }
+    const auth = await fetchAdcTokenAndProject({ quotaProject, gcloudRunner, signal });
     if (!auth.ok) {
       return { ok: false, errorCode: auth.errorCode, error: auth.error };
     }
     accessToken = auth.accessToken;
     safeSecrets.push(accessToken);
 
+    if (signal?.aborted) {
+      return { ok: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+    }
     const folderRes = await ensureDriveOutputFolder({
       accessToken,
       quotaProject: auth.quotaProject,
       folderId,
       folderName,
       fetchImpl,
+      signal,
     });
     if (!folderRes.ok) {
       return { ok: false, errorCode: folderRes.errorCode, error: folderRes.error };
@@ -738,6 +948,9 @@ export async function uploadColabFileDirectToDrive(
     resolvedFolderId = folderRes.folderId;
     createdFolder = Boolean(folderRes.created);
 
+    if (signal?.aborted) {
+      return { ok: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+    }
     const finalFilename = String(filename || statData.name || basename(pCheck.value)).trim();
     const mimeType = inferMimeTypeFromPath(finalFilename || pCheck.value);
     const initRes = await initiateDriveResumableUpload({
@@ -748,6 +961,7 @@ export async function uploadColabFileDirectToDrive(
       fileSizeBytes,
       folderId: resolvedFolderId,
       fetchImpl,
+      signal,
     });
     if (!initRes.ok) {
       return { ok: false, errorCode: initRes.errorCode, error: initRes.error };
@@ -759,6 +973,9 @@ export async function uploadColabFileDirectToDrive(
     accessToken = '';
   }
 
+  if (signal?.aborted) {
+    return { ok: false, errorCode: 'aborted', error: 'Upload cancelled.' };
+  }
   const pyCode = buildColabVmResumableUploadPython({
     remotePath: pCheck.value,
     uploadUrl,
@@ -770,6 +987,7 @@ export async function uploadColabFileDirectToDrive(
     timeoutSec: Math.max(30, Math.min(300, Number(timeoutSec) || 300)),
     authMode,
     secrets: safeSecrets,
+    signal,
   });
   if (!execRes.ok) {
     return {

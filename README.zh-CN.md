@@ -16,7 +16,7 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode** 与 **OpenAI Codex**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、Claude Code、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode** 与 **OpenAI Codex**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
   <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
@@ -27,7 +27,7 @@
 - **告别额度见底与中途报错**：在一个看板里随时查看各渠道剩余额度与余额；遇到限流、缺额或服务波动时自动切换备用模型，代码改到一半也能无缝接力。
 - **好钢用在刀刃上**：把顶级旗舰模型留给架构设计与最终把关，让响应更快、性价比更高的模型负责细节规划或编码实现，兼顾质量与成本。
 - **复杂任务多模型提速**：大需求可拆给多个模型并行处理，也可以让多个模型竞速比快，或同时出方案后择优融合。
-- **全图形化管理，免手写配置**：内置 36 套主流服务商预设（并支持自定义渠道），拖拽即可排优先级、一键测 Key、一键安装升级官方 CLI，开箱即用。
+- **全图形化管理，免手写配置**：内置 33 套主流服务商预设（并支持自定义渠道），拖拽即可排优先级、添加密钥后自动校验余额与模型、一键安装升级官方 CLI，开箱即用。
 
 ## 核心特色
 
@@ -40,7 +40,7 @@
 - **一站式可视化控制台**：
   - **实时额度与余额看板**：统一查看 Antigravity、OpenCode Go、Kimi、MiniMax、DeepSeek、PackyCode 及可选 Google Colab 的剩余额度与余额，每张卡片独立刷新冷却。
   - **拖拽排优先级与思考深度**：自由拖动调整模型顺序、单独设置每个节点的思考强度，支持多把 API Key 自动轮询或顺延。
-  - **36 套服务商预设与 CLI 一键装**：覆盖主流国内外与编码套餐渠道（并支持自定义渠道），跨 macOS / Windows / Linux 一键检测、安装和升级官方编程 CLI。
+  - **33 套服务商预设与 CLI 一键装**：覆盖主流国内外与编码套餐渠道（支持统一的 PackyCode 多分组密钥与自定义渠道），提供可选的分阶段自定义提示与 AI 优化模板，并支持跨 macOS / Windows / Linux 一键检测、安装和升级官方编程 CLI。
   - **执行追踪、无密钥备份与 6 国语言**：清楚查看每次任务的耗时、模型切换与 Token 消耗；一键导出不含密钥的配置备份（语言偏好保留在本机）；支持在控制台内一键从 GitHub 检查并更新；提供中、英、日、韩、俄、拉丁 6 种界面语言，默认**同步软件语言**（未内置语种默认英文）。
 - **贴合日常使用习惯**：
   - 默认按需触发，对话里带上 **`Model Scheduler`** 即启用多模型协作；也可开启 **全局接管**，让编程任务自动调度、日常闲聊问答与纯文档修改保持原样。
@@ -69,7 +69,7 @@ Model Scheduler 同样原生支持 **DeepSeek Harness**，在 DeepSeek Harness �
 </p>
 
 - **分档快捷配置，按需覆盖不同层次的生图与视频需求**：你可以为每个创作阶段预先配好对应的算力档位——例如用轻快档位快速出草稿看构图（L1 图片快出），再用高配显卡做高清精修（L2 图片精修）与分镜预览（L3 视频预览），最后把旗舰显卡留给高清成片渲染（L4 视频成片）。聊天时只需说出对应的口令，就会自动匹配最合适的显卡与保存位置，草稿省额度、成片保画质。
-- **一键复用、高峰自动补位与 AI 辅助配置**：每个配置都能记住常用云端环境，免去反复重装大模型；高峰期首选显卡紧张时可自动顺延到备选档位。不知道怎么填参数时，点一下 **复制 AI 模板** 就能让 AI 帮你生成现成方案直接导入，也支持导出分享并在导入时自动避开重复口令。
+- **一键复用、高峰自动补位与 AI 辅助配置**：每个配置都能记住常用云端环境，免去反复重装大模型；高峰期首选显卡紧张时可按自定义次数或时长自动顺延到备选档位。不知道怎么填参数时，点一下 **复制 AI 模板** 就能让 AI 帮你生成现成方案直接导入，也支持导出分享并在导入时自动避开重复口令。
 - **云端直传 Google Drive，不占本地流量**：生成的图片、视频等大文件直接从云端存进你的 Google Drive，无需绕道本机网络；支持为 Drive 单独绑定另一个 Google 账号（与 Colab 计费账号互不干扰），在终端完成授权后界面会自动刷新就绪状态。
 - **额度实时掌握与防误删保护**：顶部随时展示剩余计算单元、当前消耗速率与运行中的云端环境（并直观显示每个活跃实例的运行时间与预计已消耗积分），终端登录或退出后自动同步；支持低余额提醒、空闲提醒与自动关机，并在关机前自动提醒尚未保存的成品文件与已缓存的大模型，避免误删。
 
@@ -135,10 +135,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.0.2.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.1.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.0.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.1.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -158,7 +158,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.1.0.tgz
 ```
 
 ### OpenCode
@@ -195,7 +195,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.0.2.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.1.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ## 快速上手
 

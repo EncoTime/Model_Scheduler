@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { isSameEntryPath } from '#core/runners/base.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.yml', '.yaml']);
+const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.md', '.txt', '.yml', '.yaml']);
 
 export const FORBIDDEN_DSH_PATTERNS = Object.freeze([
   // AGY internal RPCs & AGY-only artifacts
@@ -48,6 +48,7 @@ const REQUIRED_DSH_FILES = Object.freeze([
   'lib/index.js',
   'lib/client.js',
   'lib/scripts/colab-drive-upload.mjs',
+  'lib/scripts/colab-create-runtime.mjs',
   'README.md',
 ]);
 

@@ -95,7 +95,10 @@ test('Triggers tab wires native Orchestrator auto-yield switch and styles', asyn
 
   assert.match(appSource, /(?:id="toggle-yield-orchestrator"|idAttrs\(['"]toggle-yield-orchestrator['"]\))/);
   assert.match(appSource, /role="switch"/);
-  assert.match(appSource, /aria-describedby="hint-yield-orchestrator"/);
+  assert.match(
+    appSource,
+    /(?:aria-describedby="hint-yield-orchestrator"|aria-describedby="\$\{domId\('hint-yield-orchestrator'\)\}")/,
+  );
   assert.match(appSource, /data-orchestrator-mode=/);
   assert.match(appSource, /orchestratorYield/);
   assert.match(
@@ -128,7 +131,12 @@ test('Triggers tab wires native Orchestrator auto-yield switch and styles', asyn
   assert.match(renderTriggersTabSource, /triggersExt\?\.renderModeCardExtra/u);
   assert.match(
     renderTriggersTabSource,
-    /<p class="trigger-mode-hint">[\s\S]*?<\/p>\s*\$\{triggersExt\?\.renderModeCardExtra[^}]*\}\s*<\/section>/u,
+    /renderInfoTip\(\{\s*id:\s*'trigger-mode'[\s\S]*?modeHint[\s\S]*?tr\('triggerNewChatNote'\)/u,
+    'Trigger Mode card must render modeHint and triggerNewChatNote inside renderInfoTip',
+  );
+  assert.match(
+    renderTriggersTabSource,
+    /<div class="trigger-mode-switch"[\s\S]*?<\/div>\s*\$\{triggersExt\?\.renderModeCardExtra[^}]*\}\s*<\/section>/u,
     'Trigger Mode card must invoke renderModeCardExtra unconditionally as its last direct child',
   );
 
@@ -225,7 +233,7 @@ test('all 6 locales have 466 keys and translateServerMessage maps config-locked 
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
     const dict = await readAgyLocaleDict(lang);
-    assert.equal(Object.keys(dict).length, 648, `${lang}.json must have exactly 648 keys`);
+    assert.equal(Object.keys(dict).length, 766, `${lang}.json must have exactly 766 keys`);
     if (lang === 'zh') {
       const hostWordHits = Object.entries(dict).filter(([, v]) => String(v).includes('宿主'));
       assert.deepEqual(hostWordHits, [], `zh.json must not contain 宿主 wording: ${JSON.stringify(hostWordHits)}`);

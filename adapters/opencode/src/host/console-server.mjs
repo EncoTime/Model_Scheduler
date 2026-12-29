@@ -26,8 +26,7 @@ export class OpencodeConsoleServer extends LoopbackConsoleServer {
       cookieName: 'ms_oc_session',
       unauthorizedHint:
         'Unauthorized. Open Model Scheduler from OpenCode (/ms) to obtain an authenticated session URL.',
-      frameAncestors:
-        "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost https://tauri.localhost",
+      frameAncestors: "frame-ancestors 'self'",
       logPrefix: 'console-server',
     });
   }

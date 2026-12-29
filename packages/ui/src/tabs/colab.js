@@ -28,6 +28,7 @@ export function createColabTab(ctx) {
     openExternalUrl,
     panelRoot,
     render,
+    renderInfoTip,
     renderRefreshButtonMarkup,
     renderRunningLockBanner,
     runMutation,
@@ -73,6 +74,59 @@ export function createColabTab(ctx) {
     { value: 'V6E1', label: 'TPU v6e-1' },
   ];
 
+  const DEFAULT_COLAB_FALLBACK_POLICY = Object.freeze({
+    mode: 'attempts',
+    maxAttempts: 1,
+    maxDurationSec: 60,
+    retryIntervalSec: 15,
+  });
+
+  function normalizeUiFallbackPolicy(raw) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const mode = ['attempts', 'duration', 'any', 'all'].includes(src.mode) ? src.mode : 'attempts';
+    const clamp = (v, min, max, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
+    };
+    return {
+      mode,
+      maxAttempts: clamp(src.maxAttempts, 1, 5, 1),
+      maxDurationSec: clamp(src.maxDurationSec, 15, 300, 60),
+      retryIntervalSec: clamp(src.retryIntervalSec, 15, 60, 15),
+    };
+  }
+
+  function formatFallbackBadgeLabel(preset) {
+    const p = normalizeUiFallbackPolicy(preset?.fallbackPolicy);
+    if (p.mode === 'attempts' && p.maxAttempts === 1) return tr('colabAutoFallbackLabel');
+    if (p.mode === 'attempts') return tr('colabFallbackBadgeSummaryAttempts', { n: p.maxAttempts });
+    if (p.mode === 'duration') return tr('colabFallbackBadgeSummaryDuration', { s: p.maxDurationSec });
+    if (p.mode === 'any') return tr('colabFallbackBadgeSummaryAny', { n: p.maxAttempts, s: p.maxDurationSec });
+    return tr('colabFallbackBadgeSummaryAll', { n: p.maxAttempts, s: p.maxDurationSec });
+  }
+
+  function formatColabCreateProgress(evt) {
+    if (!evt || typeof evt !== 'object') return tr('colabCreatingBtn');
+    const label = `${evt.accelerator || ''}${evt.highMem ? ' High-RAM' : ''}`.trim() || 'CPU';
+    if (evt.phase === 'waiting_retry') {
+      return tr('colabCreateProgressWaiting', {
+        hw: label,
+        attempt: evt.attempt || 1,
+        max: evt.maxAttempts || 1,
+        sec: evt.nextDelaySec || 15,
+      });
+    }
+    if (evt.phase === 'stepping_down') {
+      const nextLabel = `${evt.nextAccelerator || ''}${evt.nextHighMem ? ' High-RAM' : ''}`.trim();
+      return tr('colabCreateProgressStepping', { from: label, to: nextLabel || label, sec: evt.nextDelaySec || 3 });
+    }
+    return tr('colabCreateProgressTrying', {
+      hw: label,
+      attempt: evt.attempt || 1,
+      max: evt.maxAttempts || 1,
+    });
+  }
+
   function createBlankColabPresetDraft() {
     return {
       id: '',
@@ -83,6 +137,7 @@ export function createColabTab(ctx) {
       highMem: false,
       autoFallback: false,
       fallbackChain: [],
+      fallbackPolicy: { ...DEFAULT_COLAB_FALLBACK_POLICY },
       lifecycle: 'persistent',
       sessionName: '',
       confirmBeforeStart: true,
@@ -119,6 +174,7 @@ export function createColabTab(ctx) {
               { accelerator: 'L4', highMem: false },
               { accelerator: 'T4', highMem: false },
             ],
+            fallbackPolicy: { mode: 'any', maxAttempts: 3, maxDurationSec: 90, retryIntervalSec: 15 },
             lifecycle: 'persistent',
             sessionName: 'my-task-session',
             confirmBeforeStart: true,
@@ -146,8 +202,8 @@ export function createColabTab(ctx) {
         '',
         '【严格约束（导入时会自动校验）】',
         '1. 只输出一个合法的 ```json 代码块，顶层固定为 {"format": "model-scheduler-colab-presets-v1", "presets": [...]}，最多 20 组。',
-        '2. ID 唯一：每组 id 仅允许字母/数字/_/-，最长 64 字符（^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$），不得在 JSON 内重复，也不得与已有配置组冲突（仅更新已有配置组时才复用其 id）。',
-        '3. 触发关键词严禁跨组重复或相互包含（导入校验不区分大小写）：',
+        '2. ID 唯一：每组 id 仅允许字母/数字/_/-，最长 64 字符（^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$），不得在 JSON 内重复，也不得与已有配置组冲突（仅更新已有配置组时才复用其 id）。name <= 80 字符。',
+        '3. 触发关键词严禁跨组重复或相互包含（最多 12 个，每个 <= 60 字符；导入校验不区分大小写）：',
         '   - 同一关键词不能出现在两个不同配置组；',
         '   - 不同配置组的关键词也不能互为子串（例如 A 组有 "minimax h3"，B 组就不能有 "h3" 或 "minimax"）；',
         '   - 避免过短的裸关键词，优先使用有动作前缀的短语（如 "用xxx"、"跑xxx"、"use xxx"）；',
@@ -157,11 +213,12 @@ export function createColabTab(ctx) {
         '   - highMem：布尔值，仅 CPU / T4 / A100 支持 true，其余显卡必须为 false',
         '   - autoFallback：布尔值，默认建议 false（仅在用户明确要求“抢不到自动退级”时设为 true）',
         '   - fallbackChain：可选数组（最多 6 项），每项为 {"accelerator": "...", "highMem": false}',
+        '   - fallbackPolicy：可选对象，控制同档算力不足重试与退级策略（均为整数，合规硬锁：基础间隔 ≥15s，单档最多 5 次/300s，全链最多 12 次/600s）：{"mode": "attempts|duration|any|all", "maxAttempts": 1..5, "maxDurationSec": 15..300, "retryIntervalSec": 15..60}',
         '   - lifecycle：persistent（复用持久会话，适合大模型）| ephemeral（跑完自动销毁）',
         '   - sessionName：可选，^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$',
         '   - outputMode：drive_resumable（云端直传 Drive，0 本地流量）| local_download | keep_remote',
-        '   - localOutputDir：可选，仅允许安全相对路径（如 outputs/demo），禁止绝对路径或 ..',
-        '   - driveFolderId：可选，留空则自动使用默认输出文件夹',
+        '   - localOutputDir：可选，仅允许安全相对路径（如 outputs/demo，<= 240 字符），禁止绝对路径或 ..',
+        '   - driveFolderId：可选，^[A-Za-z0-9_-]{8,128}$（留空则自动使用默认输出文件夹）',
         '   - confirmBeforeStart / confirmSavePathBeforeRun / autoSaveEveryRound：布尔值',
         '   - taskPrompt：可选，最多 1200 字符',
         '5. 安全红线：严禁包含任何 API Key、Token、密码或本机绝对路径/用户名。',
@@ -185,8 +242,8 @@ export function createColabTab(ctx) {
       '',
       '[Strict Validation Rules]',
       '1. Output ONLY a single valid ```json code block with {"format": "model-scheduler-colab-presets-v1", "presets": [...]} (max 20 presets).',
-      '2. Unique IDs: each id must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and must not repeat inside the JSON.',
-      '3. Non-overlapping keywords across different presets (case-insensitive):',
+      '2. Unique IDs: each id must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and must not repeat inside the JSON. name <= 80 chars.',
+      '3. Non-overlapping keywords across different presets (max 12 per preset, <= 60 chars each; case-insensitive):',
       '   - No exact duplicate keyword across two different presets;',
       '   - No substring overlap across two different presets (e.g., if Preset A has "video gen", Preset B must NOT have "video");',
       '   - Avoid very short bare keywords; prefer action phrases (e.g., "use task-a", "run task-b");',
@@ -196,11 +253,12 @@ export function createColabTab(ctx) {
       '   - highMem: boolean (true only allowed for CPU, T4, A100; false otherwise)',
       '   - autoFallback: boolean (default false unless auto-fallback on capacity exhaustion is requested)',
       '   - fallbackChain: optional array (max 6) of {"accelerator": "...", "highMem": false}',
+      '   - fallbackPolicy: optional retry policy (integer fields; compliance bounds: base interval >=15s, max 5/tier & 300s/tier, max 12/600s total across chain): {"mode": "attempts|duration|any|all", "maxAttempts": 1..5, "maxDurationSec": 15..300, "retryIntervalSec": 15..60}',
       '   - lifecycle: persistent | ephemeral',
       '   - sessionName: optional, ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$',
       '   - outputMode: drive_resumable | local_download | keep_remote',
-      '   - localOutputDir: optional safe relative path (e.g. outputs/demo); no absolute paths or ".."',
-      '   - driveFolderId: optional (leave empty to auto-create default folder)',
+      '   - localOutputDir: optional safe relative path (e.g. outputs/demo, <= 240 chars); no absolute paths or ".."',
+      '   - driveFolderId: optional, ^[A-Za-z0-9_-]{8,128}$ (leave empty to auto-create default folder)',
       '   - confirmBeforeStart / confirmSavePathBeforeRun / autoSaveEveryRound: boolean',
       '   - taskPrompt: optional, max 1200 chars',
       '5. Security: do NOT include any API keys, tokens, credentials, or local absolute paths.',
@@ -212,8 +270,12 @@ export function createColabTab(ctx) {
     ].join('\n');
   }
 
-  function renderColabFallbackChainEditor({ prefix, chain, disabled }) {
+  function renderColabFallbackChainEditor({ prefix, chain, policy, disabled }) {
     const list = Array.isArray(chain) ? chain : [];
+    const pol = normalizeUiFallbackPolicy(policy);
+    const showAttempts = pol.mode === 'attempts' || pol.mode === 'any' || pol.mode === 'all';
+    const showDuration = pol.mode === 'duration' || pol.mode === 'any' || pol.mode === 'all';
+    const showInterval = pol.mode !== 'attempts' || pol.maxAttempts > 1;
     const rowsHtml =
       list.length === 0
         ? `<div class="muted">${esc(tr('colabFallbackEmpty'))}</div>`
@@ -239,8 +301,46 @@ export function createColabTab(ctx) {
             .join('');
     return `
       <div class="quota-box mt-2 stack-sm">
+        <div class="form-grid-4">
+          <div class="field">
+            <label>${esc(tr('colabFallbackPolicyModeLabel'))}</label>
+            <select data-colab-fp-mode="${esc(prefix)}"${disabled ? ' disabled' : ''}>
+              <option value="attempts" ${pol.mode === 'attempts' ? 'selected' : ''}>${esc(tr('colabFallbackModeAttempts'))}</option>
+              <option value="duration" ${pol.mode === 'duration' ? 'selected' : ''}>${esc(tr('colabFallbackModeDuration'))}</option>
+              <option value="any" ${pol.mode === 'any' ? 'selected' : ''}>${esc(tr('colabFallbackModeAny'))}</option>
+              <option value="all" ${pol.mode === 'all' ? 'selected' : ''}>${esc(tr('colabFallbackModeAll'))}</option>
+            </select>
+          </div>
+          ${
+            showAttempts
+              ? `<div class="field">
+                  <label>${esc(tr('colabFallbackMaxAttemptsLabel'))}</label>
+                  <input type="number" min="1" max="5" step="1" data-colab-fp-attempts="${esc(prefix)}" value="${esc(pol.maxAttempts)}"${disabled ? ' disabled' : ''} />
+                </div>`
+              : ''
+          }
+          ${
+            showDuration
+              ? `<div class="field">
+                  <label>${esc(tr('colabFallbackMaxDurationLabel'))}</label>
+                  <input type="number" min="15" max="300" step="5" data-colab-fp-duration="${esc(prefix)}" value="${esc(pol.maxDurationSec)}"${disabled ? ' disabled' : ''} />
+                </div>`
+              : ''
+          }
+          ${
+            showInterval
+              ? `<div class="field">
+                  <label>${esc(tr('colabFallbackRetryIntervalLabel'))}</label>
+                  <input type="number" min="15" max="60" step="5" data-colab-fp-interval="${esc(prefix)}" value="${esc(pol.retryIntervalSec)}"${disabled ? ' disabled' : ''} />
+                </div>`
+              : ''
+          }
+        </div>
         <div class="card-header">
-          <span class="muted">${esc(tr('colabFallbackChainLabel'))}</span>
+          <div class="label-with-tip">
+            <span class="muted">${esc(tr('colabFallbackChainLabel'))}</span>
+            ${renderInfoTip({ id: `colab-fb-compliance-${prefix}`, title: tr('colabAutoFallbackLabel'), text: tr('colabFallbackComplianceNotice') })}
+          </div>
           <button type="button" class="btn btn-sm" data-colab-fb-add="${esc(prefix)}"${disabled || list.length >= 6 ? ' disabled' : ''}>+ ${esc(tr('colabFallbackAddTierBtn'))}</button>
         </div>
         ${rowsHtml}
@@ -582,7 +682,7 @@ export function createColabTab(ctx) {
                       <div class="slot-title">
                         <strong>${esc(p.name)}</strong>
                         <span class="badge badge-info">${esc(p.accelerator)}${p.highMem ? ' High-RAM' : ''}</span>
-                        ${p.autoFallback && Array.isArray(p.fallbackChain) && p.fallbackChain.length > 0 ? `<span class="badge badge-warn">${esc(tr('colabAutoFallbackLabel'))}</span>` : ''}
+                        ${p.autoFallback && Array.isArray(p.fallbackChain) && p.fallbackChain.length > 0 ? `<span class="badge badge-warn">${esc(formatFallbackBadgeLabel(p))}</span>` : ''}
                         <span class="badge badge-muted">${esc(p.lifecycle === 'ephemeral' ? tr('colabPresetLifecycleEphemeral') : tr('colabPresetLifecyclePersistent'))}</span>
                         ${p.sessionName ? `<span class="badge badge-muted mono">${esc(p.sessionName)}</span>` : ''}
                       </div>
@@ -699,7 +799,7 @@ export function createColabTab(ctx) {
                <input type="checkbox" ${idAttrs("colab-preset-auto-save-round")} ${pDraft.autoSaveEveryRound !== false ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
              </label>
            </div>
-           ${pDraft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'preset', chain: pDraft.fallbackChain, disabled: configLocked }) : ''}
+           ${pDraft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'preset', chain: pDraft.fallbackChain, policy: pDraft.fallbackPolicy, disabled: configLocked }) : ''}
            <div class="field">
              <label for="${domId("colab-preset-task-prompt")}">${esc(tr('colabPresetTaskPromptLabel'))}</label>
              <textarea ${idAttrs("colab-preset-task-prompt")} rows="2" placeholder="${esc(tr('colabPresetTaskPromptPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(pDraft.taskPrompt)}</textarea>
@@ -728,15 +828,15 @@ export function createColabTab(ctx) {
 
       <div class="subtab-bar">
         <div class="subtab-pills" role="tablist" aria-label="${esc(tr('colabQuotaTitle'))}">
-          <button type="button" class="subtab-pill${activeSubTab === 'runtime' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'runtime' ? 'true' : 'false'}" tabindex="${activeSubTab === 'runtime' ? '0' : '-1'}" data-colab-subtab="runtime">
+          <button type="button" ${idAttrs('colab-subtab-runtime')} class="subtab-pill${activeSubTab === 'runtime' ? ' active' : ''}" role="tab" aria-controls="${domId('colab-subpanel-runtime')}" aria-selected="${activeSubTab === 'runtime' ? 'true' : 'false'}" tabindex="${activeSubTab === 'runtime' ? '0' : '-1'}" data-colab-subtab="runtime">
             <span>${esc(tr('colabSubtabRuntime'))}</span>
             <span class="pill-count">${esc(String(sessions.length))}</span>
           </button>
-          <button type="button" class="subtab-pill${activeSubTab === 'presets' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'presets' ? 'true' : 'false'}" tabindex="${activeSubTab === 'presets' ? '0' : '-1'}" data-colab-subtab="presets">
+          <button type="button" ${idAttrs('colab-subtab-presets')} class="subtab-pill${activeSubTab === 'presets' ? ' active' : ''}" role="tab" aria-controls="${domId('colab-subpanel-presets')}" aria-selected="${activeSubTab === 'presets' ? 'true' : 'false'}" tabindex="${activeSubTab === 'presets' ? '0' : '-1'}" data-colab-subtab="presets">
             <span>${esc(tr('colabSubtabPresets'))}</span>
             <span class="pill-count">${esc(String(presets.length))}</span>
           </button>
-          <button type="button" class="subtab-pill${activeSubTab === 'files' ? ' active' : ''}" role="tab" aria-selected="${activeSubTab === 'files' ? 'true' : 'false'}" tabindex="${activeSubTab === 'files' ? '0' : '-1'}" data-colab-subtab="files">
+          <button type="button" ${idAttrs('colab-subtab-files')} class="subtab-pill${activeSubTab === 'files' ? ' active' : ''}" role="tab" aria-controls="${domId('colab-subpanel-files')}" aria-selected="${activeSubTab === 'files' ? 'true' : 'false'}" tabindex="${activeSubTab === 'files' ? '0' : '-1'}" data-colab-subtab="files">
             <span>${esc(tr('colabSubtabFiles'))}</span>
             ${filesPillBadge ? `<span class="pill-count">${esc(filesPillBadge)}</span>` : ''}
           </button>
@@ -746,7 +846,7 @@ export function createColabTab(ctx) {
         </div>
       </div>
 
-      <div class="subtab-panel" data-colab-subpanel="runtime"${activeSubTab !== 'runtime' ? ' hidden' : ''}>
+      <div class="subtab-panel" role="tabpanel" ${idAttrs('colab-subpanel-runtime')} aria-labelledby="${domId('colab-subtab-runtime')}" data-colab-subpanel="runtime"${activeSubTab !== 'runtime' ? ' hidden' : ''}>
         <section class="card">
           <div class="card-header">
             <div class="card-title-row">
@@ -769,9 +869,11 @@ export function createColabTab(ctx) {
 
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">${esc(tr('colabCreateTitle'))}</h2>
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabCreateTitle'))}</h2>
+              ${renderInfoTip({ id: 'colab-create', title: tr('colabCreateTitle'), text: tr('colabCreateHint') })}
+            </div>
           </div>
-          <div class="muted">${esc(tr('colabCreateHint'))}</div>
           <div class="form-grid-2">
             <div class="field">
               <label for="${domId("colab-new-session")}">${esc(tr('colabSessionNameLabel'))}</label>
@@ -792,8 +894,9 @@ export function createColabTab(ctx) {
               <input type="checkbox" ${idAttrs("colab-new-auto-fallback")} switch role="switch" ${draft.autoFallback ? 'checked' : ''}${createDisabled ? ' disabled' : ''} />
             </label>
           </div>
-          ${draft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'create', chain: draft.fallbackChain, disabled: createDisabled }) : ''}
+          ${draft.autoFallback ? renderColabFallbackChainEditor({ prefix: 'create', chain: draft.fallbackChain, policy: draft.fallbackPolicy, disabled: createDisabled }) : ''}
           <div class="editor-footer editor-footer-plain">
+            ${uiState.colabCreating ? `<span class="colab-create-progress muted" data-colab-create-progress>${esc(formatColabCreateProgress(uiState.colabCreateProgress))}</span><button type="button" class="btn btn-danger btn-sm" ${idAttrs("btn-colab-create-cancel")}>${esc(tr('colabCreateCancelBtn'))}</button>` : ''}
             <button type="button" class="btn btn-primary btn-sm" ${idAttrs("btn-colab-create")}${createDisabled ? ' disabled' : ''}>${esc(uiState.colabCreating ? tr('colabCreatingBtn') : tr('colabCreateBtn'))}</button>
           </div>
         </section>
@@ -833,12 +936,13 @@ export function createColabTab(ctx) {
         </section>
       </div>
 
-      <div class="subtab-panel" data-colab-subpanel="presets"${activeSubTab !== 'presets' ? ' hidden' : ''}>
+      <div class="subtab-panel" role="tabpanel" ${idAttrs('colab-subpanel-presets')} aria-labelledby="${domId('colab-subtab-presets')}" data-colab-subpanel="presets"${activeSubTab !== 'presets' ? ' hidden' : ''}>
         <section class="card">
           <div class="card-header">
             <div class="card-title-row">
               <h2 class="card-title">${esc(tr('colabPresetsTitle'))}</h2>
               <span class="badge badge-muted">${esc(String(presets.length))}</span>
+              ${renderInfoTip({ id: 'colab-presets', title: tr('colabPresetsTitle'), text: tr('colabPresetsHint') })}
             </div>
             <div class="slot-actions">
               <button type="button" class="btn btn-sm" ${idAttrs("btn-colab-preset-copy-ai-template")}>${esc(tr('colabPresetCopyAiTemplateBtn'))}</button>
@@ -847,7 +951,6 @@ export function createColabTab(ctx) {
               <button type="button" class="btn btn-primary btn-sm" ${idAttrs("btn-colab-preset-add")}${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetAddBtn'))}</button>
             </div>
           </div>
-          <div class="muted">${esc(tr('colabPresetsHint'))}</div>
           ${presetListHtml}
           ${presetEditorHtml}
           ${
@@ -892,7 +995,7 @@ export function createColabTab(ctx) {
         </section>
       </div>
 
-      <div class="subtab-panel" data-colab-subpanel="files"${activeSubTab !== 'files' ? ' hidden' : ''}>
+      <div class="subtab-panel" role="tabpanel" ${idAttrs('colab-subpanel-files')} aria-labelledby="${domId('colab-subtab-files')}" data-colab-subpanel="files"${activeSubTab !== 'files' ? ' hidden' : ''}>
         <section class="card">
           <div class="card-header">
             <div class="card-title-row">
@@ -957,13 +1060,15 @@ export function createColabTab(ctx) {
           </div>
           <div class="quota-box stack-sm">
             <div class="card-header">
-              <strong>${esc(tr('colabDriveSectionTitle'))}</strong>
+              <div class="label-with-tip">
+                <strong>${esc(tr('colabDriveSectionTitle'))}</strong>
+                ${renderInfoTip({ id: 'colab-drive-separate', title: tr('colabDriveSectionTitle'), text: tr('colabDriveSeparateAccountHint') })}
+              </div>
               <div class="slot-actions">
                 ${driveStatus?.ok ? `<span class="badge badge-ok">${esc(tr('colabDriveReadyBadge'))}</span>` : ''}
                 <button type="button" class="btn btn-sm" ${idAttrs("btn-colab-drive-check")} ${uiState.colabDriveChecking ? 'disabled' : ''}>${esc(tr('colabDriveCheckAuthBtn'))}</button>
               </div>
             </div>
-            <div class="muted">${esc(tr('colabDriveSeparateAccountHint'))}</div>
             ${
               driveStatus?.ok && (driveStatus.email || driveStatus.quotaProject)
                 ? `<div class="account-bar">
@@ -1189,6 +1294,52 @@ export function createColabTab(ctx) {
     if (uiState.colabPresetDraft) uiState.colabPresetDraft.autoSaveEveryRound = Boolean(ev.currentTarget.checked);
   });
   const getFbDraft = (prefix) => (prefix === 'create' ? uiState.colabCreateDraft : uiState.colabPresetDraft);
+  const ensureFbPolicy = (target) => {
+    if (!target.fallbackPolicy || typeof target.fallbackPolicy !== 'object') {
+      target.fallbackPolicy = { ...DEFAULT_COLAB_FALLBACK_POLICY };
+    }
+    return target.fallbackPolicy;
+  };
+  panelRoot.querySelectorAll('[data-colab-fp-mode]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const target = getFbDraft(sel.dataset.colabFpMode);
+      if (!target) return;
+      const pol = ensureFbPolicy(target);
+      pol.mode = ['attempts', 'duration', 'any', 'all'].includes(sel.value) ? sel.value : 'attempts';
+      render({ preserveView: true });
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fp-attempts]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const target = getFbDraft(inp.dataset.colabFpAttempts);
+      if (!target) return;
+      const pol = ensureFbPolicy(target);
+      const prevMax = pol.maxAttempts;
+      pol.maxAttempts = normalizeUiFallbackPolicy({ maxAttempts: inp.value }).maxAttempts;
+      inp.value = String(pol.maxAttempts);
+      if ((prevMax === 1) !== (pol.maxAttempts === 1)) {
+        render({ preserveView: true });
+      }
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fp-duration]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const target = getFbDraft(inp.dataset.colabFpDuration);
+      if (!target) return;
+      const pol = ensureFbPolicy(target);
+      pol.maxDurationSec = normalizeUiFallbackPolicy({ maxDurationSec: inp.value }).maxDurationSec;
+      inp.value = String(pol.maxDurationSec);
+    });
+  });
+  panelRoot.querySelectorAll('[data-colab-fp-interval]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const target = getFbDraft(inp.dataset.colabFpInterval);
+      if (!target) return;
+      const pol = ensureFbPolicy(target);
+      pol.retryIntervalSec = normalizeUiFallbackPolicy({ retryIntervalSec: inp.value }).retryIntervalSec;
+      inp.value = String(pol.retryIntervalSec);
+    });
+  });
   panelRoot.querySelectorAll('[data-colab-fb-add]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = getFbDraft(btn.dataset.colabFbAdd);
@@ -1411,6 +1562,7 @@ export function createColabTab(ctx) {
       highMem: Boolean(d.highMem),
       autoFallback: Boolean(d.autoFallback),
       fallbackChain: Array.isArray(d.fallbackChain) ? d.fallbackChain : [],
+      fallbackPolicy: normalizeUiFallbackPolicy(d.fallbackPolicy),
       lifecycle: d.lifecycle === 'ephemeral' ? 'ephemeral' : 'persistent',
       sessionName: String(d.sessionName || '').trim(),
       confirmBeforeStart: d.confirmBeforeStart !== false,
@@ -1450,6 +1602,7 @@ export function createColabTab(ctx) {
         fallbackChain: Array.isArray(found.fallbackChain)
           ? found.fallbackChain.map((tier) => (tier && typeof tier === 'object' ? { ...tier } : tier))
           : [],
+        fallbackPolicy: normalizeUiFallbackPolicy(found.fallbackPolicy),
         keywordsText: Array.isArray(found.keywords) ? found.keywords.join(', ') : '',
       };
       render({ preserveView: true });
@@ -1585,10 +1738,41 @@ export function createColabTab(ctx) {
     uiState.colabCreateDraft.autoFallback = Boolean(ev.currentTarget.checked);
     render({ preserveView: true });
   });
+  byId('btn-colab-create-cancel')?.addEventListener('click', async () => {
+    try {
+      await callTool('app_colab_cancel_create', {});
+      showToast(tr('toastColabCreateCancelled'));
+    } catch (e) {
+      showToast(e?.message || tr('actionFailed'));
+    }
+  });
   byId('btn-colab-create')?.addEventListener('click', async () => {
     if (!uiState.data?.colabQuota?.ok || uiState.colabCreating || uiState.colabActionBusy) return;
-    const { session, accelerator, highMem, autoFallback, fallbackChain } = uiState.colabCreateDraft;
+    const { session, accelerator, highMem, autoFallback, fallbackChain, fallbackPolicy } = uiState.colabCreateDraft;
+    const safePolicy = normalizeUiFallbackPolicy(fallbackPolicy);
     uiState.colabCreating = true;
+    uiState.colabCreateProgress = {
+      phase: 'attempting',
+      accelerator,
+      highMem: Boolean(highMem),
+      attempt: 1,
+      maxAttempts: safePolicy.mode === 'duration' ? 5 : safePolicy.maxAttempts,
+    };
+    if (uiState.colabCreatePollTimer) {
+      clearInterval(uiState.colabCreatePollTimer);
+      uiState.colabCreatePollTimer = null;
+    }
+    uiState.colabCreatePollTimer = setInterval(() => {
+      if (!uiState.colabCreating || !panelRoot?.isConnected) return;
+      void callTool('app_colab_create_status', {})
+        .then((st) => {
+          if (!uiState.colabCreating || !panelRoot?.isConnected || !st?.progress) return;
+          uiState.colabCreateProgress = st.progress;
+          const progEl = panelRoot.querySelector('[data-colab-create-progress]');
+          if (progEl) progEl.textContent = formatColabCreateProgress(st.progress);
+        })
+        .catch(() => {});
+    }, 1500);
     render({ preserveView: true });
     try {
       const res = await callTool('app_colab_create_runtime', {
@@ -1597,6 +1781,7 @@ export function createColabTab(ctx) {
         highMem,
         autoFallback: Boolean(autoFallback),
         fallbackChain: autoFallback && Array.isArray(fallbackChain) ? fallbackChain : [],
+        fallbackPolicy: autoFallback ? safePolicy : undefined,
       });
       if (res?.ok === false) throw new Error(res.error || tr('actionFailed'));
       if (Array.isArray(res.sessions)) reconcileColabActiveSessions(res.sessions);
@@ -1612,7 +1797,12 @@ export function createColabTab(ctx) {
     } catch (e) {
       showToast(translateServerMessage(uiState.lang, e?.message) || tr('actionFailed'));
     } finally {
+      if (uiState.colabCreatePollTimer) {
+        clearInterval(uiState.colabCreatePollTimer);
+        uiState.colabCreatePollTimer = null;
+      }
       uiState.colabCreating = false;
+      uiState.colabCreateProgress = null;
       if (uiState.tab === 'colab') render({ preserveView: true });
     }
   });

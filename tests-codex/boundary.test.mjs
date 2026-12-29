@@ -34,7 +34,7 @@ describe('Codex dist & compliance boundary', () => {
     assert.ok(existsSync(join(distDir, 'ui', 'console.css')));
     assert.ok(existsSync(join(mktDir, '.agents', 'plugins', 'marketplace.json')));
 
-    const res = await verifyCodexBoundary({ distCodexDir: distDir });
+    const res = await verifyCodexBoundary({ distCodexDir: distDir, marketplaceDir: mktDir });
     assert.equal(res.ok, true);
 
     const mkt = JSON.parse(await readFile(join(mktDir, '.agents', 'plugins', 'marketplace.json'), 'utf8'));

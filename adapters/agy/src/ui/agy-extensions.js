@@ -8,6 +8,7 @@
 export function createAgyExtensions(api) {
   const {
     byId,
+    domId,
     idAttrs,
     uiState,
     tr,
@@ -17,6 +18,7 @@ export function createAgyExtensions(api) {
     showToast,
     render,
     renderAfterMutation,
+    renderInfoTip,
     isConfigLockedByActiveRun,
     isEditingFormInput,
     translateServerMessage,
@@ -52,16 +54,16 @@ export function createAgyExtensions(api) {
               : 'triggerYieldOrchKeywordsOff';
 
         return `<div class="trigger-orchestrator-row">
-          <div class="trigger-orchestrator-copy">
-            <label class="trigger-orchestrator-title" for="toggle-yield-orchestrator">${esc(tr(yieldLabelKey))}</label>
-            <p class="trigger-orchestrator-hint" ${idAttrs('hint-yield-orchestrator')}>${esc(tr(yieldHintKey))}</p>
+          <div class="label-with-tip">
+            <label class="trigger-orchestrator-title" for="${domId('toggle-yield-orchestrator')}">${esc(tr(yieldLabelKey))}</label>
+            ${renderInfoTip({ id: 'yield-orchestrator', title: tr(yieldLabelKey), text: tr(yieldHintKey), bodyId: 'hint-yield-orchestrator' })}
           </div>
           <input
             ${idAttrs('toggle-yield-orchestrator')}
             type="checkbox"
             switch
             role="switch"
-            aria-describedby="hint-yield-orchestrator"
+            aria-describedby="${domId('hint-yield-orchestrator')}"
             data-orchestrator-mode="${esc(triggerMode)}"
             ${yieldForActiveMode ? 'checked' : ''}
             ${uiState.triggerMutating ? 'disabled' : ''}

@@ -12,6 +12,10 @@ import { dirname, join, resolve } from 'node:path';
 
 import { compareSemver, isHostAbsoluteCliPath, validateConfiguredCliPath } from './cli-manager.mjs';
 import {
+  normalizeColabFallbackPolicy,
+  validateColabFallbackPolicy,
+} from './colab-ops.mjs';
+import {
   DEFAULT_FALLBACK_LANGUAGE,
   HOST_LANGUAGE_PREF,
   SUPPORTED_LANGUAGES,
@@ -33,16 +37,24 @@ import {
 import {
   isPackyCodeProvider,
   isPackyConsoleUrl,
+  isUnifiedPackyProvider,
+  normalizePackyGroupList,
   PACKYCODE_CONSOLE_URL,
+  resolvePackyGroupWireApi,
 } from './packycode.mjs';
 import { findProviderTemplate, resolveTemplateDefaultBaseUrl } from './provider-templates.mjs';
 import { containsSecretFragment, expandSecretVariants, maskKey, safeShortMessage } from './redactor.mjs';
+import {
+  createDefaultStagePrompts,
+  normalizeStagePrompts,
+  validateStagePromptsPatch,
+} from './stage-prompts.mjs';
 import {
   createDefaultTriggers,
   DEFAULT_TRIGGER_ID,
   MAX_SKILL_DESCRIPTION_LENGTH,
   MAX_TRIGGER_COUNT,
-  measureSkillDescriptionLength,
+  measureSkillDescriptionLength as coreMeasureSkillDescriptionLength,
   normalizeTriggers,
   validateTriggerPhrase,
 } from './triggers-core.mjs';
@@ -190,6 +202,56 @@ const VALID_AGY_EXEC_MODES = new Set(['auto', 'accept-edits']);
 const SEMVER_EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const MAX_KEYS_PER_PROVIDER = 200;
 const MAX_COOLDOWN_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_PROVIDER_MODEL_GROUPS = 50;
+const VALID_KEY_GROUP_SOURCES = new Set(['', 'api', 'console', 'inferred', 'manual']);
+
+function sanitizeGroupModelsMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  let count = 0;
+  for (const [rawGroup, val] of Object.entries(raw)) {
+    if (count >= MAX_PROVIDER_MODEL_GROUPS) break;
+    const grp = String(rawGroup ?? '').trim().toLowerCase().slice(0, 40);
+    if (!grp || isForbiddenKey(grp) || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const fetchedModels = Array.isArray(val.fetchedModels)
+      ? [...new Set(val.fetchedModels.map((m) => String(m ?? '').trim()).filter(Boolean))]
+      : [];
+    const selectedModels = Array.isArray(val.selectedModels)
+      ? [...new Set(val.selectedModels.map((m) => String(m ?? '').trim()).filter(Boolean))]
+      : [];
+    out[grp] = { fetchedModels, selectedModels };
+    count++;
+  }
+  return out;
+}
+
+function sanitizeKeyTokenGroup(raw) {
+  return String(raw ?? '').trim().toLowerCase().slice(0, 40);
+}
+
+function sanitizeKeyTokenGroups(raw, fallbackSingle = '') {
+  const fromRaw = normalizePackyGroupList(raw);
+  if (fromRaw.length > 0) return fromRaw;
+  return normalizePackyGroupList(fallbackSingle);
+}
+
+function sanitizeKeyGroupSource(raw) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return VALID_KEY_GROUP_SOURCES.has(s) ? s : '';
+}
+
+function sanitizeKeyAutoGroups(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((g) => String(g ?? '').trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 12);
+}
+
+function sanitizeKeyExpiresAt(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
 
 export function normalizePlanMode(raw, fallback = 'serial') {
   const val = String(raw ?? '').trim().toLowerCase();
@@ -358,6 +420,9 @@ function validateColabPresetItem(p, { requireValidFields = true } = {}) {
       }
     }
   }
+  if (p.fallbackPolicy !== undefined) {
+    validateColabFallbackPolicy(p.fallbackPolicy);
+  }
   if (p.confirmSavePathBeforeRun !== undefined && typeof p.confirmSavePathBeforeRun !== 'boolean') {
     throw new Error('Invalid Colab confirmSavePathBeforeRun flag.');
   }
@@ -515,6 +580,7 @@ export function normalizeColabPresets(raw, fallback = []) {
       highMem,
       autoFallback: Boolean(item.autoFallback),
       fallbackChain: normalizeColabFallbackChain(item.fallbackChain, { accelerator, highMem }),
+      fallbackPolicy: normalizeColabFallbackPolicy(item.fallbackPolicy),
       lifecycle,
       sessionName,
       confirmBeforeStart: item.confirmBeforeStart !== false,
@@ -584,12 +650,14 @@ export function normalizeColabMonitor(raw, fallback = null) {
 }
 
 export function resolveSlotCooldownModelKey(slot, provider = null) {
-  return (
+  const baseKey =
     String(slot?.quotaGroup ?? '').trim() ||
     String(provider?.quotaGroupOverride ?? '').trim() ||
     String(slot?.model ?? '').trim() ||
-    String(provider?.defaultModel ?? '').trim()
-  );
+    String(provider?.defaultModel ?? '').trim();
+  const slotGrp = String(slot?.tokenGroup ?? '').trim().toLowerCase();
+  if (slotGrp) return `${slotGrp}:${baseKey}`;
+  return baseKey;
 }
 
 export function countEligibleStageModels(
@@ -615,7 +683,15 @@ export function countEligibleStageModels(
     }
     const provider = providers[providerId];
     if (!provider || typeof provider !== 'object' || provider.enabled === false) continue;
-    if (preferCliOnly && provider.wireApi === 'gemini') continue;
+    const isUnifiedPacky = isUnifiedPackyProvider(provider);
+    const tpl = String(provider.templateId || '').toLowerCase();
+    const legacyGroup = tpl === 'packycode-codex' ? 'codex' : tpl === 'packycode-claude' ? 'cc' : tpl === 'packycode-gemini' ? 'gemini' : '';
+    const effGroup = isPackyCodeProvider(provider)
+      ? String(slot.tokenGroup || provider.tokenGroup || legacyGroup).trim().toLowerCase()
+      : '';
+    if (isUnifiedPacky && !effGroup) continue;
+    const effectiveWireApi = isUnifiedPacky ? resolvePackyGroupWireApi(effGroup) : provider.wireApi;
+    if (preferCliOnly && effectiveWireApi === 'gemini') continue;
     if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
     if (provider.kind === 'subscription') {
       const subCli =
@@ -632,11 +708,8 @@ export function countEligibleStageModels(
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
     if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (provider.wireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
+    if (effectiveWireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
     if (isPackyCodeProvider(provider)) {
-      const grp = String(provider.tokenGroup || '').trim().toLowerCase();
-      const tpl = String(provider.templateId || '').toLowerCase();
-      const effGroup = grp || (tpl === 'packycode-codex' ? 'codex' : tpl === 'packycode-claude' ? 'cc' : '');
       const reqCli = effGroup === 'cc' ? 'claude' : effGroup === 'codex' || effGroup === 'codex-sale' ? 'codex' : '';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
     }
@@ -644,7 +717,9 @@ export function countEligibleStageModels(
     const used = perProvider.get(providerId) || 0;
     if (used >= cap) continue;
     if (dedupePairs) {
-      const pairKey = `${providerId}::${effectiveModel.toLowerCase()}`;
+      const pairKey = effGroup
+        ? `${providerId}::${effGroup}::${effectiveModel.toLowerCase()}`
+        : `${providerId}::${effectiveModel.toLowerCase()}`;
       if (seenPairs.has(pairKey)) continue;
       seenPairs.add(pairKey);
     }
@@ -922,7 +997,12 @@ export function createStoreModule(profile = {}) {
     configExtension = null,
     emitSessionId = false,
     builtinErrorMessages = {},
+    measureSkillDescriptionLength = coreMeasureSkillDescriptionLength,
   } = profile;
+  const measureSkillDescLen =
+    typeof measureSkillDescriptionLength === 'function'
+      ? measureSkillDescriptionLength
+      : coreMeasureSkillDescriptionLength;
 
   if (!builtinProvider?.id || !builtinProvider?.cli || !builtinProvider?.name) {
     throw new Error('createStoreModule requires profile.builtinProvider { id, cli, name }');
@@ -994,6 +1074,7 @@ function createDefaultConfig({
       maxParallel: 2,
       planConcurrency: 2,
       implementConcurrency: 2,
+      stagePrompts: createDefaultStagePrompts(),
       plan: [
         {
           id: `plan-${BUILTIN_ID}-default`,
@@ -1122,6 +1203,7 @@ function sanitizeProviderRecord(id, incoming) {
     baseUrl: isNoUrlSub ? '' : normalizeCustomBaseUrl(defaultBaseUrl, incoming?.baseUrl),
     wireApi,
     tokenGroup: isNoUrlSub ? '' : rawTokenGroup,
+    ...(isPacky && !isNoUrlSub && !rawTokenGroup && incoming?.unifiedGroups === true ? { unifiedGroups: true } : {}),
     consoleUrl: isNoUrlSub ? '' : rawConsoleUrl,
     balanceUserId: isNoUrlSub ? '' : rawBalanceUserId,
     endpointFailover: isNoUrlSub
@@ -1139,13 +1221,16 @@ function sanitizeProviderRecord(id, incoming) {
       : 300,
     planSandbox: 'read-only',
     implementSandbox: incoming?.implementSandbox === 'read-only' ? 'read-only' : 'workspace-write',
-    rotationMode: incoming?.rotationMode === 'round_robin' ? 'round_robin' : 'ordered',
+    rotationMode: !isSubscription && incoming?.rotationMode === 'round_robin' ? 'round_robin' : 'ordered',
     fetchedModels: Array.isArray(incoming?.fetchedModels)
       ? [...new Set(incoming.fetchedModels.map((m) => String(m).trim()).filter(Boolean))]
       : [],
     selectedModels: Array.isArray(incoming?.selectedModels)
       ? [...new Set(incoming.selectedModels.map((m) => String(m).trim()).filter(Boolean))]
       : [],
+    ...(incoming?.groupModels && typeof incoming.groupModels === 'object' && !Array.isArray(incoming.groupModels)
+      ? { groupModels: sanitizeGroupModelsMap(incoming.groupModels) }
+      : {}),
     modelsFetchedAt: incoming?.modelsFetchedAt || null,
   };
   if (isAgySub) {
@@ -1238,17 +1323,26 @@ function deepMergeConfig(base, incoming) {
               !isForbiddenKey(item.providerId) &&
               Object.hasOwn(out.providers, item.providerId),
           )
-          .map((item) => ({
-            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `${stage}-${randomUUID().slice(0, 8)}`,
-            providerId: item.providerId,
-            model: String(item.model ?? '').trim(),
-            label: String(item.label ?? '').trim() || out.providers[item.providerId].name,
-            enabled: item.enabled !== false,
-            quotaGroup: String(item.quotaGroup ?? '').trim(),
-            runner: normalizeSlotRunner(item.runner),
-            effort: out.providers[item.providerId]?.cli === 'agy' ? '' : normalizeSlotEffort(item.effort),
-          }));
+          .map((item) => {
+            const tokenGroup = sanitizeKeyTokenGroup(item.tokenGroup);
+            return {
+              id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `${stage}-${randomUUID().slice(0, 8)}`,
+              providerId: item.providerId,
+              model: String(item.model ?? '').trim(),
+              label: String(item.label ?? '').trim() || out.providers[item.providerId].name,
+              enabled: item.enabled !== false,
+              quotaGroup: String(item.quotaGroup ?? '').trim(),
+              ...(tokenGroup ? { tokenGroup } : {}),
+              runner: normalizeSlotRunner(item.runner),
+              effort: out.providers[item.providerId]?.cli === 'agy' ? '' : normalizeSlotEffort(item.effort),
+            };
+          });
       }
+    }
+    if (incoming.routing.stagePrompts !== undefined) {
+      out.routing.stagePrompts = normalizeStagePrompts(incoming.routing.stagePrompts, out.routing.stagePrompts);
+    } else {
+      out.routing.stagePrompts = normalizeStagePrompts(out.routing.stagePrompts);
     }
     if (routingExtension?.finalizeMerged) {
       routingExtension.finalizeMerged(out.routing, incoming.routing, out);
@@ -1389,16 +1483,29 @@ class SchedulerStore {
     const keys = {};
     for (const [pid, arr] of Object.entries(rawSecrets?.keys || {})) {
       if (!isForbiddenKey(pid) && Array.isArray(arr)) {
-        keys[pid] = arr.filter(
-          (item) =>
-            item &&
-            typeof item === 'object' &&
-            !Array.isArray(item) &&
-            typeof item.id === 'string' &&
-            item.id.trim() &&
-            typeof item.secret === 'string' &&
-            item.secret.trim(),
-        );
+        keys[pid] = arr
+          .filter(
+            (item) =>
+              item &&
+              typeof item === 'object' &&
+              !Array.isArray(item) &&
+              typeof item.id === 'string' &&
+              item.id.trim() &&
+              typeof item.secret === 'string' &&
+              item.secret.trim(),
+          )
+          .map((item) => {
+            const tokenGroups = sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup);
+            return {
+              ...item,
+              tokenGroup: tokenGroups[0] || '',
+              tokenGroups,
+              groupSource: sanitizeKeyGroupSource(item.groupSource),
+              autoGroups: sanitizeKeyAutoGroups(item.autoGroups),
+              tokenName: typeof item.tokenName === 'string' ? item.tokenName.trim().slice(0, 60) : '',
+              expiresAt: sanitizeKeyExpiresAt(item.expiresAt),
+            };
+          });
       }
     }
     const balanceCredentials = {};
@@ -1512,6 +1619,7 @@ class SchedulerStore {
       } else if (secRes.status === 'ok' && secRes.data && typeof secRes.data === 'object') {
         this.secrets = this._parseRawSecrets(secRes.data);
       }
+      this._clampSingleKeySubscriptionPoolsInPlace();
       this._cachedSecretVariants = null;
 
       this.runs = runsRes.status === 'ok' && Array.isArray(runsRes.data) ? runsRes.data.slice(-MAX_RUN_HISTORY) : [];
@@ -1803,6 +1911,7 @@ class SchedulerStore {
       const cfgRes = await readJsonDetailed(this.configPath);
       if (cfgRes.status === 'ok' && cfgRes.data) {
         this.config = deepMergeConfig(createDefaultConfig(), cfgRes.data);
+        this._clampSingleKeySubscriptionPoolsInPlace();
         this._configFp = cfgFp;
       }
     }
@@ -1832,7 +1941,11 @@ class SchedulerStore {
         for (const [pid, cur] of Object.entries(this.secrets.roundRobinCursor || {})) {
           if (!Number.isInteger(cur) || cur < 0) continue;
           // Do not resurrect cursors belonging to providers deleted on disk
-          if (!Object.hasOwn(this.config.providers || {}, pid) && !Object.hasOwn(parsed.keys || {}, pid)) {
+          const basePid = pid.includes(':') ? pid.slice(0, pid.indexOf(':')) : pid;
+          if (
+            !Object.hasOwn(this.config.providers || {}, basePid) &&
+            !Object.hasOwn(parsed.keys || {}, basePid)
+          ) {
             continue;
           }
           const diskHasCursor = Object.hasOwn(diskCursors, pid);
@@ -1847,6 +1960,7 @@ class SchedulerStore {
           }
         }
         this.secrets = parsed;
+        this._clampSingleKeySubscriptionPoolsInPlace();
         this._cachedSecretVariants = null;
         this._secretsFp = secFp;
         this._diskRoundRobinCursor = diskCursors;
@@ -2134,6 +2248,9 @@ class SchedulerStore {
       if (p.tokenGroup !== undefined && (typeof p.tokenGroup !== 'string' || p.tokenGroup.length > 40)) {
         throw paramErr();
       }
+      if (p.unifiedGroups !== undefined && typeof p.unifiedGroups !== 'boolean') {
+        throw paramErr();
+      }
       if (
         p.balanceUserId !== undefined &&
         (typeof p.balanceUserId !== 'string' ||
@@ -2173,6 +2290,24 @@ class SchedulerStore {
       if (p.selectedModels !== undefined && (!Array.isArray(p.selectedModels) || p.selectedModels.some((m) => typeof m !== 'string'))) {
         throw paramErr();
       }
+      if (p.groupModels !== undefined) {
+        if (!p.groupModels || typeof p.groupModels !== 'object' || Array.isArray(p.groupModels)) {
+          throw paramErr();
+        }
+        const entries = Object.entries(p.groupModels);
+        if (entries.length > MAX_PROVIDER_MODEL_GROUPS) throw paramErr();
+        for (const [gk, gv] of entries) {
+          if (isForbiddenKey(gk) || !gk.trim() || gk.length > 40) throw paramErr();
+          if (!gv || typeof gv !== 'object' || Array.isArray(gv)) throw paramErr();
+          if ('secret' in gv || 'apiKey' in gv || 'keys' in gv || 'systemAccessToken' in gv) throw paramErr();
+          if (gv.fetchedModels !== undefined && (!Array.isArray(gv.fetchedModels) || gv.fetchedModels.some((m) => typeof m !== 'string'))) {
+            throw paramErr();
+          }
+          if (gv.selectedModels !== undefined && (!Array.isArray(gv.selectedModels) || gv.selectedModels.some((m) => typeof m !== 'string'))) {
+            throw paramErr();
+          }
+        }
+      }
     }
 
     // Validate routing
@@ -2201,6 +2336,9 @@ class SchedulerStore {
         throw paramErr();
       }
     }
+    if (cfg.routing.stagePrompts !== undefined) {
+      validateStagePromptsPatch(cfg.routing.stagePrompts);
+    }
     for (const stage of ['plan', 'implement', ...extraRoutingStages]) {
       if (stage !== 'plan' && stage !== 'implement' && cfg.routing[stage] === undefined) {
         continue;
@@ -2217,6 +2355,9 @@ class SchedulerStore {
         }
         if (slot.model !== undefined && typeof slot.model !== 'string') throw paramErr();
         if (slot.quotaGroup !== undefined && typeof slot.quotaGroup !== 'string') throw paramErr();
+        if (slot.tokenGroup !== undefined && (typeof slot.tokenGroup !== 'string' || slot.tokenGroup.length > 40)) {
+          throw paramErr();
+        }
         if (slot.enabled !== undefined && typeof slot.enabled !== 'boolean') throw paramErr();
         if (slot.label !== undefined && typeof slot.label !== 'string') throw paramErr();
         if (slot.runner !== undefined && (typeof slot.runner !== 'string' || !VALID_SLOT_RUNNERS.has(slot.runner))) {
@@ -2444,7 +2585,7 @@ class SchedulerStore {
       if (!hasBuiltin && cfg.triggers.length >= MAX_TRIGGER_COUNT) {
         throw paramErr();
       }
-      if (measureSkillDescriptionLength(cfg.triggers) > MAX_SKILL_DESCRIPTION_LENGTH) {
+      if (measureSkillDescLen(cfg.triggers) > MAX_SKILL_DESCRIPTION_LENGTH) {
         throw paramErr();
       }
     }
@@ -2470,7 +2611,7 @@ class SchedulerStore {
         builtin: false,
       };
       const nextList = [...list, entry];
-      if (measureSkillDescriptionLength(nextList) > MAX_SKILL_DESCRIPTION_LENGTH) {
+      if (measureSkillDescLen(nextList) > MAX_SKILL_DESCRIPTION_LENGTH) {
         throw new Error(`触发词总长度超出官方技能描述上限（${MAX_SKILL_DESCRIPTION_LENGTH} 字符）`);
       }
       this.config.triggers = nextList;
@@ -2484,7 +2625,7 @@ class SchedulerStore {
       const item = list.find((t) => t.id === id);
       if (!item) throw new Error('触发词不存在');
       item.enabled = Boolean(enabled);
-      if (item.enabled && measureSkillDescriptionLength(list) > MAX_SKILL_DESCRIPTION_LENGTH) {
+      if (item.enabled && measureSkillDescLen(list) > MAX_SKILL_DESCRIPTION_LENGTH) {
         throw new Error(`触发词总长度超出官方技能描述上限（${MAX_SKILL_DESCRIPTION_LENGTH} 字符）`);
       }
       this.config.triggers = list;
@@ -2553,10 +2694,8 @@ class SchedulerStore {
 
   async importSafeConfig(raw, { currentPluginVersion = DEFAULT_VERSION } = {}) {
     const validatedConfig = this._validateBackupPayload(raw, currentPluginVersion);
-    return this._enqueue(async () => {
-      await this._reloadConfigIfChangedUnlocked();
-      const previousConfig = structuredClone(this.config);
-      const previousCooldowns = new Map(this.providerCooldowns);
+    return this._mutateConfigAndSecrets(() => {
+      const previousConfig = this.config;
       this.config = deepMergeConfig(createDefaultConfig(), validatedConfig);
       // Never import language configuration from backups; always keep local language preference.
       this.config.uiLanguage = previousConfig.uiLanguage;
@@ -2595,14 +2734,8 @@ class SchedulerStore {
       }
       // Routing/provider definitions may have changed: drop stale provider cooldowns.
       this.providerCooldowns.clear();
-      try {
-        await this._writeConfigUnlocked();
-      } catch (err) {
-        this.config = previousConfig;
-        this.providerCooldowns = previousCooldowns;
-        throw err;
-      }
-      return this.getConfig();
+      const secretsDirty = this._clampSingleKeySubscriptionPoolsInPlace();
+      return { configDirty: true, secretsDirty, value: this.getConfig() };
     });
   }
 
@@ -2640,6 +2773,13 @@ class SchedulerStore {
     }
     if ('selectedModels' in clean && !Array.isArray(clean.selectedModels)) {
       delete clean.selectedModels;
+    }
+    if ('groupModels' in clean) {
+      if (!clean.groupModels || typeof clean.groupModels !== 'object' || Array.isArray(clean.groupModels)) {
+        delete clean.groupModels;
+      } else {
+        clean.groupModels = sanitizeGroupModelsMap(clean.groupModels);
+      }
     }
     if ('rotationMode' in clean && clean.rotationMode !== 'ordered' && clean.rotationMode !== 'round_robin') {
       delete clean.rotationMode;
@@ -2702,6 +2842,10 @@ class SchedulerStore {
 
     if (!current.builtin && 'baseUrl' in clean) {
       clean.baseUrl = normalizeCustomBaseUrl(nextDefaultBaseUrl, clean.baseUrl);
+    }
+
+    if ('tokenGroup' in clean && String(clean.tokenGroup ?? '').trim()) {
+      clean.unifiedGroups = false;
     }
 
     const updated = sanitizeProviderRecord(providerId, {
@@ -2769,6 +2913,7 @@ class SchedulerStore {
       const defaultWire = tpl?.wireApi || (effectiveCli === 'claude' ? 'anthropic' : 'chat');
       const effectiveWire = normalizeWireApi(wireApi, defaultWire);
       const defaultBaseUrl = resolveTemplateDefaultBaseUrl(tpl, effectiveWire);
+      const rawAddGroup = String(tokenGroup ?? tpl?.tokenGroup ?? '').trim();
       const provider = sanitizeProviderRecord(id, {
         name: validName,
         templateId: tpl?.id || 'custom',
@@ -2776,7 +2921,8 @@ class SchedulerStore {
         defaultBaseUrl,
         baseUrl,
         wireApi: effectiveWire,
-        tokenGroup: tokenGroup ?? tpl?.tokenGroup ?? '',
+        tokenGroup: rawAddGroup,
+        ...(tpl?.unifiedGroups === true && !rawAddGroup ? { unifiedGroups: true } : {}),
         consoleUrl: consoleUrl ?? tpl?.consoleUrl ?? '',
         endpointFailover: endpointFailover ?? tpl?.endpointFailover,
         defaultModel: '',
@@ -2816,6 +2962,10 @@ class SchedulerStore {
       }
       delete this.secrets.keys[providerId];
       delete this.secrets.roundRobinCursor[providerId];
+      const cursorPrefix = `${providerId}:`;
+      for (const ck of Object.keys(this.secrets.roundRobinCursor)) {
+        if (ck.startsWith(cursorPrefix)) delete this.secrets.roundRobinCursor[ck];
+      }
       if (this.secrets.balanceCredentials) {
         delete this.secrets.balanceCredentials[providerId];
       }
@@ -2973,6 +3123,9 @@ class SchedulerStore {
           throw new Error('配置参数错误');
         }
       }
+      if ('stagePrompts' in routingPatch && routingPatch.stagePrompts !== undefined) {
+        validateStagePromptsPatch(routingPatch.stagePrompts);
+      }
       if (routingExtension?.validatePatch) {
         routingExtension.validatePatch(routingPatch);
       }
@@ -3097,10 +3250,32 @@ class SchedulerStore {
   async importColabPresets(rawInput, { mode = 'merge' } = {}) {
     let parsed = rawInput;
     if (typeof rawInput === 'string') {
+      const trimmed = rawInput.trim();
       try {
-        parsed = JSON.parse(rawInput);
+        parsed = JSON.parse(trimmed);
       } catch {
-        throw new Error('Invalid Colab preset JSON.');
+        // Allow pasting full AI replies containing fenced ```json blocks (matches stage-prompts import).
+        const fenceRe = /```(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)```/gu;
+        let lastValid = null;
+        let lastFormatMatch = null;
+        for (const match of trimmed.matchAll(fenceRe)) {
+          const body = String(match[1] ?? '').trim();
+          if (!body) continue;
+          try {
+            const candidate = JSON.parse(body);
+            if (Array.isArray(candidate) || (candidate && typeof candidate === 'object')) {
+              lastValid = candidate;
+              if (candidate?.format === COLAB_PRESETS_EXPORT_FORMAT) {
+                lastFormatMatch = candidate;
+              }
+            }
+          } catch {
+            // keep scanning other fenced blocks
+          }
+        }
+        if (lastFormatMatch) parsed = lastFormatMatch;
+        else if (lastValid) parsed = lastValid;
+        else throw new Error('Invalid Colab preset JSON.');
       }
     }
     let incomingList;
@@ -3265,6 +3440,12 @@ class SchedulerStore {
           lastError: effectiveLastError,
           successCount: outcomeCounts.successCount,
           failCount: outcomeCounts.failCount,
+          tokenGroup: sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup)[0] || '',
+          tokenGroups: sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup),
+          groupSource: sanitizeKeyGroupSource(item.groupSource),
+          autoGroups: sanitizeKeyAutoGroups(item.autoGroups),
+          tokenName: typeof item.tokenName === 'string' ? item.tokenName.trim().slice(0, 60) : '',
+          expiresAt: sanitizeKeyExpiresAt(item.expiresAt),
           createdAt: item.createdAt,
         };
       });
@@ -3282,12 +3463,17 @@ class SchedulerStore {
     return all;
   }
 
-  async addKey(providerId, { label, secret }) {
+  async addKey(providerId, { label, secret, tokenGroup = '', tokenGroups = null, groupSource = '' }) {
     const trimmed = String(secret ?? '').trim();
     if (trimmed.length < 8) throw new Error('API Key is too short.');
     if (CONTROL_OR_WS_RE.test(trimmed)) {
       throw new Error('API Key must not contain whitespace or control characters.');
     }
+    const normGroups = sanitizeKeyTokenGroups(
+      tokenGroups !== null && tokenGroups !== undefined ? tokenGroups : tokenGroup,
+    );
+    const normGroup = normGroups[0] || '';
+    const normSource = normGroups.length > 0 ? sanitizeKeyGroupSource(groupSource) || 'manual' : '';
     return this._mutateSecrets(
       () => {
         const { pool, provider } = this._requireKeyPool(providerId);
@@ -3314,6 +3500,12 @@ class SchedulerStore {
           outcomeEvents: [],
           successCount: 0,
           failCount: 0,
+          tokenGroup: normGroup,
+          tokenGroups: normGroups,
+          groupSource: normSource,
+          autoGroups: [],
+          tokenName: '',
+          expiresAt: null,
           createdAt: new Date().toISOString(),
         };
         pool.push(entry);
@@ -3323,7 +3515,12 @@ class SchedulerStore {
     );
   }
 
-  async bulkImportKeys(providerId, rawText) {
+  async bulkImportKeys(providerId, rawText, { tokenGroup = '', tokenGroups = null, groupSource = '' } = {}) {
+    const normGroups = sanitizeKeyTokenGroups(
+      tokenGroups !== null && tokenGroups !== undefined ? tokenGroups : tokenGroup,
+    );
+    const normGroup = normGroups[0] || '';
+    const normSource = normGroups.length > 0 ? sanitizeKeyGroupSource(groupSource) || 'manual' : '';
     return this._mutateSecrets(
       () => {
         const { pool, provider } = this._requireKeyPool(providerId);
@@ -3338,6 +3535,7 @@ class SchedulerStore {
           .filter(Boolean);
         let addedCount = 0;
         let skippedCount = 0;
+        const addedKeyIds = [];
         const existingSecrets = new Set(pool.map((k) => k.secret));
         for (const line of lines) {
           if (line.startsWith('#') || line.startsWith('//')) {
@@ -3360,8 +3558,9 @@ class SchedulerStore {
             skippedCount++;
             continue;
           }
+          const newId = `key-${randomUUID().slice(0, 8)}`;
           pool.push({
-            id: `key-${randomUUID().slice(0, 8)}`,
+            id: newId,
             label: label || `${pName} Key #${pool.length + 1}`,
             secret,
             enabled: true,
@@ -3373,18 +3572,109 @@ class SchedulerStore {
             outcomeEvents: [],
             successCount: 0,
             failCount: 0,
+            tokenGroup: normGroup,
+            tokenGroups: [...normGroups],
+            groupSource: normSource,
+            autoGroups: [],
+            tokenName: '',
+            expiresAt: null,
             createdAt: new Date().toISOString(),
           });
           existingSecrets.add(secret);
+          addedKeyIds.push(newId);
           addedCount++;
         }
         return {
           dirty: addedCount > 0,
-          value: { addedCount, skippedCount, wasFirst: wasEmpty && addedCount > 0 },
+          value: { addedCount, skippedCount, wasFirst: wasEmpty && addedCount > 0, addedKeyIds },
         };
       },
       { syncConfig: true, writeOnlyIfDirty: true },
     );
+  }
+
+  _applyKeyMetaPatchInPlace(item, patch) {
+    let dirty = false;
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      const nextLabel = patch.label.trim().slice(0, 60);
+      if (item.label !== nextLabel) {
+        item.label = nextLabel;
+        dirty = true;
+      }
+    }
+    if (typeof patch.enabled === 'boolean' && item.enabled !== patch.enabled) {
+      item.enabled = patch.enabled;
+      dirty = true;
+    }
+    if ('tokenGroups' in patch || 'tokenGroup' in patch) {
+      const nextGroups = 'tokenGroups' in patch
+        ? sanitizeKeyTokenGroups(patch.tokenGroups)
+        : sanitizeKeyTokenGroups(patch.tokenGroup);
+      const nextGroup = nextGroups[0] || '';
+      if (JSON.stringify(sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup)) !== JSON.stringify(nextGroups)) {
+        item.tokenGroups = nextGroups;
+        dirty = true;
+      }
+      if (item.tokenGroup !== nextGroup) {
+        item.tokenGroup = nextGroup;
+        dirty = true;
+      }
+      const nextSource = nextGroups.length > 0
+        ? sanitizeKeyGroupSource(patch.groupSource) || 'manual'
+        : '';
+      if (item.groupSource !== nextSource) {
+        item.groupSource = nextSource;
+        dirty = true;
+      }
+      if (!('autoGroups' in patch) && !nextGroups.includes('auto') && Array.isArray(item.autoGroups) && item.autoGroups.length > 0) {
+        item.autoGroups = [];
+        dirty = true;
+      }
+    } else if ('groupSource' in patch) {
+      const curGroups = sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup);
+      const nextSource = curGroups.length > 0 ? sanitizeKeyGroupSource(patch.groupSource) : '';
+      if (item.groupSource !== nextSource) {
+        item.groupSource = nextSource;
+        dirty = true;
+      }
+    }
+    if (patch.confirmGroup && (sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup).length > 0 || item.tokenGroup)) {
+      if (item.groupSource !== 'manual' && item.groupSource !== 'console' && item.groupSource !== 'api') {
+        item.groupSource = 'manual';
+        dirty = true;
+      }
+    }
+    if ('autoGroups' in patch) {
+      const nextAuto = sanitizeKeyAutoGroups(patch.autoGroups);
+      if (JSON.stringify(item.autoGroups || []) !== JSON.stringify(nextAuto)) {
+        item.autoGroups = nextAuto;
+        dirty = true;
+      }
+    }
+    if ('tokenName' in patch) {
+      const nextName = typeof patch.tokenName === 'string' ? patch.tokenName.trim().slice(0, 60) : '';
+      if ((item.tokenName || '') !== nextName) {
+        item.tokenName = nextName;
+        dirty = true;
+      }
+    }
+    if ('expiresAt' in patch) {
+      const nextExp = sanitizeKeyExpiresAt(patch.expiresAt);
+      if ((item.expiresAt || null) !== nextExp) {
+        item.expiresAt = nextExp;
+        dirty = true;
+      }
+    }
+    if (patch.resetState) {
+      item.status = 'unknown';
+      item.cooldownUntil = null;
+      item.lastError = '';
+      item.outcomeEvents = [];
+      item.successCount = 0;
+      item.failCount = 0;
+      dirty = true;
+    }
+    return dirty;
   }
 
   async updateKeyMeta(providerId, keyId, patch) {
@@ -3394,19 +3684,28 @@ class SchedulerStore {
         const pool = this._requirePaygPool(providerId);
         const item = pool.find((k) => k.id === keyId);
         if (!item) throw new Error('Key not found.');
-        if (typeof patch.label === 'string' && patch.label.trim()) item.label = patch.label.trim().slice(0, 60);
-        if (typeof patch.enabled === 'boolean') item.enabled = patch.enabled;
-        if (patch.resetState) {
-          item.status = 'unknown';
-          item.cooldownUntil = null;
-          item.lastError = '';
-          item.outcomeEvents = [];
-          item.successCount = 0;
-          item.failCount = 0;
-        }
+        this._applyKeyMetaPatchInPlace(item, patch);
         return this.getPublicKeys(providerId);
       },
       { syncConfig: true },
+    );
+  }
+
+  async batchUpdateKeyMeta(providerId, updates = []) {
+    if (!Array.isArray(updates) || updates.length === 0) return this.getPublicKeys(providerId);
+    return this._mutateSecrets(
+      () => {
+        const pool = this._requirePaygPool(providerId);
+        let anyDirty = false;
+        for (const u of updates) {
+          if (!u || !u.keyId || !u.patch || typeof u.patch !== 'object') continue;
+          const item = pool.find((k) => k.id === u.keyId);
+          if (!item) continue;
+          if (this._applyKeyMetaPatchInPlace(item, u.patch)) anyDirty = true;
+        }
+        return { dirty: anyDirty, value: this.getPublicKeys(providerId) };
+      },
+      { syncConfig: true, writeOnlyIfDirty: true },
     );
   }
 
@@ -3478,22 +3777,50 @@ class SchedulerStore {
     return pool.find((k) => k.id === keyId) || null;
   }
 
+  _clampSingleKeySubscriptionPoolsInPlace() {
+    let changed = false;
+    for (const [pid, prov] of Object.entries(this.config?.providers || {})) {
+      if (prov?.cli === 'opencode' && Object.hasOwn(this.secrets?.keys || {}, pid)) {
+        const pool = this.secrets.keys[pid];
+        if (Array.isArray(pool) && pool.length > 1) {
+          this.secrets.keys[pid] = pool.slice(0, 1);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this._cachedSecretVariants = null;
+    return changed;
+  }
+
   selectCandidateKeys(providerId, nowOrOpts = Date.now(), maybeOpts = undefined) {
     let now;
     let advanceCursor;
+    let tokenGroup = '';
     if (nowOrOpts && typeof nowOrOpts === 'object') {
       now = Number.isFinite(nowOrOpts.now) ? nowOrOpts.now : Date.now();
       advanceCursor = nowOrOpts.advanceCursor === undefined ? false : Boolean(nowOrOpts.advanceCursor);
+      tokenGroup = String(nowOrOpts.tokenGroup ?? '').trim().toLowerCase();
     } else {
       now = Number.isFinite(nowOrOpts) ? nowOrOpts : Date.now();
       const opts = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
       advanceCursor = opts.advanceCursor === undefined ? true : Boolean(opts.advanceCursor);
+      tokenGroup = String(opts.tokenGroup ?? '').trim().toLowerCase();
     }
-    const pool =
+    const provider = ownProvider(this.config.providers, providerId);
+    const isPacky = isPackyCodeProvider(provider);
+    const isUnifiedPacky = isUnifiedPackyProvider(provider);
+    if (isUnifiedPacky && !tokenGroup) {
+      // Safety lock: ungrouped slots on unified PackyCode must never dispatch arbitrary keys.
+      return [];
+    }
+    const rawPool =
       !isForbiddenKey(providerId) && Object.hasOwn(this.secrets.keys, providerId)
         ? this.secrets.keys[providerId] || []
         : [];
-    const mode = ownProvider(this.config.providers, providerId)?.rotationMode || 'ordered';
+    // OpenCode Go is strictly a single-account personal subscription: never pool/rotate >1 key.
+    const pool = provider?.cli === 'opencode' ? rawPool.slice(0, 1) : rawPool;
+    const mode = provider?.rotationMode || 'ordered';
+    const effTargetGroup = tokenGroup || String(provider?.tokenGroup ?? '').trim().toLowerCase();
     const available = pool.filter((item) => {
       if (!item || typeof item !== 'object') return false;
       if (item.enabled === false) return false;
@@ -3501,16 +3828,27 @@ class SchedulerStore {
       const untilMs = item.cooldownUntil ? Date.parse(item.cooldownUntil) : NaN;
       if (Number.isFinite(untilMs) && untilMs > now) return false;
       if (item.status === 'exhausted' && !(Number.isFinite(untilMs) && untilMs <= now)) return false;
+      if (isPacky) {
+        // Strict safety lock across ALL PackyCode providers: unconfirmed inferred keys must never dispatch.
+        if (item.groupSource === 'inferred') return false;
+        const keyGroups = sanitizeKeyTokenGroups(item.tokenGroups, item.tokenGroup);
+        if (isUnifiedPacky) {
+          if (!keyGroups.includes(tokenGroup)) return false;
+        } else if (effTargetGroup && keyGroups.length > 0 && !keyGroups.includes(effTargetGroup)) {
+          return false;
+        }
+      }
       return true;
     });
     if (available.length <= 1 || mode !== 'round_robin') return available;
+    const cursorKey = isUnifiedPacky ? `${providerId}:${tokenGroup}` : providerId;
     const rawCursor =
-      this.secrets.roundRobinCursor && Object.hasOwn(this.secrets.roundRobinCursor, providerId)
-        ? Number(this.secrets.roundRobinCursor[providerId])
+      this.secrets.roundRobinCursor && Object.hasOwn(this.secrets.roundRobinCursor, cursorKey)
+        ? Number(this.secrets.roundRobinCursor[cursorKey])
         : 0;
     const cursor = (Number.isFinite(rawCursor) && rawCursor >= 0 ? Math.floor(rawCursor) : 0) % available.length;
     if (advanceCursor) {
-      this.secrets.roundRobinCursor[providerId] = (cursor + 1) % available.length;
+      this.secrets.roundRobinCursor[cursorKey] = (cursor + 1) % available.length;
     }
     return [...available.slice(cursor), ...available.slice(0, cursor)];
   }

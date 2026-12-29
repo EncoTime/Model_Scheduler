@@ -209,11 +209,20 @@ const uiState = {
   colabWhoami: hostBridge.initialColabOverview?.whoami || null,
   colabTelemetryTimer: null,
   colabCreating: false,
+  colabCreateProgress: null,
+  colabCreatePollTimer: null,
   colabActionBusy: null,
   confirmStopColabTarget: null,
   confirmStopAllColab: false,
   confirmLogoutColab: false,
-  colabCreateDraft: { session: '', accelerator: 'CPU', highMem: false, autoFallback: false, fallbackChain: [] },
+  colabCreateDraft: {
+    session: '',
+    accelerator: 'CPU',
+    highMem: false,
+    autoFallback: false,
+    fallbackChain: [],
+    fallbackPolicy: { mode: 'attempts', maxAttempts: 1, maxDurationSec: 60, retryIntervalSec: 15 },
+  },
   colabExecSession: '',
   colabExecCode: '',
   colabExecTimeoutSec: 120,
@@ -228,6 +237,11 @@ const uiState = {
   colabSubTab: hostBridge.initialColabSubTab || 'runtime',
   colabPresetEditingId: hostBridge.initialEditPresetId || null,
   colabPresetDraft: null,
+  stagePromptsDraft: null,
+  stagePromptsExportText: '',
+  stagePromptsImportOpen: false,
+  stagePromptsImportMode: 'merge',
+  stagePromptsImportText: '',
   colabPresetExportText: '',
   colabPresetImportOpen: false,
   colabPresetImportText: '',
@@ -991,10 +1005,11 @@ async function fetchColabQuota({
 }
 
 const COLAB_AUTH_WAIT_ERROR_CODES = new Set(['not_logged_in', 'auth_failed', 'keyring_error']);
+const COLAB_FAST_AUTH_POLL_CODES = new Set(['not_logged_in', 'keyring_error']);
 const COLAB_AUTH_POLL_INTERVAL_MS = 3000;
-const COLAB_LIVE_SYNC_INTERVAL_MS = 10_000;
+const COLAB_LIVE_SYNC_INTERVAL_MS = 120_000;
 const COLAB_AUTH_WATCH_WINDOW_MS = 3 * 60 * 1000;
-const COLAB_FOCUS_REFRESH_MIN_GAP_MS = 1500;
+const COLAB_FOCUS_REFRESH_MIN_GAP_MS = 10_000;
 const COLAB_TELEMETRY_TICK_MS = 15_000;
 
 function formatColabDurationUi(uptimeSec) {
@@ -1179,6 +1194,16 @@ function isColabAwaitingAuth(data = uiState.data) {
   return false;
 }
 
+function isColabFastAuthPolling(data = uiState.data) {
+  if (!data?.config?.colabMonitor?.enabled || !data?.clis?.colab?.installed) return false;
+  const q = data.colabQuota;
+  if (q && !q.ok && COLAB_FAST_AUTH_POLL_CODES.has(q.errorCode)) return true;
+  if (uiState.tab === 'colab' && !uiState.colabSessionsOk && COLAB_FAST_AUTH_POLL_CODES.has(uiState.colabSessionsErrorCode)) {
+    return true;
+  }
+  return false;
+}
+
 function stopColabAuthPolling() {
   if (uiState.colabAuthPollTimer) {
     clearInterval(uiState.colabAuthPollTimer);
@@ -1212,7 +1237,7 @@ function clearColabSignedInState({ error = '', errorCode = '' } = {}) {
   uiState.colabStopInspectingTarget = null;
 }
 
-async function probeColabStatus({ bypassBurstGuard = false } = {}) {
+async function probeColabStatus({ forceRefresh = false, bypassBurstGuard = false } = {}) {
   if (
     document.hidden ||
     !uiState.data ||
@@ -1230,7 +1255,7 @@ async function probeColabStatus({ bypassBurstGuard = false } = {}) {
   const prevErrorCode = prevOk ? '' : String(prevQuota?.errorCode || '');
   try {
     const res = await callTool('app_refresh_colab_quota', {
-      forceRefresh: true,
+      forceRefresh: Boolean(forceRefresh || bypassBurstGuard),
       background: true,
       bypassBurstGuard: Boolean(bypassBurstGuard),
     });
@@ -1306,7 +1331,7 @@ async function probeColabStatus({ bypassBurstGuard = false } = {}) {
 }
 
 async function probeColabAuthReady() {
-  return probeColabStatus({ bypassBurstGuard: false });
+  return probeColabStatus({ forceRefresh: true, bypassBurstGuard: false });
 }
 
 function ensureColabAuthPolling() {
@@ -1325,9 +1350,9 @@ function ensureColabAuthPolling() {
     stopColabAuthPolling();
     return;
   }
-  const desiredMode = isColabAwaitingAuth()
+  const desiredMode = isColabFastAuthPolling()
     ? 'auth'
-    : uiState.data?.colabQuota?.ok
+    : uiState.tab === 'colab' && uiState.data?.colabQuota?.ok
       ? 'live'
       : null;
   if (!desiredMode) {
@@ -1366,7 +1391,7 @@ function ensureColabAuthPolling() {
         return;
       }
       if (uiState.colabPollMode === 'auth') {
-        if (!isColabAwaitingAuth()) {
+        if (!isColabFastAuthPolling()) {
           ensureColabAuthPolling();
           return;
         }
@@ -1375,11 +1400,13 @@ function ensureColabAuthPolling() {
           stopColabAuthPolling();
           return;
         }
-      } else if (uiState.colabPollMode === 'live' && !uiState.data?.colabQuota?.ok) {
+        void probeColabStatus({ forceRefresh: true, bypassBurstGuard: false });
+        return;
+      } else if (uiState.colabPollMode === 'live' && (uiState.tab !== 'colab' || !uiState.data?.colabQuota?.ok)) {
         ensureColabAuthPolling();
         return;
       }
-      void probeColabStatus({ bypassBurstGuard: false });
+      void probeColabStatus({ forceRefresh: false, bypassBurstGuard: false });
     }, intervalMs);
   }
 }
@@ -1415,7 +1442,7 @@ function ensureColabDriveAuthPolling() {
     stopColabDriveAuthPolling({ resetWindow: false });
     return;
   }
-  const desiredMode = uiState.colabDriveStatus?.ok ? (onFilesSubTab ? 'live' : null) : 'auth';
+  const desiredMode = uiState.colabDriveStatus?.ok ? null : 'auth';
   if (!desiredMode) {
     stopColabDriveAuthPolling({ resetWindow: false });
     return;
@@ -1437,8 +1464,7 @@ function ensureColabDriveAuthPolling() {
     stopColabDriveAuthPolling({ resetWindow: false });
   }
   if (!uiState.colabDriveAuthWatchTimer) {
-    const intervalMs =
-      desiredMode === 'auth' ? COLAB_AUTH_POLL_INTERVAL_MS : COLAB_LIVE_SYNC_INTERVAL_MS;
+    const intervalMs = Math.max(COLAB_AUTH_POLL_INTERVAL_MS, 5000);
     uiState.colabDrivePollMode = desiredMode;
     uiState.colabDriveAuthWatchTimer = setInterval(() => {
       if (
@@ -1456,16 +1482,13 @@ function ensureColabDriveAuthPolling() {
           ensureColabDriveAuthPolling();
           return;
         }
-      } else if (uiState.colabDrivePollMode === 'live' && (!uiState.colabDriveStatus?.ok || uiState.colabSubTab !== 'files')) {
-        ensureColabDriveAuthPolling();
-        return;
       }
-      void fetchColabDriveStatus({ silent: true });
+      void fetchColabDriveStatus({ silent: true, forceRefresh: true });
     }, intervalMs);
   }
 }
 
-async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
+async function fetchColabDriveStatus({ silent = true, forceRefresh = false, quotaProject } = {}) {
   if (uiState.colabDriveChecking && silent) return false;
   const epoch = uiState.stateEpoch;
   const mySeq = (uiState.colabDriveReqSeq = (uiState.colabDriveReqSeq || 0) + 1);
@@ -1481,7 +1504,11 @@ async function fetchColabDriveStatus({ silent = true, quotaProject } = {}) {
   let statusChanged = false;
   if (!silent && uiState.tab === 'colab') render({ preserveView: true });
   try {
-    const res = await callTool('app_colab_drive_status', inputVal ? { quotaProject: inputVal } : {});
+    const payload = {
+      ...(inputVal ? { quotaProject: inputVal } : {}),
+      ...(!silent || forceRefresh ? { forceRefresh: true } : {}),
+    };
+    const res = await callTool('app_colab_drive_status', payload);
     if (epoch !== uiState.stateEpoch || mySeq !== uiState.colabDriveReqSeq) return false;
     const prev = uiState.colabDriveStatus;
     statusChanged =
@@ -1537,16 +1564,18 @@ function handleColabReturnFocus() {
   const now = Date.now();
   if (
     uiState.tab === 'colab' &&
+    uiState.colabSubTab === 'files' &&
     now - (uiState.colabDriveLastFocusCheckAtMs || 0) >= COLAB_FOCUS_REFRESH_MIN_GAP_MS
   ) {
     uiState.colabDriveLastFocusCheckAtMs = now;
-    if (!uiState.colabDriveStatus?.ok && uiState.colabSubTab === 'files') {
-      armColabDriveAuthWatch();
-    } else {
+    const driveWatching = !uiState.colabDriveStatus?.ok && uiState.colabDriveAuthWatchUntilMs > now;
+    if (!uiState.colabDriveStatus?.ok) {
       ensureColabDriveAuthPolling();
     }
-    void fetchColabDriveStatus({ silent: true });
+    void fetchColabDriveStatus({ silent: true, forceRefresh: driveWatching });
   }
+  const activeAuthWatch = isColabFastAuthPolling() && uiState.colabAuthWatchUntilMs > now;
+  if (!['routing', 'colab'].includes(uiState.tab) && !activeAuthWatch) return;
   if (now - (uiState.colabLastAutoCheckAtMs || 0) < COLAB_FOCUS_REFRESH_MIN_GAP_MS) return;
   if (!uiState.data?.clis?.colab?.installed) {
     uiState.colabLastAutoCheckAtMs = now;
@@ -1557,21 +1586,23 @@ function handleColabReturnFocus() {
         uiState.data.clis = det.clis;
         deferOrRenderForTabs(['clis', 'routing', 'colab']);
         if (uiState.tab === 'colab') {
-          void fetchColabOverview({ forceRefresh: true, silent: true });
+          void fetchColabOverview({ forceRefresh: false, silent: true });
         } else {
-          void fetchColabQuota({ forceRefresh: true, silent: true });
+          void fetchColabQuota({ forceRefresh: false, silent: true });
         }
       })
       .catch(() => {});
     return;
   }
-  if (isColabAwaitingAuth() || !uiState.data?.colabQuota) {
+  if (activeAuthWatch) {
     uiState.colabLastAutoCheckAtMs = now;
-    armColabAuthWatch();
-    void probeColabStatus({ bypassBurstGuard: true });
-  } else if (uiState.data?.colabQuota?.ok) {
+    void probeColabStatus({ forceRefresh: true, bypassBurstGuard: true });
+  } else if (uiState.data?.colabQuota?.ok || !uiState.data?.colabQuota) {
     uiState.colabLastAutoCheckAtMs = now;
-    void probeColabStatus({ bypassBurstGuard: true });
+    void probeColabStatus({ forceRefresh: false, bypassBurstGuard: false });
+  } else if (uiState.tab === 'colab' && uiState.data?.colabQuota?.errorCode === 'not_logged_in') {
+    uiState.colabLastAutoCheckAtMs = now;
+    void probeColabStatus({ forceRefresh: true, bypassBurstGuard: false });
   }
 }
 
@@ -1587,6 +1618,17 @@ const BACKGROUND_TOOL_NAMES = new Set([
   'app_refresh_colab_quota',
   'app_colab_overview',
   'app_refresh_provider_quotas',
+]);
+const READONLY_QUERY_TOOL_NAMES = new Set([
+  'app_get_state',
+  'app_get_logs',
+  'app_get_packy_catalog',
+  'app_colab_ls',
+  'app_colab_drive_status',
+  'app_cli_detect',
+  'app_check_update',
+  'app_colab_create_status',
+  'app_colab_exec_status',
 ]);
 let activeToolCalls = 0;
 const priorityToolQueue = [];
@@ -1605,7 +1647,7 @@ function drainToolCallQueue() {
 }
 
 async function callTool(name, args = {}) {
-  const isBackground = BACKGROUND_TOOL_NAMES.has(name) && !args?.forceRefresh;
+  const isBackground = BACKGROUND_TOOL_NAMES.has(name) && (Boolean(args?.background) || !args?.forceRefresh);
   return new Promise((resolve, reject) => {
     const entry = {
       run: async () => {
@@ -1614,6 +1656,14 @@ async function callTool(name, args = {}) {
             throw new Error(tr('actionFailed'));
           }
           const res = await hostBridge.callTool(name, args);
+          if (
+            !BACKGROUND_TOOL_NAMES.has(name) &&
+            !READONLY_QUERY_TOOL_NAMES.has(name) &&
+            !res?.error &&
+            res?.ok !== false
+          ) {
+            uiState.dirtyFormTab = null;
+          }
           resolve(res ?? {});
         } catch (err) {
           reject(err);
@@ -2517,6 +2567,7 @@ function setTab(tabName, { focusTab = false } = {}) {
   uiState.editingSlot = null;
   uiState.confirmUninstallCliId = null;
   uiState.pendingRenderAfterEdit = false;
+  uiState.dirtyFormTab = null;
   let activeBtn = null;
   qsa('.tab-btn').forEach((btn) => {
     const active = btn.dataset.tab === tabName;
@@ -2557,11 +2608,11 @@ function setTab(tabName, { focusTab = false } = {}) {
     ensureColabDriveAuthPolling();
   }
   if (tabName === 'routing' && uiState.data?.config?.colabMonitor?.enabled && uiState.data?.clis?.colab?.installed) {
-    if (isColabAwaitingAuth()) {
+    if (isColabFastAuthPolling()) {
       armColabAuthWatch();
-      void probeColabStatus({ bypassBurstGuard: true });
+      void probeColabStatus({ forceRefresh: false, bypassBurstGuard: false });
     } else if (uiState.data?.colabQuota?.ok) {
-      void probeColabStatus({ bypassBurstGuard: true });
+      void probeColabStatus({ forceRefresh: false, bypassBurstGuard: false });
     }
   }
   if (tabName === 'runs' && uiState.data) {
@@ -2736,11 +2787,15 @@ function getSlotStatusBadge(slot, stage = 'plan') {
     return { state: 'err', title: label, html: `<span class="badge badge-muted">${esc(label)}</span>` };
   }
 
-  const cdModelKey = slot.quotaGroup || provider.quotaGroupOverride || slot.model || provider.defaultModel || '';
+  const slotGroup = String(slot.tokenGroup || '').trim().toLowerCase();
+  const baseCdModelKey = slot.quotaGroup || provider.quotaGroupOverride || slot.model || provider.defaultModel || '';
+  const cdModelKey = slotGroup ? `${slotGroup}:${baseCdModelKey}` : baseCdModelKey;
   const cdKey = `${slot.providerId}:${cdModelKey}`;
+  const legacyCdKey = `${slot.providerId}:${baseCdModelKey}`;
   const cd =
     data.cooldowns && typeof data.cooldowns === 'object'
       ? (Object.hasOwn(data.cooldowns, cdKey) ? data.cooldowns[cdKey] : null) ||
+        (Object.hasOwn(data.cooldowns, legacyCdKey) ? data.cooldowns[legacyCdKey] : null) ||
         (Object.hasOwn(data.cooldowns, slot.providerId) ? data.cooldowns[slot.providerId] : null)
       : null;
   if (cd) {
@@ -2755,7 +2810,18 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   }
 
   if (typeof extensions !== 'undefined' && typeof extensions?.getCustomSlotStatusBadge === 'function') {
-    const custom = extensions.getCustomSlotStatusBadge(slot, stage, provider, data, { cliDisplayName, isKeyUsableUi, tr, esc });
+    const custom = extensions.getCustomSlotStatusBadge(slot, stage, provider, data, {
+      cliDisplayName,
+      isKeyUsableUi,
+      isPackyProviderUi,
+      isUnifiedPackyProviderUi,
+      getPackyGroupUi,
+      isPackyGroupRestrictedUi,
+      getPackyGroupRequiredCliUi,
+      packyCatalog: uiState.packyCatalog || null,
+      tr,
+      esc,
+    });
     if (custom) return custom;
   }
 
@@ -2800,10 +2866,41 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   }
 
   // Pay-as-you-go / relay provider: check key ring & model selection
-  const keys =
+  const isPacky = isPackyProviderUi(provider);
+  const isUnifiedPacky = isUnifiedPackyProviderUi(provider);
+  const effGroup = isPacky ? (slotGroup || getPackyGroupUi(provider)) : '';
+  if (isUnifiedPacky && !effGroup) {
+    const label = tr('packyGroupSelectPlaceholder');
+    return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+  }
+  const rawKeys =
     data.keys && Object.hasOwn(data.keys, slot.providerId) && Array.isArray(data.keys[slot.providerId])
       ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
       : [];
+  const readKeyGroupsInline = (k) => {
+    const raw =
+      Array.isArray(k?.tokenGroups) && k.tokenGroups.length > 0
+        ? k.tokenGroups
+        : k?.tokenGroup
+          ? [k.tokenGroup]
+          : [];
+    const out = [];
+    for (const entry of raw) {
+      const g = String(entry ?? '').trim().toLowerCase();
+      if (g && !out.includes(g)) out.push(g);
+    }
+    if (out.length > 1 && out.includes('auto')) return out.filter((g) => g !== 'auto');
+    return out;
+  };
+  const keys = isPacky
+    ? rawKeys.filter((k) => {
+        if (k.groupSource === 'inferred') return false;
+        const kGroups = readKeyGroupsInline(k);
+        if (isUnifiedPacky) return kGroups.includes(effGroup);
+        if (effGroup && kGroups.length > 0 && !kGroups.includes(effGroup)) return false;
+        return true;
+      })
+    : rawKeys;
   const usable = keys.filter((k) => isKeyUsableUi(k));
   if (keys.length === 0) {
     const label = tr('noKeyConfigured');
@@ -2819,17 +2916,19 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   }
 
   const readyKeyTip = tr('readyWithKeys', { usable: usable.length, total: keys.length });
+  const effWire = isUnifiedPacky && effGroup ? getPackyGroupRecommendedWireUi(effGroup) : provider.wireApi;
+  const effectiveProvider = effWire !== provider.wireApi ? { ...provider, wireApi: effWire } : provider;
 
   // PackyCode restricted groups (cc / codex / codex-sale) forbid HTTP fallback on backend;
   // align UI badge strictly with required official CLI readiness in both Stage 2 and Stage 3.
   const requested = slot.runner || 'auto';
-  if (isPackyRestrictedGroupUi(provider)) {
-    const requiredCli = getPackyRequiredCliUi(provider);
+  if (Boolean(isPacky && effGroup && isPackyGroupRestrictedUi(effGroup))) {
+    const requiredCli = getPackyGroupRequiredCliUi(effGroup);
     if (requiredCli) {
       if (requested !== 'auto' && requested !== requiredCli) {
         const label = tr('packyStrictCliBadge');
         const tip = tr('packyStrictCliNotice', {
-          group: getPackyGroupUi(provider),
+          group: effGroup,
           cli: cliDisplayName(requiredCli),
         });
         return { state: 'err', title: tip, html: `<span class="badge badge-warn">${esc(label)}</span>` };
@@ -2842,11 +2941,110 @@ function getSlotStatusBadge(slot, stage = 'plan') {
     }
   }
 
-  if (provider.wireApi === 'gemini') {
+  const getPackyKeyCompatInfo = (k) => {
+    const kGroups = readKeyGroupsInline(k);
+    const kGrp = effGroup || kGroups[0] || '';
+    if (!kGrp) return { blocked: false, restrictedGroup: '', reqCli: '', unresolvedAuto: false, overlap: false };
+    if (isPackyGroupRestrictedUi(kGrp)) {
+      return {
+        blocked: true,
+        restrictedGroup: kGrp,
+        reqCli: getPackyGroupRequiredCliUi(kGrp) || '',
+        unresolvedAuto: false,
+        overlap: false,
+      };
+    }
+    if (kGrp === 'auto') {
+      const kAuto = Array.isArray(k.autoGroups)
+        ? k.autoGroups.map((g) => String(g || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      if (kAuto.length === 0) {
+        return { blocked: false, restrictedGroup: '', reqCli: '', unresolvedAuto: true, overlap: false };
+      }
+      const restrictedAg = kAuto.find((ag) => isPackyGroupRestrictedUi(ag));
+      if (restrictedAg) {
+        return {
+          blocked: true,
+          restrictedGroup: restrictedAg,
+          reqCli: getPackyGroupRequiredCliUi(restrictedAg) || '',
+          unresolvedAuto: false,
+          overlap: false,
+        };
+      }
+    }
+    const otherRestricted = [...new Set([...kGroups, ...(Array.isArray(k.autoGroups) ? k.autoGroups.map((g) => String(g || '').trim().toLowerCase()) : [])])]
+      .filter((g) => g && g !== kGrp && isPackyGroupRestrictedUi(g));
+    if (otherRestricted.length > 0) {
+      const catGroups = Array.isArray(uiState?.packyCatalog?.groups) ? uiState.packyCatalog.groups : [];
+      const catMap = new Map(catGroups.filter((g) => g?.id).map((g) => [String(g.id).trim().toLowerCase(), g]));
+      const mLower = String(slot.model || provider.defaultModel || '').trim().toLowerCase();
+      const disjointNonRestrictedRe = /^(?:deepseek|glm|zai|minimax|qwen|kimi|moonshot|grok|gemini|hunyuan|mimo|baichuan|yi-|llama|mistral|command-)/iu;
+      for (const rg of otherRestricted) {
+        const gMeta = catMap.get(rg);
+        const rgModels = Array.isArray(gMeta?.models) && gMeta.models.length > 0
+          ? new Set(gMeta.models.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean))
+          : null;
+        const reqCli = getPackyGroupRequiredCliUi(rg) || '';
+        const overlaps = rgModels
+          ? !mLower || rgModels.has(mLower)
+          : !mLower ||
+            (reqCli === 'claude' && /claude|anthropic|sonnet|opus|haiku/iu.test(mLower)) ||
+            (reqCli === 'codex' && /^(?:gpt-|o[134](?:-|$)|codex|chatgpt)/iu.test(mLower)) ||
+            !disjointNonRestrictedRe.test(mLower);
+        if (overlaps) {
+          return {
+            blocked: true,
+            restrictedGroup: rg,
+            reqCli,
+            unresolvedAuto: false,
+            overlap: true,
+          };
+        }
+      }
+    }
+    return { blocked: false, restrictedGroup: '', reqCli: '', unresolvedAuto: false, overlap: false };
+  };
+  const checkPackyKeyRunnerCompat = (resolvedRunner) => {
+    if (!isPacky) return null;
+    let firstErr = null;
+    for (const k of usable) {
+      const info = getPackyKeyCompatInfo(k);
+      if (info.unresolvedAuto) {
+        if (resolvedRunner === 'http') {
+          const label = tr('packyStrictCliBadge');
+          firstErr = firstErr || { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+          continue;
+        }
+        return null;
+      }
+      if (info.blocked) {
+        if (!info.reqCli || resolvedRunner !== info.reqCli) {
+          const label = tr('packyStrictCliBadge');
+          const tip = info.reqCli
+            ? tr(info.overlap ? 'packyOverlapCliNotice' : 'packyStrictCliNotice', { group: info.restrictedGroup, cli: cliDisplayName(info.reqCli) })
+            : label;
+          firstErr = firstErr || { state: 'err', title: tip, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+          continue;
+        }
+        if (!data.clis?.[info.reqCli]?.installed) {
+          const label = tr('missingCli', { cli: cliDisplayName(info.reqCli) });
+          firstErr = firstErr || { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+          continue;
+        }
+        return null;
+      }
+      return null;
+    }
+    return firstErr;
+  };
+
+  if (effWire === 'gemini') {
     if (stage === 'implement' || (requested !== 'auto' && requested !== 'http')) {
       const label = tr('geminiPlanOnly');
       return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
     }
+    const compatErr = checkPackyKeyRunnerCompat('http');
+    if (compatErr) return compatErr;
     return { state: 'ok', title: readyKeyTip, html: '' };
   }
 
@@ -2855,6 +3053,8 @@ function getSlotStatusBadge(slot, stage = 'plan') {
       const label = tr('httpPlanOnly');
       return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
     }
+    const compatErr = checkPackyKeyRunnerCompat('http');
+    if (compatErr) return compatErr;
     return { state: 'ok', title: readyKeyTip, html: '' };
   }
 
@@ -2869,29 +3069,50 @@ function getSlotStatusBadge(slot, stage = 'plan') {
       const label = tr('missingCli', { cli: cliDisplayName(requested) });
       return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
     }
+    const compatErr = checkPackyKeyRunnerCompat(requested);
+    if (compatErr) return compatErr;
     return { state: 'ok', title: readyKeyTip, html: '' };
   }
 
-  // Auto mode: check compatible CLIs; planning seamlessly falls back to Direct HTTP API
-  const candidates = getPreferredCliCandidatesUi(provider, slot.model);
-  const installedCli = candidates.find((cid) => data.clis?.[cid]?.installed);
-  if (installedCli) {
-    return { state: 'ok', title: readyKeyTip, html: '' };
-  }
-  if (stage === 'plan') {
-    return { state: 'ok', title: readyKeyTip, html: '' };
-  }
-  // Mirror router.mjs resolveRuntimeRunner: for a non-OpenAI model on a chat endpoint,
-  // Stage 3 Auto can also run through the dsh CLI when Codex alone is unavailable.
+  // Auto mode: mirror router.mjs resolveRuntimeRunner exact selection order
+  const candidates = getPreferredCliCandidatesUi(effectiveProvider, slot.model);
   const effModelLower = String(slot.model || provider.defaultModel || '').toLowerCase();
+  const isResponsesCompatibleModel = /^(?:gpt-|o[134](?:-|$)|codex)/iu.test(effModelLower);
   if (
-    provider.wireApi === 'chat' &&
+    stage === 'implement' &&
+    effWire === 'chat' &&
     candidates.length === 1 &&
     candidates[0] === 'codex' &&
     effModelLower &&
-    !/^(?:gpt-|o[134](?:-|$)|codex)/iu.test(effModelLower) &&
-    ['dsh', 'codex'].some((cid) => data.clis?.[cid]?.installed)
+    !isResponsesCompatibleModel
   ) {
+    const resolvedAutoCli = ['dsh', 'codex'].find((cid) => data.clis?.[cid]?.installed);
+    if (resolvedAutoCli) {
+      const compatErr = checkPackyKeyRunnerCompat(resolvedAutoCli);
+      if (compatErr) return compatErr;
+      return { state: 'ok', title: readyKeyTip, html: '' };
+    }
+    const label = tr('missingCli', { cli: cliDisplayName(candidates[0]) });
+    return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
+  }
+  const installedCli = candidates.find(
+    (cid) =>
+      !(
+        stage === 'plan' &&
+        effWire === 'chat' &&
+        cid === 'codex' &&
+        effModelLower &&
+        !isResponsesCompatibleModel
+      ) && data.clis?.[cid]?.installed,
+  );
+  if (installedCli) {
+    const compatErr = checkPackyKeyRunnerCompat(installedCli);
+    if (compatErr) return compatErr;
+    return { state: 'ok', title: readyKeyTip, html: '' };
+  }
+  if (stage === 'plan') {
+    const compatErr = checkPackyKeyRunnerCompat('http');
+    if (compatErr) return compatErr;
     return { state: 'ok', title: readyKeyTip, html: '' };
   }
   const label = tr('missingCli', { cli: cliDisplayName(candidates[0]) });
@@ -2914,10 +3135,34 @@ function formatQueryTime(val) {
   return `${mm}-${dd} ${timeStr}`;
 }
 
-function getModelOptionsForProvider(providerId) {
+function getModelOptionsForProvider(providerId, tokenGroup = '') {
   const providers = uiState.data?.config?.providers;
   const p = providers && Object.hasOwn(providers, providerId) ? providers[providerId] : null;
-  if (!p) return { pinned: [], others: [], all: [] };
+  if (!p) return { pinned: [], others: [], all: [], selectedSet: new Set() };
+  const normGroup = String(tokenGroup || '').trim().toLowerCase();
+  if (isUnifiedPackyProviderUi(p) && normGroup) {
+    const gm = p.groupModels && typeof p.groupModels === 'object' ? p.groupModels[normGroup] : null;
+    const catGroup = getValidPackyGroups(uiState.packyCatalog).find(
+      (g) => g.id.toLowerCase() === normGroup,
+    );
+    const fetched = Array.isArray(gm?.fetchedModels) && gm.fetchedModels.length > 0
+      ? gm.fetchedModels.filter((m) => typeof m === 'string' && m)
+      : Array.isArray(catGroup?.models)
+        ? catGroup.models.filter((m) => typeof m === 'string' && m)
+        : [];
+    const selected = Array.isArray(gm?.selectedModels)
+      ? gm.selectedModels.filter((m) => typeof m === 'string' && m)
+      : [];
+    const pinned = [...new Set(selected)];
+    const pinnedSet = new Set(pinned);
+    const others = [...new Set(fetched.filter((m) => !pinnedSet.has(m)))];
+    return {
+      pinned,
+      others,
+      all: [...pinned, ...others],
+      selectedSet: new Set(selected),
+    };
+  }
   const selected = Array.isArray(p.selectedModels) ? p.selectedModels.filter((m) => typeof m === 'string' && m) : [];
   const fetched = Array.isArray(p.fetchedModels) ? p.fetchedModels.filter((m) => typeof m === 'string' && m) : [];
   const pinned = [...new Set([...selected, p.defaultModel].filter(Boolean))];
@@ -2931,12 +3176,12 @@ function getModelOptionsForProvider(providerId) {
   };
 }
 
-function renderModelCombo({ inputId = '', inputClass = '', providerId = '', value = '', placeholder = '', disabled = false }) {
+function renderModelCombo({ inputId = '', inputClass = '', providerId = '', tokenGroup = '', value = '', placeholder = '', disabled = false }) {
   const disabledAttr = disabled ? ' disabled' : '';
   renderModelCombo._seq = (renderModelCombo._seq || 0) + 1;
   const menuId = domId(inputId ? `${inputId}-listbox` : `model-combo-listbox-${renderModelCombo._seq}`);
   return `
-    <div class="model-combo" data-model-combo data-provider-id="${esc(providerId)}">
+    <div class="model-combo" data-model-combo data-provider-id="${esc(providerId)}" data-token-group="${esc(tokenGroup)}">
       <input type="text"${inputId ? ` ${idAttrs(inputId)}` : ''}${inputClass ? ` class="${esc(inputClass)}"` : ''} value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="${esc(menuId)}"${disabledAttr} />
       <button type="button" class="model-combo-toggle" tabindex="-1" aria-label="${esc(tr('modelsListTitle'))}"${disabledAttr}>▾</button>
       <div class="model-combo-menu" id="${esc(menuId)}" role="listbox" hidden></div>
@@ -2950,6 +3195,49 @@ const GRIP_ICON_SVG = `<svg width="14" height="16" viewBox="0 0 14 16" fill="cur
   <circle cx="4.5" cy="8" r="1.35"/><circle cx="9.5" cy="8" r="1.35"/>
   <circle cx="4.5" cy="12.5" r="1.35"/><circle cx="9.5" cy="12.5" r="1.35"/>
 </svg>`;
+
+const INFO_TIP_ICON_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 2.2v4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="9.2" r="0.95" fill="currentColor"/></svg>`;
+
+function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
+  const cleanText = String(text ?? '').trim();
+  if (!cleanText) return '';
+  const safeId = String(id || 'info').replace(/[^A-Za-z0-9_-]/gu, '-');
+  const popId = domId(`tip-${safeId}`);
+  const cleanTitle = String(title ?? '').trim();
+  const displayTitle = cleanTitle || tr('infoTipLabel');
+  const btnLabel = String(label || (cleanTitle ? `${tr('infoTipLabel')}: ${cleanTitle}` : tr('infoTipLabel')));
+  return `<span class="info-tip">
+    <button
+      type="button"
+      class="info-tip-btn"
+      popovertarget="${esc(popId)}"
+      data-info-tip-trigger="${esc(popId)}"
+      aria-label="${esc(btnLabel)}"
+      aria-expanded="false"
+      aria-controls="${esc(popId)}"
+    >${INFO_TIP_ICON_SVG}</button>
+    <div
+      id="${esc(popId)}"
+      class="info-tip-popover"
+      popover="auto"
+      role="note"
+      data-info-tip-popover="${esc(popId)}"
+    >
+      <div class="info-tip-popover-head">
+        <strong class="info-tip-popover-title">${esc(displayTitle)}</strong>
+        <button
+          type="button"
+          class="info-tip-close"
+          popovertarget="${esc(popId)}"
+          popovertargetaction="hide"
+          data-info-tip-close="${esc(popId)}"
+          aria-label="${esc(tr('infoTipClose'))}"
+        >×</button>
+      </div>
+      <p class="info-tip-popover-body"${bodyId ? ` ${idAttrs(bodyId)}` : ''}>${esc(cleanText)}</p>
+    </div>
+  </span>`;
+}
 
 function formatSlotDisplayTitle(slot, provName) {
   const raw = String(slot?.label || '').trim();
@@ -2967,24 +3255,53 @@ function formatSlotDisplayTitle(slot, provName) {
 function isPackyProviderUi(p) {
   if (!p) return false;
   const explicitBase = String(p.baseUrl || '').trim();
-  const matchPackyHost = (raw) => {
-    if (!raw) return false;
+  const parseUiHost = (raw) => {
+    if (!raw) return '';
     try {
       let host = new URL(/^https?:\/\//iu.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
       let hEnd = host.length;
       while (hEnd > 0 && host[hEnd - 1] === '.') hEnd--;
-      host = host.slice(0, hEnd);
-      return /^(?:cf|slb-v1)\.api\.fan$/iu.test(host) || /(?:^|\.)(?:packyapi\.ai|packycode\.com)$/iu.test(host);
+      return host.slice(0, hEnd);
     } catch {
-      return false;
+      return '';
     }
   };
-  if (explicitBase) {
-    return matchPackyHost(explicitBase);
-  }
+  const matchPackyHost = (host) =>
+    Boolean(host) &&
+    (/^(?:[a-z0-9-]+\.)?api\.fan$/iu.test(host) ||
+      /(?:^|\.)(?:packyapi\.(?:ai|com)|packycode\.com)$/iu.test(host));
   const tpl = String(p.templateId || '').toLowerCase();
-  if (tpl === 'packycode' || tpl.startsWith('packycode-')) return true;
-  return matchPackyHost(String(p.defaultBaseUrl || '').trim());
+  const isPackyTpl = tpl === 'packycode' || tpl.startsWith('packycode-');
+  if (explicitBase) {
+    const explicitHost = parseUiHost(explicitBase);
+    if (explicitHost) {
+      if (matchPackyHost(explicitHost)) return true;
+      const isLoopback =
+        explicitHost === '127.0.0.1' ||
+        explicitHost === 'localhost' ||
+        explicitHost === '::1' ||
+        explicitHost === '[::1]';
+      return Boolean(isLoopback && isPackyTpl);
+    }
+  }
+  const defaultHost = parseUiHost(String(p.defaultBaseUrl || '').trim());
+  if (defaultHost) return matchPackyHost(defaultHost);
+  return isPackyTpl;
+}
+
+const LEGACY_PACKY_FIXED_TEMPLATE_IDS_UI = new Set([
+  'packycode-codex',
+  'packycode-claude',
+  'packycode-gemini',
+]);
+
+function isUnifiedPackyProviderUi(p) {
+  if (!isPackyProviderUi(p)) return false;
+  if (p?.unifiedGroups !== true) return false;
+  if (String(p?.tokenGroup || '').trim()) return false;
+  const tpl = String(p?.templateId || '').trim().toLowerCase();
+  if (LEGACY_PACKY_FIXED_TEMPLATE_IDS_UI.has(tpl)) return false;
+  return true;
 }
 
 function getPackyGroupUi(p) {
@@ -2997,17 +3314,94 @@ function getPackyGroupUi(p) {
   return '';
 }
 
-function isPackyRestrictedGroupUi(p) {
-  if (!isPackyProviderUi(p)) return false;
-  const g = getPackyGroupUi(p);
+function isPackyGroupRestrictedUi(groupId) {
+  const g = String(groupId || '').trim().toLowerCase();
   return g === 'cc' || g === 'codex' || g === 'codex-sale';
 }
 
-function getPackyRequiredCliUi(p) {
-  const g = getPackyGroupUi(p);
+function getPackyGroupRequiredCliUi(groupId) {
+  const g = String(groupId || '').trim().toLowerCase();
   if (g === 'cc') return 'claude';
   if (g === 'codex' || g === 'codex-sale') return 'codex';
   return '';
+}
+
+function getPackyGroupRecommendedWireUi(groupId, catalog = null) {
+  const g = String(groupId || '').trim().toLowerCase();
+  if (!g) return 'chat';
+  if (g === 'codex' || g === 'codex-sale' || /^codex-/u.test(g)) return 'responses';
+  if (g === 'cc' || /^cc-/u.test(g) || /^claude-/u.test(g) || g === 'aws-q') return 'anthropic';
+  if (g === 'gemini' || /^gemini-/u.test(g)) return 'gemini';
+  const cat = getValidPackyGroups(catalog || uiState.packyCatalog).find(
+    (x) => x.id.toLowerCase() === g,
+  );
+  return cat?.recommendedWireApi || 'chat';
+}
+
+function getConfiguredPackyGroupsUi(providerId) {
+  const keys =
+    uiState.data?.keys && Object.hasOwn(uiState.data.keys, providerId) && Array.isArray(uiState.data.keys[providerId])
+      ? uiState.data.keys[providerId]
+      : [];
+  const groups = new Set();
+  for (const k of keys) {
+    if (!k || k.enabled === false || k.groupSource === 'inferred') continue;
+    const raw =
+      Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
+        ? k.tokenGroups
+        : k.tokenGroup
+          ? [k.tokenGroup]
+          : [];
+    for (const entry of raw) {
+      const g = String(entry || '').trim().toLowerCase();
+      if (g) groups.add(g);
+    }
+  }
+  const prov =
+    uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, providerId)
+      ? uiState.data.config.providers[providerId]
+      : null;
+  if (prov?.groupModels && typeof prov.groupModels === 'object') {
+    for (const gk of Object.keys(prov.groupModels)) {
+      const g = String(gk || '').trim().toLowerCase();
+      if (g) groups.add(g);
+    }
+  }
+  return [...groups].sort((a, b) => a.localeCompare(b));
+}
+
+function isPackyRestrictedGroupUi(p) {
+  if (!isPackyProviderUi(p)) return false;
+  return isPackyGroupRestrictedUi(getPackyGroupUi(p));
+}
+
+function getPackyRequiredCliUi(p) {
+  return getPackyGroupRequiredCliUi(getPackyGroupUi(p));
+}
+
+function ensurePackyCatalogLoaded() {
+  if (uiState.packyCatalog || uiState.packyCatalogLoading) return;
+  const providers = Object.values(uiState.data?.config?.providers || {});
+  if (!providers.some((p) => isPackyProviderUi(p))) return;
+  const loadSeq = ++uiState.packyCatalogLoadSeq;
+  const reqSeq = ++uiState.packyCatalogReqSeq;
+  const epoch = uiState.stateEpoch;
+  uiState.packyCatalogLoading = true;
+  callTool('app_get_packy_catalog', { forceRefresh: false })
+    .then((res) => {
+      if (reqSeq === uiState.packyCatalogReqSeq && epoch === uiState.stateEpoch && res?.catalog) {
+        uiState.packyCatalog = res.catalog;
+        if (['keys', 'providers', 'routing'].includes(uiState.tab) && !isEditingFormInput() && !uiState.dragging && !uiState.editingSlot) {
+          render({ preserveView: true });
+        }
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (loadSeq === uiState.packyCatalogLoadSeq) {
+        uiState.packyCatalogLoading = false;
+      }
+    });
 }
 
 function providerUsesClaudeFlagsUi(provider, wireApiOverride = '') {
@@ -3022,7 +3416,7 @@ function providerUsesSandboxUi(provider, wireApiOverride = '') {
   return wire === 'chat' || wire === 'responses';
 }
 
-function isRunnerOptionDisabledUi(provider, optValue) {
+function isRunnerOptionDisabledUi(provider, optValue, tokenGroupOverride = '') {
   if (!provider) return false;
   if (optValue === 'auto') return false;
   const isSub = provider.kind === 'subscription';
@@ -3031,11 +3425,28 @@ function isRunnerOptionDisabledUi(provider, optValue) {
   if (optValue === 'codex' && isSub && provider.cli === 'codex') return false;
   if (optValue === 'http' && isSub && provider.cli === 'opencode') return false;
   if (isSub) return true;
-  const wire = String(provider.wireApi || 'chat').trim().toLowerCase();
-  if (isPackyRestrictedGroupUi(provider)) {
-    const reqCli = getPackyRequiredCliUi(provider);
+  const effGroup =
+    typeof isPackyProviderUi === 'function' && isPackyProviderUi(provider)
+      ? String(tokenGroupOverride || getPackyGroupUi(provider) || '').trim().toLowerCase()
+      : '';
+  const isRestricted =
+    typeof isPackyGroupRestrictedUi === 'function'
+      ? Boolean(effGroup && isPackyGroupRestrictedUi(effGroup))
+      : effGroup === 'cc' || effGroup === 'codex' || effGroup === 'codex-sale';
+  if (isRestricted) {
+    const reqCli =
+      typeof getPackyGroupRequiredCliUi === 'function'
+        ? getPackyGroupRequiredCliUi(effGroup)
+        : effGroup === 'cc'
+          ? 'claude'
+          : 'codex';
     return reqCli ? optValue !== reqCli : false;
   }
+  if (effGroup === 'auto') return false;
+  const isUnified = typeof isUnifiedPackyProviderUi === 'function' && isUnifiedPackyProviderUi(provider);
+  const wire = isUnified && effGroup && typeof getPackyGroupRecommendedWireUi === 'function'
+    ? getPackyGroupRecommendedWireUi(effGroup)
+    : String(provider.wireApi || 'chat').trim().toLowerCase();
   if (wire === 'gemini') return optValue !== 'http';
   if (wire === 'anthropic') return optValue === 'codex' || optValue === 'dsh';
   if (wire === 'chat' || wire === 'responses') return optValue === 'claude';
@@ -3106,18 +3517,39 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
       }
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
+    const isUnifiedPacky = typeof isUnifiedPackyProviderUi === 'function' && isUnifiedPackyProviderUi(provider);
+    const isPacky = typeof isPackyProviderUi === 'function' && isPackyProviderUi(provider);
+    const effGroup = isPacky
+      ? String(slot.tokenGroup || (typeof getPackyGroupUi === 'function' ? getPackyGroupUi(provider) : '') || '').trim().toLowerCase()
+      : '';
+    if (isUnifiedPacky && !effGroup) continue;
+    const effectiveWire =
+      isUnifiedPacky && typeof getPackyGroupRecommendedWireUi === 'function'
+        ? getPackyGroupRecommendedWireUi(effGroup)
+        : provider.wireApi;
     if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (provider.wireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
-    if (typeof isPackyRestrictedGroupUi === 'function' && isPackyRestrictedGroupUi(provider)) {
-      const reqCli = typeof getPackyRequiredCliUi === 'function' ? getPackyRequiredCliUi(provider) : '';
+    if (effectiveWire === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
+    const isRestricted =
+      typeof isPackyGroupRestrictedUi === 'function'
+        ? Boolean(effGroup && isPackyGroupRestrictedUi(effGroup))
+        : effGroup === 'cc' || effGroup === 'codex' || effGroup === 'codex-sale';
+    if (isRestricted) {
+      const reqCli =
+        typeof getPackyGroupRequiredCliUi === 'function'
+          ? getPackyGroupRequiredCliUi(effGroup)
+          : effGroup === 'cc'
+            ? 'claude'
+            : 'codex';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
     }
-    if (stage === 'implement' && (slot.runner === 'http' || provider.wireApi === 'gemini')) continue;
+    if (stage === 'implement' && (slot.runner === 'http' || effectiveWire === 'gemini')) continue;
     const cap = provider.kind === 'subscription' ? 1 : 2;
     const used = perProvider.get(providerId) || 0;
     if (used >= cap) continue;
     if (dedupePairs) {
-      const pairKey = `${providerId}::${effectiveModel.toLowerCase()}`;
+      const pairKey = effGroup
+        ? `${providerId}::${effGroup}::${effectiveModel.toLowerCase()}`
+        : `${providerId}::${effectiveModel.toLowerCase()}`;
       if (seenPairs.has(pairKey)) continue;
       seenPairs.add(pairKey);
     }
@@ -3164,7 +3596,7 @@ if (typeof extensionsOption === 'function') {
     byId, domId, idAttrs, qs, qsa, panelRoot, topUpdateBtn, FALLBACK_VERSION,
     uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation,
     deferOrRenderForTabs, canSafeBackgroundRender, patchRefreshButtons, startRefreshCooldown,
-    getRefreshCooldownMs, renderRefreshButtonMarkup, formatQueryTime, formatMoney,
+    getRefreshCooldownMs, renderRefreshButtonMarkup, renderInfoTip, formatQueryTime, formatMoney,
     formatLocalTimestamp, isConfigLockedByActiveRun, isEditingFormInput, openExternalUrl,
     copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog,
     syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast,
@@ -3243,6 +3675,9 @@ const tabCtx = {
   getActiveRunBranches,
   getActiveRunsList,
   getLocalizedLanguageName,
+  getConfiguredPackyGroupsUi,
+  getPackyGroupRecommendedWireUi,
+  getPackyGroupRequiredCliUi,
   getPackyGroupUi,
   getPackyRequiredCliUi,
   getRefreshCooldownMs,
@@ -3255,9 +3690,12 @@ const tabCtx = {
   isConfigLockedError,
   isEditingFormInput,
   isPackyConsoleUrlUi,
+  isPackyGroupRestrictedUi,
   isPackyProviderUi,
   isPackyRestrictedGroupUi,
   isRunnerOptionDisabledUi,
+  isUnifiedPackyProviderUi,
+  ensurePackyCatalogLoaded,
   normalizeUiConcurrency,
   openExternalUrl,
   panelRoot,
@@ -3272,6 +3710,7 @@ const tabCtx = {
   renderEffortOptions,
   renderModelCombo,
   renderRefreshButtonMarkup,
+  renderInfoTip,
   renderRunningLockBanner,
   resolveCopyBaseUrlTarget,
   resolveHostLang,
@@ -3732,25 +4171,51 @@ function render({ preserveView = false } = {}) {
   ensureColabTelemetryTick();
 }
 
-function populateAddSlotDatalist(stage, providerId) {
+function populateAddSlotDatalist(stage, providerId, tokenGroupOverride = undefined) {
   const form = qs(`[data-add-slot-form="${stage}"]`);
   const combo = form?.querySelector('[data-model-combo]');
   const modelInput = form?.querySelector('.add-slot-model');
   const runnerSel = form?.querySelector('.add-slot-runner');
   const effortField = form?.querySelector('.add-slot-effort-field');
   const effortSel = form?.querySelector('.add-slot-effort');
+  const packyGroupField = form?.querySelector('.add-slot-packy-group-field');
+  const packyGroupSel = form?.querySelector('.add-slot-packy-group');
   const prov =
     uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, providerId)
       ? uiState.data.config.providers[providerId]
       : null;
+  const isUnifiedPacky = isUnifiedPackyProviderUi(prov);
+  let resolvedGroup = '';
+  if (packyGroupField) {
+    packyGroupField.hidden = !isUnifiedPacky;
+  }
+  if (isUnifiedPacky && packyGroupSel) {
+    const groups = getConfiguredPackyGroupsUi(providerId);
+    const prevSelected =
+      tokenGroupOverride !== undefined
+        ? String(tokenGroupOverride || '').trim().toLowerCase()
+        : String(packyGroupSel.value || '').trim().toLowerCase();
+    resolvedGroup = groups.includes(prevSelected) ? prevSelected : groups[0] || '';
+    packyGroupSel.innerHTML =
+      groups.length === 0
+        ? `<option value="">${esc(tr('packyNoConfirmedGroupsHint'))}</option>`
+        : groups
+            .map(
+              (g) =>
+                `<option value="${esc(g)}" ${g === resolvedGroup ? 'selected' : ''}>${esc(g)}</option>`,
+            )
+            .join('');
+    packyGroupSel.disabled = groups.length === 0 || isConfigLockedByActiveRun();
+  }
   if (combo) {
     combo.dataset.providerId = providerId || '';
+    combo.dataset.tokenGroup = resolvedGroup;
     const menu = combo.querySelector('.model-combo-menu');
     if (menu) menu.hidden = true;
   }
   if (modelInput) {
-    const { all } = getModelOptionsForProvider(providerId);
-    modelInput.value = prov?.defaultModel || all[0] || '';
+    const { all } = getModelOptionsForProvider(providerId, resolvedGroup);
+    modelInput.value = isUnifiedPacky ? all[0] || '' : prov?.defaultModel || all[0] || '';
   }
   if (runnerSel) {
     const isSub = prov?.kind === 'subscription';
@@ -3760,9 +4225,9 @@ function populateAddSlotDatalist(stage, providerId) {
       runnerSel.value = 'auto';
     }
     for (const opt of runnerSel.options) {
-      opt.disabled = isRunnerOptionDisabledUi(prov, opt.value);
+      opt.disabled = isRunnerOptionDisabledUi(prov, opt.value, resolvedGroup);
     }
-    if (isRunnerOptionDisabledUi(prov, runnerSel.value)) {
+    if (isRunnerOptionDisabledUi(prov, runnerSel.value, resolvedGroup)) {
       runnerSel.value = 'auto';
     }
   }
@@ -3806,7 +4271,8 @@ function bindModelCombos() {
 
     const renderOptions = (filterQuery = '') => {
       const pid = combo.dataset.providerId || '';
-      const { pinned, others, selectedSet } = getModelOptionsForProvider(pid);
+      const tGroup = combo.dataset.tokenGroup || '';
+      const { pinned, others, selectedSet } = getModelOptionsForProvider(pid, tGroup);
       const q = String(filterQuery || '').trim().toLowerCase();
       const filterList = (arr) =>
         q ? arr.filter((m) => typeof m === 'string' && m.toLowerCase().includes(q)) : arr.filter((m) => typeof m === 'string');
@@ -3996,11 +4462,159 @@ function bindModelCombos() {
 }
 
 
+const supportsNativePopoverApi = () =>
+  typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+
+const supportsCssAnchorArea = () =>
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('position-area', 'block-end') &&
+  CSS.supports('position-try-fallbacks', 'flip-block');
+
+function positionInfoTipPopover(popover, trigger) {
+  if (!popover || !trigger) return;
+  popover.dataset.anchorMode = 'js';
+  const trigRect = trigger.getBoundingClientRect();
+  const popRect = popover.getBoundingClientRect();
+  const margin = 12;
+  const gap = 6;
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  let top = trigRect.bottom + gap;
+  if (top + popRect.height > vh - margin && trigRect.top - gap - popRect.height >= margin) {
+    top = trigRect.top - gap - popRect.height;
+  }
+  top = Math.max(margin, Math.min(top, vh - popRect.height - margin));
+  let left = trigRect.left;
+  if (left + popRect.width > vw - margin) {
+    left = trigRect.right - popRect.width;
+  }
+  left = Math.max(margin, Math.min(left, vw - popRect.width - margin));
+  popover.style.top = `${Math.round(top)}px`;
+  popover.style.left = `${Math.round(left)}px`;
+}
+
+function closeAllFallbackInfoTips(exceptPopover = null) {
+  panelRoot?.querySelectorAll?.('.info-tip-popover.is-open').forEach((pop) => {
+    if (pop === exceptPopover) return;
+    pop.classList.remove('is-open');
+    pop.style.top = '';
+    pop.style.left = '';
+    delete pop.dataset.anchorMode;
+    const popId = pop.dataset.infoTipPopover || '';
+    if (popId) {
+      const trig = panelRoot.querySelector(`[data-info-tip-trigger="${escapeAttrSelectorValue(popId)}"]`);
+      trig?.setAttribute('aria-expanded', 'false');
+    }
+  });
+}
+
+if (!supportsNativePopoverApi()) {
+  addDocListener('pointerdown', (ev) => {
+    if (disposed) return;
+    if (ev.target?.closest?.('.info-tip')) return;
+    closeAllFallbackInfoTips();
+  });
+  addDocListener('keydown', (ev) => {
+    if (disposed || ev.key !== 'Escape') return;
+    const openPop = panelRoot?.querySelector?.('.info-tip-popover.is-open');
+    if (!openPop) return;
+    const popId = openPop.dataset.infoTipPopover || '';
+    closeAllFallbackInfoTips();
+    if (popId) {
+      const trig = panelRoot.querySelector(`[data-info-tip-trigger="${escapeAttrSelectorValue(popId)}"]`);
+      trig?.focus?.({ preventScroll: true });
+    }
+  });
+}
+
+function bindInfoTips() {
+  const nativePopover = supportsNativePopoverApi();
+  const anchorArea = supportsCssAnchorArea();
+  panelRoot.querySelectorAll('[data-info-tip-popover]').forEach((popover) => {
+    const popId = popover.dataset.infoTipPopover || '';
+    if (!popId) return;
+    const safePopId = escapeAttrSelectorValue(popId);
+    const trigger = panelRoot.querySelector(`[data-info-tip-trigger="${safePopId}"]`);
+    const closeBtn = popover.querySelector(`[data-info-tip-close="${safePopId}"]`);
+
+    trigger?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (nativePopover) return;
+      const wasOpen = popover.classList.contains('is-open');
+      closeAllFallbackInfoTips(popover);
+      if (wasOpen) {
+        popover.classList.remove('is-open');
+        popover.style.top = '';
+        popover.style.left = '';
+        delete popover.dataset.anchorMode;
+        trigger.setAttribute('aria-expanded', 'false');
+      } else {
+        popover.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        positionInfoTipPopover(popover, trigger);
+      }
+    });
+
+    if (nativePopover) {
+      popover.addEventListener('beforetoggle', (ev) => {
+        if (ev.newState === 'open' && anchorArea) {
+          popover.dataset.anchorMode = 'css';
+        }
+      });
+      popover.addEventListener('toggle', (ev) => {
+        const isOpen = ev.newState === 'open';
+        trigger?.setAttribute('aria-expanded', String(isOpen));
+        if (isOpen && trigger) {
+          if (anchorArea) {
+            popover.dataset.anchorMode = 'css';
+            const trigRect = trigger.getBoundingClientRect();
+            const popRect = popover.getBoundingClientRect();
+            const vDist = Math.min(
+              Math.abs(popRect.top - trigRect.bottom),
+              Math.abs(trigRect.top - popRect.bottom),
+            );
+            if (!Number.isFinite(vDist) || vDist > 48) {
+              positionInfoTipPopover(popover, trigger);
+            }
+          } else {
+            positionInfoTipPopover(popover, trigger);
+          }
+        } else {
+          popover.style.top = '';
+          popover.style.left = '';
+          delete popover.dataset.anchorMode;
+        }
+      });
+    }
+
+    closeBtn?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!nativePopover) {
+        popover.classList.remove('is-open');
+        popover.style.top = '';
+        popover.style.left = '';
+        delete popover.dataset.anchorMode;
+        trigger?.setAttribute('aria-expanded', 'false');
+      }
+      queueMicrotask(() => {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      });
+    });
+  });
+}
+
 function bindPanelEvents() {
   bindModelCombos();
+  bindInfoTips();
   // Cross-tab shortcut links
   panelRoot.querySelectorAll('[data-goto-tab]').forEach((el) => {
-    el.addEventListener('click', () => setTab(el.dataset.gotoTab));
+    el.addEventListener('click', () => {
+      if (el.dataset.gotoTab === 'keys' && el.dataset.gotoKeyPool) {
+        uiState.selectedKeyPool = el.dataset.gotoKeyPool;
+      }
+      setTab(el.dataset.gotoTab);
+    });
   });
   panelRoot.querySelectorAll('[data-goto-provider]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -4307,6 +4921,7 @@ const cleanupTimers = () => {
   if (uiState.cliPollTimer) clearInterval(uiState.cliPollTimer);
   if (uiState.updatePollTimer) clearInterval(uiState.updatePollTimer);
   if (uiState.activeRunTimer) clearInterval(uiState.activeRunTimer);
+  if (uiState.colabCreatePollTimer) clearInterval(uiState.colabCreatePollTimer);
   stopColabAuthPolling();
   stopColabDriveAuthPolling();
   stopColabTelemetryTick();
@@ -4315,6 +4930,7 @@ const cleanupTimers = () => {
   uiState.cliPollTimer = null;
   uiState.updatePollTimer = null;
   uiState.activeRunTimer = null;
+  uiState.colabCreatePollTimer = null;
 };
 
 const cleanupPageResources = () => {
@@ -4357,8 +4973,46 @@ panelRoot?.addEventListener(
   { capture: true },
 );
 
+// Reposition or hide any open JS-anchored info-tip popover when scrolling or resizing
+const syncOpenJsInfoTips = () => {
+  if (disposed || !panelRoot) return;
+  const openJs = panelRoot.querySelectorAll('.info-tip-popover[data-anchor-mode="js"]');
+  if (!openJs || openJs.length === 0) return;
+  openJs.forEach((pop) => {
+    const isShowing = pop.classList.contains('is-open') || pop.matches?.(':popover-open');
+    if (!isShowing) return;
+    const tipRoot = pop.closest?.('.info-tip');
+    const trig = tipRoot?.querySelector?.('.info-tip-btn');
+    if (!trig || !trig.isConnected) return;
+    const r = trig.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
+      if (typeof pop.hidePopover === 'function') {
+        try { pop.hidePopover(); } catch {}
+      }
+      pop.classList.remove('is-open');
+      delete pop.dataset.anchorMode;
+      trig.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    positionInfoTipPopover(pop, trig);
+  });
+};
+panelRoot?.addEventListener("scroll", syncOpenJsInfoTips, { capture: true, passive: true });
+addWindowListener("resize", syncOpenJsInfoTips);
+
+// Track unsaved text edits inside active tab forms so clicking a sibling checkbox or blurring
+// does not immediately flush a deferred background render and wipe unsaved input values.
+panelRoot?.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (!el) return;
+  if (el.matches?.('input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea')) {
+    uiState.dirtyFormTab = uiState.tab;
+  }
+});
+
 function flushDeferredEditUpdates() {
   if (uiState.inFlightMutations > 0 || isEditingFormInput() || uiState.dragging || uiState.editingSlot) return;
+  if (uiState.dirtyFormTab && uiState.dirtyFormTab === uiState.tab) return;
   if (uiState.pendingToolResult) {
     const deferred = uiState.pendingToolResult;
     uiState.pendingToolResult = null;

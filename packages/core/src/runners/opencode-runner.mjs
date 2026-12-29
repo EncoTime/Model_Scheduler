@@ -61,8 +61,10 @@ export async function fetchOpencodeModelsFromCli(cliManager, apiKey = '') {
   };
 }
 
-const OPENCODE_HEADLESS_GUARD =
-  '[HEADLESS GUARD] Non-interactive headless run: never spawn subagents, Web Search, webfetch, or any interactive tool; use local workspace tools only.\n\n';
+const OPENCODE_PLAN_HEADLESS_GUARD =
+  '[HEADLESS GUARD] Non-interactive read-only planning run: never edit files, run shell/bash commands, spawn subagents, call model_scheduler tools, use Web Search, webfetch, or any interactive tool; use read-only local workspace tools only.\n\n';
+const OPENCODE_IMPLEMENT_HEADLESS_GUARD =
+  '[HEADLESS GUARD] Non-interactive headless implementation run: never spawn subagents, call model_scheduler tools, use Web Search, webfetch, or any interactive tool; use local workspace tools only.\n\n';
 
 const OPENCODE_ISOLATION_ENV = Object.freeze({
   OPENCODE_DISABLE_AUTOUPDATE: '1',
@@ -84,7 +86,7 @@ const OPENCODE_RETRY_FALLBACK_MIN_MS = 15_000;
  * - Caps OpenCode's internal `headerTimeout` (default 600s for deepseek/gemini) and
  *   `chunkTimeout` (default 900s) well below Model Scheduler's idle timeout budget.
  */
-export function buildOpencodeHeadlessConfig({ idleTimeoutMs = 300_000 } = {}) {
+export function buildOpencodeHeadlessConfig({ idleTimeoutMs = 300_000, stage = '' } = {}) {
   const safeIdleMs =
     Number.isFinite(Number(idleTimeoutMs)) && Number(idleTimeoutMs) > 0
       ? Number(idleTimeoutMs)
@@ -97,6 +99,7 @@ export function buildOpencodeHeadlessConfig({ idleTimeoutMs = 300_000 } = {}) {
       websearch: 'deny',
       webfetch: 'deny',
       subagent: 'deny',
+      ...(stage === 'plan' ? { edit: 'deny', bash: 'deny' } : {}),
     },
     provider: {
       'opencode-go': {
@@ -383,12 +386,16 @@ export async function runOpencodeTask({
     stage === 'plan' && !prompt.includes('READ-ONLY')
       ? '[READ-ONLY] Do not edit or create files. Return a concise file-level specification.\n\n'
       : '';
-  const headlessPrefix = prompt.includes('[HEADLESS GUARD]') ? '' : OPENCODE_HEADLESS_GUARD;
+  const headlessPrefix = prompt.includes('[HEADLESS GUARD]')
+    ? ''
+    : stage === 'plan'
+      ? OPENCODE_PLAN_HEADLESS_GUARD
+      : OPENCODE_IMPLEMENT_HEADLESS_GUARD;
   const prefixedPrompt = stagePrefix + headlessPrefix + prompt;
 
   const budget = resolveChildTimeoutBudget({ timeoutSec, stage, streaming: true });
   const deadlineAt = budget.timeoutMs > 0 ? Date.now() + budget.timeoutMs : 0;
-  const headlessConfigJson = JSON.stringify(buildOpencodeHeadlessConfig({ idleTimeoutMs: budget.idleTimeoutMs }));
+  const headlessConfigJson = JSON.stringify(buildOpencodeHeadlessConfig({ idleTimeoutMs: budget.idleTimeoutMs, stage }));
 
   const executeAttempt = async ({ includeThinking, includeConfigOverlay, includeVariant, remTimeoutMs, remIdleMs }) => {
     const env = buildIsolatedRunnerEnv({

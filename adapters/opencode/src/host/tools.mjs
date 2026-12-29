@@ -56,7 +56,7 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
     {
       name: 'run_detail_plan',
       description:
-        'Stage 2 read-only detail planning across the configured Model Scheduler priority queue. Supports serial, parallel, race, and ensemble modes. Long tasks return status="running" with a runId for poll_scheduler_run.',
+        'Stage 2 read-only detail planning across the configured Model Scheduler priority queue. Supports serial, parallel, race, and ensemble modes. Long tasks return status="running" with a runId for model_scheduler_poll_scheduler_run.',
       input: {
         type: 'object',
         properties: {
@@ -64,6 +64,7 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
           workspacePath: { type: 'string', description: 'Absolute path to the target local workspace.' },
           contextSummary: { type: 'string', description: 'Optional concise findings from Stage 1 research.' },
           preferredProvider: { type: 'string', description: 'Optional one-shot provider id or display name override.' },
+          sessionTitle: { type: 'string', description: 'Optional short human-readable topic title (<= 72 chars) for the trace console.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
         },
         required: ['task', 'workspacePath'],
@@ -101,6 +102,7 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
             description: 'Workspace-relative target file boundaries (required and disjoint for parallel mode).',
           },
           preferredProvider: { type: 'string', description: 'Optional one-shot provider id or display name override.' },
+          sessionTitle: { type: 'string', description: 'Optional short human-readable topic title (<= 72 chars) for the trace console.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
         },
         required: ['task', 'spec', 'workspacePath'],
@@ -125,11 +127,11 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
     {
       name: 'poll_scheduler_run',
       description:
-        'Continue waiting for an in-progress or recently completed Model Scheduler run started by run_detail_plan or run_code_implement.',
+        'Continue waiting for an in-progress or recently completed Model Scheduler run started by model_scheduler_run_detail_plan or model_scheduler_run_code_implement.',
       input: {
         type: 'object',
         properties: {
-          runId: { type: 'string', description: 'Run identifier returned by run_detail_plan or run_code_implement.' },
+          runId: { type: 'string', description: 'Run identifier returned by model_scheduler_run_detail_plan or model_scheduler_run_code_implement.' },
           waitSec: { type: 'number', description: 'Seconds to wait (1-140, default 140).' },
         },
         required: ['runId'],

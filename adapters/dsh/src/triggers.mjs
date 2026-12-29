@@ -7,6 +7,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { containsSecretFragment } from '#core/redactor.mjs';
+import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildWorkflowSkillBody } from '#core/triggers-core.mjs';
 
 export const DEFAULT_TRIGGER_ID = 'builtin-default';
 export const DEFAULT_TRIGGER_PHRASE = 'Model Scheduler';
@@ -110,15 +112,24 @@ export function buildWorkflowSkillContent(config = {}) {
   const lines = [
     '# Model Scheduler — Four-Stage Multi-Model Workflow',
     '',
-    '1. **Stage 1 (Overall Plan)**: Understand the task, inspect the codebase, define scope and acceptance criteria.',
-    '2. **Stage 2 (Detail Plan)**: Call `run_detail_plan` (read-only). Supports `serial`, `parallel`, `race`, and `ensemble` modes.',
-    '3. **Stage 3 (Implementation)**: Call `run_code_implement` (workspace-write). Keep `targetFiles` disjoint when running in parallel.',
-    '4. **Stage 4 (Independent Review)**: Inspect `git diff`, re-run build/tests independently, and verify all requirements.',
+    buildWorkflowSkillBody({
+      planTool: 'run_detail_plan',
+      implTool: 'run_code_implement',
+      pollTool: 'poll_scheduler_run',
+      summaryTool: 'get_routing_summary',
+    }),
     '',
-    'For long tasks returning `status: "running"` with a `runId`, call `poll_scheduler_run` until finished.',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
+  const stage1Block =
+    config?.routing?.workflowEnabled === false
+      ? ''
+      : buildStage1PromptBlock(config, {
+          scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+          planToolName: 'run_detail_plan',
+        });
+  if (stage1Block) lines.push('', stage1Block);
   return lines.join('\n');
 }
 
@@ -133,7 +144,7 @@ export function buildWorkflowPromptText(config = {}) {
   if (triggerMode === 'global') {
     return [
       '[Model Scheduler: Global Mode Active]',
-      'For substantive coding, refactoring, debugging, or multi-file analysis tasks, orchestrate via `run_detail_plan` (Stage 2 read-only) and `run_code_implement` (Stage 3 write) before completing Stage 4 review. Simple Q&A, pure prose docs (`.md`/`.mdx`/`.txt`), or explicit user opt-outs stay on the native model.',
+      'For substantive coding, refactoring, debugging, or multi-file analysis tasks, orchestrate via `run_detail_plan` (Stage 2 read-only) and `run_code_implement` (Stage 3 write) before completing Stage 4 review. Never bypass Stage 2/3 with direct source edits (including self-edits). Read-only analysis/review tasks stop after `run_detail_plan` without calling `run_code_implement`. Simple Q&A, pure prose docs (`.md`/`.mdx`/`.txt`), console requests, or explicit user opt-outs stay on the native model.',
     ].join('\n');
   }
   const hasCustom = phrases.some((p) => p.toLowerCase() !== 'model scheduler');
@@ -169,7 +180,7 @@ export function measureSkillDescriptionLength(triggers) {
 
 export function buildSkillDescription(triggers, triggerMode = 'keywords') {
   if (triggerMode === 'global') {
-    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (run_detail_plan / run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after run_detail_plan without calling run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), artifacts, or explicit user opt-outs.';
+    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (run_detail_plan / run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after run_detail_plan without calling run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), or explicit user opt-outs.';
   }
   const phrases = getActiveTriggerPhrases(triggers);
   const fitted = [];

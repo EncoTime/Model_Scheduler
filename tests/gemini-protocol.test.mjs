@@ -506,8 +506,10 @@ test('provider templates and PackyCode helpers expose gemini wire protocol and p
   assert.deepEqual(packyGemini.keywords, ['packy', 'packycode', 'gemini']);
 
   const templateIds = PROVIDER_TEMPLATES.map((t) => t.id);
-  assert.ok(templateIds.indexOf('packycode-gemini') > templateIds.indexOf('packycode-claude'));
-  assert.ok(templateIds.indexOf('packycode-gemini') < templateIds.indexOf('packycode'));
+  assert.ok(templateIds.includes('packycode'), 'unified packycode template must be listed');
+  assert.ok(!templateIds.includes('packycode-codex'), 'legacy split template must not clutter picker');
+  assert.ok(!templateIds.includes('packycode-claude'), 'legacy split template must not clutter picker');
+  assert.ok(!templateIds.includes('packycode-gemini'), 'legacy split template must not clutter picker');
 
   assert.equal(PACKYCODE_GROUP_DEFAULTS.gemini.wireApi, 'gemini');
   assert.equal(PACKYCODE_GROUP_DEFAULTS['gemini-slb'].wireApi, 'gemini');

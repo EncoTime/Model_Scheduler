@@ -42,7 +42,7 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
   const meta = result.structuredContent || result.meta || null;
   if (meta && typeof meta === 'object') {
     const status = String(meta.status ?? '').trim().toLowerCase();
-    if (meta.ok === false || status === 'failed' || status === 'error' || status === 'running' || status === 'not_found') {
+    if (meta.ok === false || (status && status !== 'succeeded')) {
       return false;
     }
     if (isPoll) {
@@ -65,7 +65,7 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
       const parsed = JSON.parse(contentText);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const s = String(parsed.status ?? '').trim().toLowerCase();
-        if (parsed.ok === false || s === 'failed' || s === 'error' || s === 'running' || s === 'not_found') {
+        if (parsed.ok === false || (s && s !== 'succeeded')) {
           return false;
         }
         if (isPoll) {
@@ -77,7 +77,9 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
       // plain text containing braces is not a structured envelope
     }
   }
-  if (isPoll) return false;
+  if (isPoll) {
+    return /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(contentText);
+  }
   // Fail closed when a host strips `meta`/`isError` and leaves only detached/error/busy status prose
   if (isStrippedRunResultFailureText(contentText)) {
     return false;

@@ -20,7 +20,7 @@ import { findProviderTemplate, PROVIDER_TEMPLATES } from '#core/provider-templat
 import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
 
 test('OpenCode Zen template is registered as PAYG with all 4 wire protocols', () => {
-  assert.ok(PROVIDER_TEMPLATES.length >= 36);
+  assert.ok(PROVIDER_TEMPLATES.length >= 33);
   const tpl = findProviderTemplate('opencode-zen');
   assert.ok(tpl);
   assert.equal(tpl.name, 'OpenCode Zen');

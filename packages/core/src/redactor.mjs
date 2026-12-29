@@ -26,6 +26,8 @@ const GENERIC_PATTERNS = [
   { regex: /(?<![A-Za-z0-9_])sk-(?:proj-|ant-|or-|live-|test-)?[A-Za-z0-9_-]{8,}/gu, replacement: 'sk-[redacted]' },
   { regex: /(?<![A-Za-z0-9_])oc_sk_[A-Za-z0-9_-]{8,}/gu, replacement: 'oc_sk_[redacted]' },
   { regex: /(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{30,}/gu, replacement: 'AIza[redacted]' },
+  { regex: /(?<![A-Za-z0-9_])ya29\.[0-9A-Za-z._-]{20,}/gu, replacement: 'ya29.[redacted]' },
+  { regex: /([?&]upload_id=)[A-Za-z0-9._~+/=%-]{16,}/giu, replacement: '$1[redacted]' },
   { regex: /(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}/gu, replacement: 'hf_[redacted]' },
   { regex: /(?<![A-Za-z0-9_])xai-[A-Za-z0-9_-]{20,}/gu, replacement: 'xai-[redacted]' },
   { regex: /(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{20,}/gu, replacement: 'ghp_[redacted]' },
@@ -38,6 +40,9 @@ const URL_SCHEME_PREFIXES = ['https://', 'http://', 'wss://', 'ws://', 'ftp://',
 const GENERIC_HOLD_PREFIXES = [
   'sk-',
   'oc_sk_',
+  'ya29.',
+  '?upload_id=',
+  '&upload_id=',
   'Bearer ',
   'Bearer\t',
   'Bearer\n',
@@ -124,7 +129,7 @@ const ENV_KV_HOLD_PREFIXES = new Set([
   'antigravity_csrf_token',
 ]);
 
-const BOUNDARY_HOLD_PREFIXES = new Set(['sk-', 'oc_sk_', 'aiza', 'hf_', 'xai-', 'ghp_', 'github_pat_']);
+const BOUNDARY_HOLD_PREFIXES = new Set(['sk-', 'oc_sk_', 'aiza', 'ya29.', 'hf_', 'xai-', 'ghp_', 'github_pat_']);
 const STRICT_ALNUM_PREFIXES = new Set(['hf_', 'ghp_']);
 const URL_AUTHORITY_RE = /^[^/\s?#@"'<>]*$/u;
 const URL_USERINFO_LEAD_RE = /^[^/\s?#@"'<>]+/u;
@@ -133,15 +138,19 @@ const URL_SCHEME_SLASH_TAIL_RE = /(?:https?|wss?|ftp|socks5h?):\/$/iu;
 const BOUNDARY_VALUE_RE = /^[A-Za-z0-9_-]*$/u;
 const BOUNDARY_ALNUM_RE = /^[A-Za-z0-9]*$/u;
 const BOUNDARY_WORD_RE = /^[A-Za-z0-9_]*$/u;
+const BOUNDARY_DOT_RE = /^[A-Za-z0-9._-]*$/u;
 const BOUNDARY_TOKEN_LEAD_RE = /^[A-Za-z0-9_-]+/u;
 const BOUNDARY_WORD_LEAD_RE = /^[A-Za-z0-9_]+/u;
 const BOUNDARY_ALNUM_LEAD_RE = /^[A-Za-z0-9]+/u;
+const BOUNDARY_DOT_LEAD_RE = /^[A-Za-z0-9._-]+/u;
 const boundaryOverflowModeFor = (lowerPrefix) =>
   STRICT_ALNUM_PREFIXES.has(lowerPrefix)
     ? 'boundary_alnum'
     : lowerPrefix === 'github_pat_'
       ? 'boundary_word'
-      : 'boundary_token';
+      : lowerPrefix === 'ya29.'
+        ? 'boundary_dot'
+        : 'boundary_token';
 
 const MAX_GENERIC_HOLD = 512;
 const GENERIC_TAIL_WINDOW = MAX_GENERIC_HOLD * 2;
@@ -444,7 +453,9 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
           ? BOUNDARY_ALNUM_RE
           : pl === 'github_pat_'
             ? BOUNDARY_WORD_RE
-            : BOUNDARY_VALUE_RE;
+            : pl === 'ya29.'
+              ? BOUNDARY_DOT_RE
+              : BOUNDARY_VALUE_RE;
         matched = re.test(rest);
         localOverflowMode = boundaryOverflowModeFor(pl);
         localValueStart = idx;
@@ -822,6 +833,14 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
       }
     }
     if (!matchedSpec && (overflowStart === -1 || overflowStart >= searchStart) && isTokenTail) {
+      let bestCandidate = null;
+      const considerCandidate = (start, valueStart, mode) => {
+        if (start < 0 || start >= windowStart) return;
+        if (!bestCandidate || start < bestCandidate.start) {
+          bestCandidate = { start, valueStart, mode };
+        }
+      };
+
       // 1. Strict alnum boundary prefixes (ghp_, hf_)
       let alnumStart = rawLen;
       while (alnumStart > 0 && /[A-Za-z0-9]/u.test(raw[alnumStart - 1])) alnumStart--;
@@ -831,14 +850,12 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
         if (pStart >= 0 && pStart < windowStart && raw.slice(pStart, alnumStart).toLowerCase() === spec.lower) {
           const leftCh = pStart > 0 ? raw[pStart - 1] : prevCharBeforeRaw;
           if (!leftCh || !/[A-Za-z0-9_]/u.test(leftCh)) {
-            scan = pStart;
-            matchedSpec = spec;
-            break;
+            considerCandidate(pStart, pStart, boundaryOverflowModeFor(spec.lower));
           }
         }
       }
       // 2. Underscore-word boundary prefix (github_pat_)
-      if (!matchedSpec) {
+      {
         let wordStart = rawLen;
         while (wordStart > 0 && /[A-Za-z0-9_]/u.test(raw[wordStart - 1])) wordStart--;
         if (wordStart < windowStart) {
@@ -847,16 +864,12 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
             (!leftCh || !/[A-Za-z0-9_]/u.test(leftCh)) &&
             raw.slice(wordStart, Math.min(rawLen, wordStart + 12)).toLowerCase().startsWith('github_pat_')
           ) {
-            const patSpec = GENERIC_HOLD_PREFIX_SPECS.find((s) => s.lower === 'github_pat_');
-            if (patSpec) {
-              scan = wordStart;
-              matchedSpec = patSpec;
-            }
+            considerCandidate(wordStart, wordStart, 'boundary_word');
           }
         }
       }
       // 3. Hyphen-allowing boundary prefixes (sk-, oc_sk_, AIza, xai-)
-      if (!matchedSpec) {
+      {
         let bScan = rawLen;
         while (bScan > 0 && /[A-Za-z0-9_-]/u.test(raw[bScan - 1])) bScan--;
         if (bScan < windowStart) {
@@ -870,15 +883,49 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
                 spec.requiresLeftBoundary &&
                 !STRICT_ALNUM_PREFIXES.has(spec.lower) &&
                 spec.lower !== 'github_pat_' &&
+                spec.lower !== 'ya29.' &&
                 sliceLower.startsWith(spec.lower),
             );
             if (hit) {
-              scan = pos;
-              matchedSpec = hit;
+              considerCandidate(pos, pos, boundaryOverflowModeFor(hit.lower));
               break;
             }
           }
         }
+      }
+      // 4. Dot-allowing boundary prefix (ya29.)
+      {
+        let dotScan = rawLen;
+        while (dotScan > 0 && /[A-Za-z0-9._-]/u.test(raw[dotScan - 1])) dotScan--;
+        if (dotScan < windowStart) {
+          for (let pos = dotScan; pos < windowStart; pos++) {
+            if (pos !== dotScan && raw[pos - 1] !== '-' && raw[pos - 1] !== '.') continue;
+            const leftCh = pos > 0 ? raw[pos - 1] : prevCharBeforeRaw;
+            if (leftCh && /[A-Za-z0-9_]/u.test(leftCh)) continue;
+            if (raw.slice(pos, Math.min(rawLen, pos + 5)).toLowerCase() === 'ya29.') {
+              considerCandidate(pos, pos, 'boundary_dot');
+              break;
+            }
+          }
+        }
+      }
+      // 5. Query-delimited Google Drive resumable upload_id token
+      {
+        let uScan = rawLen;
+        while (uScan > 0 && /[A-Za-z0-9._~+/=%-]/u.test(raw[uScan - 1])) uScan--;
+        if (
+          uScan >= 1 &&
+          uScan - 1 < windowStart &&
+          (raw[uScan - 1] === '?' || raw[uScan - 1] === '&') &&
+          raw.slice(uScan, Math.min(rawLen, uScan + 10)).toLowerCase() === 'upload_id='
+        ) {
+          considerCandidate(uScan - 1, uScan + 10, 'token');
+        }
+      }
+      if (bestCandidate && (overflowStart === -1 || bestCandidate.start < overflowStart)) {
+        overflowStart = bestCandidate.start;
+        overflowValueStart = bestCandidate.valueStart;
+        overflowMode = bestCandidate.mode;
       }
     }
     if (matchedSpec && (overflowStart === -1 || scan < overflowStart)) {
@@ -1060,7 +1107,7 @@ function computeGenericTailHold(raw, { skipUrlAuthority = false, prevCharBeforeR
 // Broad case-insensitive convenience regex for quick pattern checks.
 // `containsSecretFragment()` mirrors `GENERIC_PATTERNS` exact case-sensitivity.
 export const SECRET_FRAGMENT_RE =
-  /(?<![A-Za-z0-9_])sk-(?:proj-|ant-|or-|live-|test-)?[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9_])oc_sk_[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{30,}|(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9_])xai-[A-Za-z0-9_-]{20,}|(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}|\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+(?:\\?["']\s*)?[A-Za-z0-9._~+/=%-]{8,}|(?:https?|wss?|ftp|socks5h?):\/\/[^/\s:?#@"'<>]*:[^/\s?#@"'<>]+@|(?:x-api-key|x-goog-api-key|api[_-]?key|apikey)(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?[A-Za-z0-9._~+/=%-]{8,}|authorization(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?(?:(?:bearer|basic|token)\s+(?:\\?["']\s*)?)?(?:oc_sk_)?[A-Za-z0-9._~+/=%-]{8,}|(?:(?:OPENAI|DEEPSEEK|ANTHROPIC|CODEX|OPENCODE|GEMINI|GOOGLE)_(?:API_KEY|AUTH_TOKEN)|CLAUDE_CODE_OAUTH_TOKEN|ANTIGRAVITY_CSRF_TOKEN)(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?(?:(?!\\["'])[^\s"']){6,}/iu;
+  /(?<![A-Za-z0-9_])sk-(?:proj-|ant-|or-|live-|test-)?[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9_])oc_sk_[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{30,}|(?<![A-Za-z0-9_])ya29\.[0-9A-Za-z._-]{20,}|[?&]upload_id=[A-Za-z0-9._~+/=%-]{16,}|(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9_])xai-[A-Za-z0-9_-]{20,}|(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}|\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+(?:\\?["']\s*)?[A-Za-z0-9._~+/=%-]{8,}|(?:https?|wss?|ftp|socks5h?):\/\/[^/\s:?#@"'<>]*:[^/\s?#@"'<>]+@|(?:x-api-key|x-goog-api-key|api[_-]?key|apikey)(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?[A-Za-z0-9._~+/=%-]{8,}|authorization(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?(?:(?:bearer|basic|token)\s+(?:\\?["']\s*)?)?(?:oc_sk_)?[A-Za-z0-9._~+/=%-]{8,}|(?:(?:OPENAI|DEEPSEEK|ANTHROPIC|CODEX|OPENCODE|GEMINI|GOOGLE)_(?:API_KEY|AUTH_TOKEN)|CLAUDE_CODE_OAUTH_TOKEN|ANTIGRAVITY_CSRF_TOKEN)(?:\\?["'])?\s*[:=]\s*(?:\\?["']\s*)?(?:(?!\\["'])[^\s"']){6,}/iu;
 
 const SECRET_TEST_PATTERNS = GENERIC_PATTERNS.map(({ regex }) => new RegExp(regex.source, regex.flags.replace('g', '')));
 
@@ -1447,6 +1494,7 @@ export function createDeltaRedactor(secretValues = [], { preExpanded = false } =
     mode === 'token' ||
     mode === 'boundary_alnum' ||
     mode === 'boundary_word' ||
+    mode === 'boundary_dot' ||
     mode === 'boundary_token';
   const tracksTokenTail = (mode) => isTokenDrainMode(mode) || mode === 'env';
   const findTrailingKvSpec = (tailStr) => {
@@ -2886,9 +2934,11 @@ export function createDeltaRedactor(secretValues = [], { preExpanded = false } =
                   ? BOUNDARY_ALNUM_LEAD_RE
                   : drainingMode === 'boundary_word'
                     ? BOUNDARY_WORD_LEAD_RE
-                    : drainingMode === 'boundary_token'
-                      ? BOUNDARY_TOKEN_LEAD_RE
-                      : GENERIC_TOKEN_LEAD_RE;
+                    : drainingMode === 'boundary_dot'
+                      ? BOUNDARY_DOT_LEAD_RE
+                      : drainingMode === 'boundary_token'
+                        ? BOUNDARY_TOKEN_LEAD_RE
+                        : GENERIC_TOKEN_LEAD_RE;
           const m = leadRe.exec(text);
           if (m) {
             if (drainingMode === 'env' && m[0].length === text.length && m[0].endsWith('\\')) {

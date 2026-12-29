@@ -286,7 +286,8 @@ test('F-03, F-04, F-06 & UI/Notices consistency checks', async () => {
     'UI must cap concurrent tools/call below MCP Apps host limit of 4',
   );
   assert.ok(
-    appSrc.includes('if (isPackyRestrictedGroupUi(provider))'),
+    appSrc.includes('isPackyGroupRestrictedUi(effGroup)') ||
+      appSrc.includes('if (isPackyRestrictedGroupUi(provider))'),
     'getSlotStatusBadge must enforce PackyCode restricted group CLI requirement',
   );
   const homebrewHandlerStart = appSrc.indexOf(

@@ -14,7 +14,8 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { isSameEntryPath } from '#core/runners/base.mjs';
 import { detectUserOptOut, isProseDocPath, isStrippedRunResultFailureText } from '#core/triggers-core.mjs';
@@ -173,7 +174,7 @@ export function isToolResponseSuccess(resp, { isPoll = false } = {}) {
       (meta && typeof meta === 'object' && (Object.hasOwn(meta, 'status') || Object.hasOwn(meta, 'ok')));
     if (hasStructured && meta && typeof meta === 'object') {
       const status = String(meta.status ?? '').trim().toLowerCase();
-      if (status === 'failed' || status === 'error' || status === 'running' || status === 'not_found') return false;
+      if (status && status !== 'succeeded') return false;
       if (meta.ok === false) return false;
       if (isPoll) {
         return String(meta.stage || '').trim().toLowerCase() === 'implement' && status === 'succeeded';
@@ -217,9 +218,14 @@ export async function handleCodexHookEvent(payload, { env = process.env } = {}) 
   if (!config || typeof config !== 'object') return null;
 
   if (eventName === 'SessionStart') {
+    const selfDir = dirname(fileURLToPath(import.meta.url));
     const pluginRoot = String(env.PLUGIN_ROOT || env.CLAUDE_PLUGIN_ROOT || '').trim();
+    const scriptsDir = pluginRoot ? join(pluginRoot, 'scripts') : selfDir;
+    const driveCandidate = join(scriptsDir, 'colab-drive-upload.mjs');
+    const createCandidate = join(scriptsDir, 'colab-create-runtime.mjs');
     const additionalContext = buildSessionHookContext(config, {
-      driveUploadScript: pluginRoot ? join(pluginRoot, 'scripts', 'colab-drive-upload.mjs') : '',
+      driveUploadScript: pluginRoot || existsSync(driveCandidate) ? driveCandidate : resolve(selfDir, '..', 'scripts', 'colab-drive-upload.mjs'),
+      createRuntimeScript: pluginRoot || existsSync(createCandidate) ? createCandidate : resolve(selfDir, '..', 'scripts', 'colab-create-runtime.mjs'),
     });
     if (!additionalContext) return null;
     return {

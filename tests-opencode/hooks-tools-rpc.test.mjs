@@ -26,6 +26,8 @@ afterEach(async () => {
 
 describe('OpenCode server plugin, hooks, tools, RPC, and TUI', () => {
   it('registers only non-admin model tools, dynamic skill, commands, hooks, and RPC handlers', async () => {
+    const prevDepth = process.env.MODEL_SCHEDULER_DEPTH;
+    delete process.env.MODEL_SCHEDULER_DEPTH;
     const dir = await makeTempDir();
     const addedTools = [];
     const addedSkills = [];
@@ -126,6 +128,8 @@ describe('OpenCode server plugin, hooks, tools, RPC, and TUI', () => {
       );
     } finally {
       await cleanup();
+      if (prevDepth === undefined) delete process.env.MODEL_SCHEDULER_DEPTH;
+      else process.env.MODEL_SCHEDULER_DEPTH = prevDepth;
     }
   });
 

@@ -15,7 +15,7 @@ import { AgyQuotaCache, evaluateAgyQuotaGate } from './agy-quota.mjs';
 import { DEFAULT_BALANCE_TTL_SEC, ProviderBalanceCache, queryPackyTokenUsage } from './balance.mjs';
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from './catalog.mjs';
 import { CLI_SPECS, CliManager, locateBrewBinary, validateConfiguredCliPath } from './cli-manager.mjs';
-import { getAdcDriveStatus, uploadColabFileDirectToDrive } from './colab-drive.mjs';
+import { AdcDriveStatusCache, getAdcDriveStatus, uploadColabFileDirectToDrive } from './colab-drive.mjs';
 import {
   ColabIdleTracker,
   ColabOverviewCache,
@@ -47,9 +47,17 @@ import {
   OpencodeQuotaCache,
 } from './opencode-quota.mjs';
 import {
+  buildUnifiedPackyGroupModelsUpdate,
+  syncAfterKeysAdded,
+  syncPackyConsoleGroups,
+} from './key-sync.mjs';
+import {
   extractPackyCatalogSummary,
   fetchPackyPricingCatalog,
+  getKeyEffectivePackyGroups,
   getPackyGroupCompliance,
+  isPackyCodeProvider,
+  isUnifiedPackyProvider,
   PACKYCODE_CONSOLE_URL,
   PACKYCODE_DOCS_URL,
   PACKYCODE_ENDPOINTS,
@@ -59,8 +67,16 @@ import {
 import { findProviderTemplate, WIRE_API_OPTIONS } from './provider-templates.mjs';
 import { safeShortMessage, sliceUtf16Safe } from './redactor.mjs';
 import { ModelRouter } from './router.mjs';
+import {
+  buildStage1PromptBlock,
+  buildStage2DetailPlanPrompt,
+  buildStage3ImplementPrompt,
+  getActiveStagePrompt,
+  summarizeStagePrompts,
+} from './stage-prompts.mjs';
 import { fetchAgyModelsFromCli, fetchAgyUsageFromCli, sweepStaleAgyTmp } from './runners/agy-runner.mjs';
 import { killAllActiveChildren } from './runners/base.mjs';
+import { sweepStaleClaudeTmp } from './runners/claude-runner.mjs';
 import { fetchCodexModelsFromCli, sweepStaleCodexTmp } from './runners/codex-runner.mjs';
 import { sweepStaleDshTmp } from './runners/dsh-runner.mjs';
 import { fetchOpencodeModelsFromCli } from './runners/opencode-runner.mjs';
@@ -115,8 +131,9 @@ function isHomebrewAvailableOnHost() {
 
 export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
   const rawOutput = String(res?.output ?? '');
-  const { text: safeOutput, truncated } = truncateUtf8Safe(rawOutput);
   const ok = Boolean(res?.ok);
+  const mode = String(res?.mode || 'serial');
+  const stage = String(res?.stage || '');
   const newlyChanged = Array.isArray(res?.git?.newlyChangedFiles)
     ? res.git.newlyChangedFiles
     : Array.isArray(res?.changedFiles)
@@ -127,45 +144,87 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     : Array.isArray(res?.outOfScopeChangedFiles)
       ? res.outOfScopeChangedFiles
       : [];
+  const candidates = Array.isArray(res?.candidates)
+    ? res.candidates.map((c) => ({
+        label: String(c?.label || ''),
+        providerId: String(c?.providerId || ''),
+        model: String(c?.model || ''),
+        runnerId: String(c?.runnerId || c?.runner || ''),
+        durationMs: Number(c?.durationMs || 0),
+        truncated: Boolean(c?.truncated),
+      }))
+    : [];
+  const attemptTrace = Array.isArray(res?.attempts)
+    ? res.attempts
+        .map((a) => `${a.providerId}/${a.model || 'default'} (${a.runnerId || a.runner || 'auto'}): ${a.failureKind || a.outcome}`)
+        .join(' -> ')
+    : '';
+
+  const errText = String(res?.error || '');
+  const headerLines = [];
+  if (includeHeader || !ok) {
+    const header = [
+      `[Model Scheduler ${stage === 'plan' ? 'Stage 2 Detail Plan' : 'Stage 3 Implementation'}]`,
+      `status=${String(res?.status || (ok ? 'succeeded' : 'failed'))} runId=${String(res?.runId || '')} mode=${mode} durationMs=${Number(res?.durationMs || 0)}`,
+      res?.winnerLabel ? `winner=${res.winnerLabel}${res.winnerModel ? ` (${res.winnerModel})` : ''}` : '',
+      newlyChanged.length > 0 ? `changedFiles=${newlyChanged.length}` : '',
+      outOfScope.length > 0
+        ? `outOfScope=${outOfScope.length} (${outOfScope.slice(0, 10).join(', ')}${outOfScope.length > 10 ? ', ...' : ''})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    headerLines.push(header);
+  }
+  if (ok && stage === 'plan' && mode === 'ensemble' && candidates.length >= 2) {
+    headerLines.push(
+      `[Stage 2 Ensemble (Best-of-N) Succeeded: ${candidates.map((c) => `${c.label}=${c.providerId}/${c.model}`).join(', ')}] Compare Candidate A and Candidate B critically, verify any discrepancies against the workspace, and synthesize the strongest exact specification before proceeding to Stage 3.`,
+    );
+  } else if (ok && stage === 'plan' && mode === 'race' && res?.winnerLabel) {
+    headerLines.push(`[Stage 2 Race Winner: ${res.winnerLabel}${res.winnerModel ? ` (${res.winnerModel})` : ''}]`);
+  }
+  if (!ok) {
+    headerLines.push(errText || 'Task failed.');
+    if (attemptTrace) headerLines.push(`Trace: ${attemptTrace}`);
+  }
+  const prefix = headerLines.length > 0 ? `${headerLines.join('\n')}\n\n` : '';
+  const reserveBytes = Buffer.byteLength(prefix, 'utf8') + 128;
+  const maxBodyBytes = Math.max(4096, 512 * 1024 - reserveBytes);
+  const { text: safeOutput, truncated } = truncateUtf8Safe(rawOutput, maxBodyBytes);
+  const truncSuffix = truncated ? '\n\n[Output truncated to fit 512 KiB tool response limit.]' : '';
+
   const meta = {
     ok,
     status: String(res?.status || (ok ? 'succeeded' : 'failed')),
     runId: String(res?.runId || ''),
-    stage: String(res?.stage || ''),
-    mode: String(res?.mode || 'serial'),
+    stage,
+    mode,
     winnerLabel: String(res?.winnerLabel || ''),
     winnerModel: String(res?.winnerModel || ''),
     winnerProviderId: String(res?.winnerProviderId || ''),
     durationMs: Number(res?.durationMs || 0),
     attemptedCount: Number(res?.attemptedCount || (Array.isArray(res?.attempts) ? res.attempts.length : 0)),
     changedFiles: newlyChanged.slice(0, 50),
+    outOfScopeChangedFiles: outOfScope.slice(0, 50),
     outOfScopeCount: outOfScope.length,
+    ...(candidates.length > 0 ? { candidates } : {}),
     outputTruncated: truncated,
-    error: String(res?.error || ''),
+    error: errText,
     usage: res?.usage || null,
   };
-  if (includeHeader) {
-    const header = [
-      `[Model Scheduler ${meta.stage === 'plan' ? 'Stage 2 Detail Plan' : 'Stage 3 Implementation'}]`,
-      `status=${meta.status} runId=${meta.runId} mode=${meta.mode} durationMs=${meta.durationMs}`,
-      meta.winnerLabel ? `winner=${meta.winnerLabel}${meta.winnerModel ? ` (${meta.winnerModel})` : ''}` : '',
-      meta.changedFiles.length > 0 ? `changedFiles=${meta.changedFiles.length}` : '',
-      meta.outOfScopeCount > 0 ? `outOfScope=${meta.outOfScopeCount}` : '',
-      truncated ? 'outputTruncated=true' : '',
-    ]
-      .filter(Boolean)
-      .join(' | ');
-    const body = ok ? safeOutput : `${meta.error || 'Task failed.'}${safeOutput ? `\n\n${safeOutput}` : ''}`;
+
+  if (includeHeader || !ok || headerLines.length > 0) {
+    const finalHeader = truncated && includeHeader ? prefix.replace('\n\n', ' | outputTruncated=true\n\n') : prefix;
     return {
-      text: `${header}\n\n${body}`,
+      text: `${finalHeader}${safeOutput}${truncSuffix}`.trimEnd(),
       meta,
       output: safeOutput,
     };
   }
-  if (safeOutput) return { text: safeOutput, meta };
+  if (safeOutput) return { text: `${safeOutput}${truncSuffix}`, meta };
   const summary = ok
     ? `Run ${meta.runId} succeeded (${meta.winnerLabel || meta.stage}).`
-    : `Run ${meta.runId} failed: ${res?.error || 'unknown error'}`;
+    : `Run ${meta.runId} failed: ${errText || 'unknown error'}`;
   return { text: summary, meta };
 }
 
@@ -181,6 +240,7 @@ export class ModelSchedulerHostService {
     providerTemplates = [],
     pluginVersion = '0.0.0',
     pollToolName = 'poll_scheduler_run',
+    planToolName = 'run_detail_plan',
     includeStageHeader = false,
     initLogLabel = 'Model Scheduler initialized',
     writeLockedEndpoints = BASE_CONFIG_WRITE_LOCKED_ENDPOINTS,
@@ -195,6 +255,7 @@ export class ModelSchedulerHostService {
     this._triggersModule = triggersModule;
     this._providerTemplates = providerTemplates;
     this._pollToolName = pollToolName;
+    this._planToolName = planToolName;
     this._includeStageHeader = Boolean(includeStageHeader);
     this._initLogLabel = initLogLabel;
     this._writeLockedEndpoints = new Set(writeLockedEndpoints);
@@ -215,6 +276,7 @@ export class ModelSchedulerHostService {
     this.colabQuotaCache = null;
     this.colabOverviewCache = null;
     this.colabIdleTracker = new ColabIdleTracker();
+    this.adcDriveStatusCache = new AdcDriveStatusCache(getAdcDriveStatus);
     this.opencodeEffortsCache = new OpencodeModelEffortsCache({ fetchImpl });
     this.providerBalanceCache = null;
     this.releaseChecker = null;
@@ -222,6 +284,8 @@ export class ModelSchedulerHostService {
     this._packyCatalog = null;
     this._packyCatalogAtMs = 0;
     this._colabExecController = null;
+    this._colabCreateController = null;
+    this._colabCreateProgress = null;
     this._startupDetectPromise = null;
     this._triggerListeners = new Set();
     this._configListeners = new Set();
@@ -258,7 +322,8 @@ export class ModelSchedulerHostService {
   }
 
   async _checkUpdate(repoOverride = '') {
-    return this.releaseChecker?.check?.(repoOverride || this.store.config?.updater?.repo || '') || null;
+    const channel = this.store.config?.updater?.channel === 'prerelease' ? 'prerelease' : 'stable';
+    return this.releaseChecker?.check?.(repoOverride || this.store.config?.updater?.repo || '', { channel }) || null;
   }
 
   _onAfterSaveRouting() {}
@@ -403,34 +468,81 @@ export class ModelSchedulerHostService {
           error: '',
         };
       } else if (packyCompliance.isPacky) {
+        const isUnifiedPacky = isUnifiedPackyProvider(provider, effBaseUrl);
         const pricingRes = await fetchPackyPricingCatalog();
         if (pricingRes.ok && pricingRes.payload) {
           const summary = extractPackyCatalogSummary(pricingRes.payload, {
-            tokenGroup: packyCompliance.group || provider.tokenGroup,
-            wireApi: provider.wireApi,
+            tokenGroup: isUnifiedPacky ? '' : packyCompliance.group || provider.tokenGroup,
+            wireApi: isUnifiedPacky ? '' : provider.wireApi,
           });
           this._packyCatalog = summary;
           this._packyCatalogAtMs = Date.now();
-          res = {
-            ok: summary.models.length > 0,
-            models: summary.models,
-            latencyMs: pricingRes.latencyMs || 0,
-            source: 'packy-pricing',
-            packyCatalog: summary,
-            error:
-              summary.models.length > 0
-                ? ''
-                : `No compatible models found for group "${packyCompliance.group || 'all'}".`,
-          };
+          if (isUnifiedPacky) {
+            const keyEntries = Object.hasOwn(this.store.secrets.keys, providerId)
+              ? this.store.secrets.keys[providerId] || []
+              : [];
+            const gmUpdate = buildUnifiedPackyGroupModelsUpdate({ provider, keyEntries, summary });
+            res = {
+              ok: gmUpdate.fetchedModels.length > 0 || summary.models.length > 0,
+              models: gmUpdate.fetchedModels,
+              groupModels: gmUpdate.groupModels,
+              selectedModelsUnion: gmUpdate.selectedModels,
+              latencyMs: pricingRes.latencyMs || 0,
+              source: 'packy-pricing',
+              packyCatalog: summary,
+              error:
+                gmUpdate.fetchedModels.length > 0 || summary.models.length > 0
+                  ? ''
+                  : 'No compatible models found in PackyCode pricing catalog.',
+            };
+          } else {
+            res = {
+              ok: summary.models.length > 0,
+              models: summary.models,
+              latencyMs: pricingRes.latencyMs || 0,
+              source: 'packy-pricing',
+              packyCatalog: summary,
+              error:
+                summary.models.length > 0
+                  ? ''
+                  : `No compatible models found for group "${packyCompliance.group || 'all'}".`,
+            };
+          }
         }
-        if ((!res || !res.ok) && !packyCompliance.skipHttpProbe) {
+        if ((!res || !res.ok) && !packyCompliance.skipHttpProbe && !isUnifiedPacky) {
+          const pool = Object.hasOwn(this.store.secrets.keys, providerId)
+            ? this.store.secrets.keys[providerId] || []
+            : [];
           const keySecret = explicitKeySecret || this._pickUsableKeySecret(providerId);
-          res = await fetchHttpModels({
-            baseUrl: effBaseUrl,
-            apiKey: keySecret,
-            wireApi: provider.wireApi,
-            providerId,
-          });
+          const candidateEntry = pool.find((k) => k && k.secret === keySecret) || null;
+          const candidateGroups = candidateEntry ? getKeyEffectivePackyGroups(candidateEntry) : [];
+          const keyCompliance = candidateEntry
+            ? getPackyGroupCompliance(provider, effBaseUrl, {
+                tokenGroupOverride: candidateGroups[0] || packyCompliance.group,
+                autoGroups: candidateEntry.autoGroups || null,
+                keyTokenGroups: candidateGroups,
+              })
+            : packyCompliance;
+          const canHttpProbe =
+            Boolean(keySecret) &&
+            !keyCompliance.skipHttpProbe &&
+            candidateEntry?.groupSource !== 'inferred' &&
+            Boolean(provider.tokenGroup || candidateGroups.length > 0);
+          if (canHttpProbe) {
+            res = await fetchHttpModels({
+              baseUrl: effBaseUrl,
+              apiKey: keySecret,
+              wireApi: provider.wireApi,
+              providerId,
+            });
+          } else if (!res) {
+            res = {
+              ok: false,
+              models: [],
+              latencyMs: 0,
+              error: pricingRes.error || 'Skipped PackyCode gateway HTTP probe for account safety.',
+            };
+          }
         } else if (!res) {
           res = {
             ok: false,
@@ -460,13 +572,18 @@ export class ModelSchedulerHostService {
           : Array.isArray(provider.selectedModels)
             ? provider.selectedModels
             : [];
-        const nextSelected = existingSelected.length > 0 ? existingSelected : uniqueModels.slice(0, 8);
+        const nextSelected = res.selectedModelsUnion
+          ? res.selectedModelsUnion
+          : existingSelected.length > 0
+            ? existingSelected
+            : uniqueModels.slice(0, 8);
         try {
           await this.store.updateProvider(
             providerId,
             {
               fetchedModels: uniqueModels,
               selectedModels: nextSelected,
+              ...(res.groupModels ? { groupModels: res.groupModels } : {}),
               modelsFetchedAt: new Date().toISOString(),
             },
             { preserveCooldowns: true },
@@ -581,11 +698,13 @@ export class ModelSchedulerHostService {
       agyQuotaCache: this.agyQuotaCache,
       opencodeEffortsCache: this.opencodeEffortsCache,
       logger: this.logger,
+      pollToolName: this._pollToolName,
       pluginVersion: this.pluginVersion,
     });
 
     if (!this.isNested) {
       void sweepStaleAgyTmp(this.dataDir).catch(() => {});
+      void sweepStaleClaudeTmp(this.dataDir).catch(() => {});
       void sweepStaleCodexTmp(this.dataDir).catch(() => {});
       void sweepStaleDshTmp(this.dataDir).catch(() => {});
       this._startupDetectPromise = this.cliManager
@@ -620,6 +739,21 @@ export class ModelSchedulerHostService {
 
   // ---- Model-Facing Business Tools ----
 
+  _shouldIncludeStage1Prompt(_config) {
+    return true;
+  }
+
+  _resetReleaseCheckerCache() {
+    if (this.releaseChecker) {
+      if (typeof this.releaseChecker.clearCache === 'function') {
+        this.releaseChecker.clearCache();
+      } else {
+        this.releaseChecker.lastCheck = null;
+        this.releaseChecker.lastStatus = null;
+      }
+    }
+  }
+
   async getRoutingSummary() {
     await this.reloadAndSync();
     const config = this.store.config;
@@ -634,15 +768,26 @@ export class ModelSchedulerHostService {
         defaultModel: p.defaultModel || '',
       }));
     const mapSlots = (stage) =>
-      (config.routing?.[stage] || []).map((s, idx) => ({
-        order: idx + 1,
-        providerId: s.providerId,
-        label: s.label,
-        model: s.model || config.providers[s.providerId]?.defaultModel || '',
-        enabled: s.enabled !== false,
-        runner: s.runner || 'auto',
-        effort: s.effort || '',
-      }));
+      (config.routing?.[stage] || []).map((s, idx) => {
+        const prov = config.providers?.[s.providerId] || null;
+        const isProvEnabled = prov ? prov.enabled !== false : false;
+        const effRunner = s.runner || 'auto';
+        const httpOnly =
+          stage === 'plan' &&
+          (effRunner === 'http' ||
+            (prov && prov.wireApi === 'gemini' && effRunner === 'auto') ||
+            (prov && isUnifiedPackyProvider(prov) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '')) && effRunner === 'auto'));
+        return {
+          order: idx + 1,
+          providerId: s.providerId,
+          label: s.label,
+          model: s.model || prov?.defaultModel || '',
+          enabled: s.enabled !== false && isProvEnabled,
+          runner: effRunner,
+          effort: s.effort || '',
+          ...(httpOnly ? { httpOnly: true } : {}),
+        };
+      });
 
     const agySnap = this.agyQuotaCache?.getCached?.() || null;
     const activeRuns = this.router?.getActiveRunsSummary?.() || [];
@@ -677,10 +822,21 @@ export class ModelSchedulerHostService {
         : null,
     };
 
-    const defaultPlanLine = `Plan queue (${summary.planMode}, cap=${summary.planConcurrency}): ${summary.plan.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`;
+    const defaultPlanLine = `Plan queue (${summary.planMode}, cap=${summary.planConcurrency}): ${summary.plan.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.httpOnly ? '[http-only]' : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`;
     const defaultImplLine = `Implement queue (${summary.implementMode}, cap=${summary.implementConcurrency}): ${summary.implement.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`;
     const defaultTriggersLine = `[Triggers]: mode=${summary.triggerMode} active=${summary.activeTriggers.join(', ')}`;
 
+    const stage1Block = this._shouldIncludeStage1Prompt(config)
+      ? buildStage1PromptBlock(config, {
+          scope: config.triggerMode === 'global' ? 'workflow' : 'keywords',
+          planToolName: this._planToolName || 'run_detail_plan',
+        })
+      : '';
+    const stagePromptsMeta = summarizeStagePrompts(config);
+    const agyQuotaGroupsText =
+      summary.agyQuota?.ok && Array.isArray(summary.agyQuota.groups) && summary.agyQuota.groups.length > 0
+        ? ` (${summary.agyQuota.groups.map((g) => `${g.group}:${g.minRemainingPercent ?? '?'}%`).join(', ')})`
+        : '';
     const lines = [
       `[Model Scheduler Routing Summary v${this.pluginVersion}]`,
       extras.modeLine || '',
@@ -689,10 +845,13 @@ export class ModelSchedulerHostService {
       `[Configured Providers]: ${providers.map((p) => `${p.name} (${p.id}, ${p.kind}, ${p.wireApi})`).join(', ')}`,
       extras.triggersLine !== undefined ? extras.triggersLine : defaultTriggersLine,
       ...(Array.isArray(extras.extraLines) ? extras.extraLines : []),
-      summary.agyQuota ? `[Antigravity Quota]: ${summary.agyQuota.authMode || (summary.agyQuota.ok ? 'ok' : 'unavailable')}` : '',
+      summary.agyQuota ? `[Antigravity Quota]: ${summary.agyQuota.authMode || (summary.agyQuota.ok ? 'ok' : 'unavailable')}${agyQuotaGroupsText}` : '',
       activeRuns.length > 0 ? `[Active Runs]: ${activeRuns.map((r) => `${r.id}(${r.stage})`).join(', ')}` : '',
+      stage1Block ? `\n${stage1Block}` : '',
     ].filter(Boolean);
 
+    summary.stagePrompts = stagePromptsMeta;
+    if (stage1Block) summary.stage1Prompt = getActiveStagePrompt(config, 'overall');
     return { text: lines.join('\n'), data: summary };
   }
 
@@ -729,22 +888,23 @@ export class ModelSchedulerHostService {
 
     const nonce = randomBytes(4).toString('hex');
     const contextSummary = String(args.contextSummary ?? '').trim();
+    const rawTargetFiles = Array.isArray(args.targetFiles) ? args.targetFiles : [];
     const prompt =
       stage === 'plan'
-        ? [
-            'You are executing Stage 2 (strictly READ-ONLY detail planning). Do NOT edit any files.',
-            `<task_${nonce}>\n${task}\n</task_${nonce}>`,
-            contextSummary ? `<context_${nonce}>\n${contextSummary}\n</context_${nonce}>` : '',
-            'Produce a concise, decision-complete file-by-file implementation specification with explicit edge cases and test steps. Mark any unverified claim as [UNVERIFIED].',
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-        : [
-            'You are executing Stage 3 (workspace implementation). Implement strictly according to the specification and run targeted checks.',
-            `<task_${nonce}>\n${task}\n</task_${nonce}>`,
-            `<specification_${nonce}>\n${String(args.spec).trim()}\n</specification_${nonce}>`,
-            'Stop and report clearly if you hit a hard specification conflict; otherwise finish changes and self-tests cleanly.',
-          ].join('\n\n');
+        ? buildStage2DetailPlanPrompt({
+            task,
+            contextSummary,
+            customPrompt: getActiveStagePrompt(this.store.config, 'plan'),
+            nonce,
+          })
+        : buildStage3ImplementPrompt({
+            task,
+            spec: String(args.spec).trim(),
+            customPrompt: getActiveStagePrompt(this.store.config, 'implement'),
+            targetFiles:
+              this.store.config?.routing?.implementMode === 'parallel' ? rawTargetFiles : [],
+            nonce,
+          });
 
     const sessionId = String(args.sessionId || args.conversationId || '').trim();
     const startRes = this.router.startRun({
@@ -773,9 +933,13 @@ export class ModelSchedulerHostService {
 
     const waited = await this.router.waitForRun(startRes.runId, { waitMs, signal });
     if (!waited.done) {
+      const pollHint =
+        shouldDetach || activeSameStage > 1
+          ? `Call \`${this._pollToolName}({ runId: "${startRes.runId}", waitSec: 45 })\` to cycle fairly across parallel runs.`
+          : `Call \`${this._pollToolName}({ runId: "${startRes.runId}" })\` to continue waiting.`;
       return {
         isError: false,
-        text: `Run \`${startRes.runId}\` is still running (stage=${stage}, mode=${mode}). Call \`${this._pollToolName}({ runId: "${startRes.runId}" })\` to continue waiting.`,
+        text: `Run \`${startRes.runId}\` is still running (stage=${stage}, mode=${mode}). ${pollHint}`,
         meta: {
           ok: true,
           status: 'running',
@@ -1184,16 +1348,49 @@ export class ModelSchedulerHostService {
       }
 
       case 'app_colab_create_runtime': {
-        await this.reloadAndSync();
-        const res = await createColabRuntime(this.cliManager, {
-          session: args.session || '',
+        if (this._colabCreateController) {
+          return {
+            ok: false,
+            errorCode: 'busy',
+            error: 'Another Colab runtime creation is currently running.',
+            attempts: [],
+          };
+        }
+        const controller = new AbortController();
+        this._colabCreateController = controller;
+        this._colabCreateProgress = {
+          phase: 'attempting',
           accelerator: args.accelerator || 'CPU',
           highMem: Boolean(args.highMem),
-          autoFallback: Boolean(args.autoFallback),
-          fallbackChain: Array.isArray(args.fallbackChain) ? args.fallbackChain : [],
-          authMode: this._getColabAuthMode(),
-          secrets: this.store.getAllSecretValues(),
-        });
+          attempt: 1,
+          totalRequests: 0,
+        };
+        const onAbort = () => controller.abort();
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+        let res;
+        try {
+          await this.reloadAndSync();
+          res = await createColabRuntime(this.cliManager, {
+            session: args.session || '',
+            accelerator: args.accelerator || 'CPU',
+            highMem: Boolean(args.highMem),
+            autoFallback: Boolean(args.autoFallback),
+            fallbackChain: Array.isArray(args.fallbackChain) ? args.fallbackChain : [],
+            fallbackPolicy: args.fallbackPolicy || null,
+            authMode: this._getColabAuthMode(),
+            signal: controller.signal,
+            onProgress: (evt) => {
+              this._colabCreateProgress = evt;
+            },
+            secrets: this.store.getAllSecretValues(),
+          });
+        } finally {
+          signal?.removeEventListener?.('abort', onAbort);
+          if (this._colabCreateController === controller) {
+            this._colabCreateController = null;
+            this._colabCreateProgress = null;
+          }
+        }
         if (!res.ok) return res;
         this.colabOverviewCache.invalidateSessions();
         const ttlSec = Math.max(
@@ -1212,6 +1409,23 @@ export class ModelSchedulerHostService {
           ? this.colabOverviewCache.recomputeWithQuota(overviewRes.sessions, colabQuota)
           : [];
         return { ...res, sessions, sessionsOk: overviewRes.sessionsOk, colabQuota };
+      }
+
+      case 'app_colab_cancel_create': {
+        if (this._colabCreateController) {
+          this._colabCreateController.abort();
+          return { ok: true, cancelled: true, cancelling: true };
+        }
+        return { ok: true, cancelled: false, cancelling: false };
+      }
+
+      case 'app_colab_create_status': {
+        return {
+          ok: true,
+          running: Boolean(this._colabCreateController),
+          cancelling: Boolean(this._colabCreateController?.signal?.aborted),
+          progress: this._colabCreateProgress ? { ...this._colabCreateProgress } : null,
+        };
       }
 
       case 'app_colab_stop_runtime': {
@@ -1263,16 +1477,18 @@ export class ModelSchedulerHostService {
 
       case 'app_colab_logout': {
         await this.reloadAndSync();
+        const authMode = this._getColabAuthMode();
         const res = await logoutColab(this.cliManager, {
-          authMode: this._getColabAuthMode(),
+          authMode,
           secrets: this.store.getAllSecretValues(),
         });
-        this.colabQuotaCache.clear();
+        if (!res.ok) return res;
+        const colabQuota = this.colabQuotaCache.setLoggedOut({ authMode });
         this.colabIdleTracker.clearAll();
         this.colabOverviewCache.clearAll();
-        this.providerBalanceCache.setColabQuotaSnapshot(null);
+        this.providerBalanceCache.setColabQuotaSnapshot(colabQuota);
         await this.providerBalanceCache.flush().catch(() => {});
-        return { ...res, colabQuota: this.colabQuotaCache.getCached() };
+        return { ...res, colabQuota };
       }
 
       case 'app_colab_exec': {
@@ -1302,10 +1518,9 @@ export class ModelSchedulerHostService {
       case 'app_colab_exec_cancel': {
         if (this._colabExecController) {
           this._colabExecController.abort();
-          this._colabExecController = null;
-          return { ok: true, cancelled: true };
+          return { ok: true, cancelled: true, cancelling: true };
         }
-        return { ok: true, cancelled: false };
+        return { ok: true, cancelled: false, cancelling: false };
       }
 
       case 'app_colab_ls': {
@@ -1340,8 +1555,9 @@ export class ModelSchedulerHostService {
       case 'app_colab_drive_status': {
         await this.reloadAndSync();
         const du = this.store.config.colabMonitor?.driveDirectUpload || {};
-        return getAdcDriveStatus({
+        return this.adcDriveStatusCache.getStatus({
           quotaProject: args.quotaProject !== undefined ? args.quotaProject : du.quotaProject || '',
+          forceRefresh: Boolean(args.forceRefresh),
         });
       }
 
@@ -1440,9 +1656,14 @@ export class ModelSchedulerHostService {
       case 'app_save_routing': {
         const prevConfig = this.store.config;
         const prevSnapshot = prevConfig?.routing ? { ...prevConfig.routing } : {};
+        const prevStage1 = getActiveStagePrompt({ routing: prevSnapshot }, 'overall');
         const routingPatch = args.routing && typeof args.routing === 'object' ? args.routing : args;
         const updated = await this.store.updateRouting(routingPatch, args.failover);
         this._onAfterSaveRouting({ routing: prevSnapshot }, this.store.config);
+        const nextStage1 = getActiveStagePrompt(this.store.config, 'overall');
+        if (nextStage1 !== prevStage1) {
+          this._emitTriggersChanged();
+        }
         this._emitConfigChanged();
         return {
           ok: true,
@@ -1538,6 +1759,7 @@ export class ModelSchedulerHostService {
         const updatedProvider = this._getOwnProvider(id);
         const balanceAuth = this.store.getBalanceAuth(id);
         let quotaResult = null;
+        let consoleGroupSync = null;
         if (!shouldClear && balanceAuth?.systemAccessToken && balanceAuth?.userId) {
           quotaResult = await this.providerBalanceCache
             .refreshProvider({
@@ -1548,13 +1770,25 @@ export class ModelSchedulerHostService {
               forceRefresh: true,
             })
             .catch(() => null);
+          if (isPackyCodeProvider(updatedProvider, this._getEffectiveBaseUrl(updatedProvider))) {
+            consoleGroupSync = await syncPackyConsoleGroups({
+              store: this.store,
+              providerId: id,
+              providerBalanceCache: this.providerBalanceCache,
+              fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+              logger: this.logger,
+            }).catch(() => null);
+          }
         }
         return {
           ok: true,
           config: this.store.getConfig(),
+          keys: this.store.getPublicKeys(),
           balanceAuth: this.store.getPublicBalanceAuth(),
           providerQuotas: this.providerBalanceCache.getAll(),
           quotaResult,
+          consoleGroupSync,
+          ...(consoleGroupSync?.packyCatalog ? { packyCatalog: consoleGroupSync.packyCatalog } : {}),
         };
       }
 
@@ -1590,6 +1824,7 @@ export class ModelSchedulerHostService {
           ok: true,
           providerId,
           models: res.models,
+          ...(res.packyCatalog ? { packyCatalog: res.packyCatalog } : {}),
           configWriteSkipped: Boolean(res.configWriteSkipped),
           config: this.store.getConfig(),
         };
@@ -1599,17 +1834,84 @@ export class ModelSchedulerHostService {
         const providerId = String(args.providerId || '');
         const action = String(args.action || '');
         let bulkStats = null;
+        let autoSync = null;
+        let packyCatalog = null;
         if (action === 'add') {
-          await this.store.addKey(providerId, { label: args.label, secret: args.secret });
+          const hasManualGroups =
+            (Array.isArray(args.tokenGroups) && args.tokenGroups.length > 0) || Boolean(args.tokenGroup);
+          const { added } = await this.store.addKey(providerId, {
+            label: args.label,
+            secret: args.secret,
+            tokenGroup: args.tokenGroup,
+            tokenGroups: args.tokenGroups,
+            groupSource: hasManualGroups ? 'manual' : '',
+          });
+          autoSync = await syncAfterKeysAdded({
+            store: this.store,
+            providerId,
+            addedKeyIds: added?.id ? [added.id] : [],
+            providerBalanceCache: this.providerBalanceCache,
+            opencodeQuotaCache: this.opencodeQuotaCache,
+            opencodeEffortsCache: this.opencodeEffortsCache,
+            fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+            logger: this.logger,
+          }).catch(() => null);
+          if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
         } else if (action === 'bulk_import') {
-          const imported = await this.store.bulkImportKeys(providerId, args.rawText ?? args.text ?? '');
+          const hasManualGroups =
+            (Array.isArray(args.tokenGroups) && args.tokenGroups.length > 0) || Boolean(args.tokenGroup);
+          const imported = await this.store.bulkImportKeys(providerId, args.rawText ?? args.text ?? '', {
+            tokenGroup: args.tokenGroup,
+            tokenGroups: args.tokenGroups,
+            groupSource: hasManualGroups ? 'manual' : '',
+          });
           bulkStats = { addedCount: imported.addedCount, skippedCount: imported.skippedCount };
+          if (imported.addedKeyIds?.length > 0) {
+            autoSync = await syncAfterKeysAdded({
+              store: this.store,
+              providerId,
+              addedKeyIds: imported.addedKeyIds,
+              providerBalanceCache: this.providerBalanceCache,
+              opencodeQuotaCache: this.opencodeQuotaCache,
+              opencodeEffortsCache: this.opencodeEffortsCache,
+              fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+              logger: this.logger,
+            }).catch(() => null);
+            if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
+          }
+        } else if (action === 'set_group') {
+          await this.store.updateKeyMeta(providerId, args.keyId, {
+            ...(args.tokenGroups !== undefined
+              ? { tokenGroups: args.tokenGroups, groupSource: 'manual' }
+              : args.tokenGroup !== undefined
+                ? { tokenGroup: args.tokenGroup, groupSource: 'manual' }
+                : {}),
+            ...(args.confirmGroup ? { confirmGroup: true } : {}),
+          });
+          const p = this._getOwnProvider(providerId);
+          if (p && isPackyCodeProvider(p, this._getEffectiveBaseUrl(p))) {
+            const catRes = await this._fetchModelsForProvider(providerId).catch(() => null);
+            if (catRes?.packyCatalog) packyCatalog = catRes.packyCatalog;
+          }
         } else if (action === 'update') {
           await this.store.updateKeyMeta(providerId, args.keyId, {
             label: args.label,
             enabled: args.enabled,
             resetState: args.resetState,
+            ...(args.tokenGroups !== undefined
+              ? { tokenGroups: args.tokenGroups, groupSource: 'manual' }
+              : args.tokenGroup !== undefined
+                ? { tokenGroup: args.tokenGroup, groupSource: 'manual' }
+                : {}),
+            ...(args.confirmGroup ? { confirmGroup: true } : {}),
           });
+          if (args.tokenGroups !== undefined || args.tokenGroup !== undefined || args.confirmGroup) {
+            const p = this._getOwnProvider(providerId);
+            if (p && isPackyCodeProvider(p, this._getEffectiveBaseUrl(p))) {
+              const catRes = await this._fetchModelsForProvider(providerId).catch(() => null);
+              if (catRes?.packyCatalog) packyCatalog = catRes.packyCatalog;
+            }
+          }
         } else if (action === 'rename') {
           await this.store.updateKeyMeta(providerId, args.keyId, { label: args.label });
         } else if (action === 'toggle') {
@@ -1639,17 +1941,25 @@ export class ModelSchedulerHostService {
         } else {
           throw new Error(`Unknown key action: ${action}`);
         }
-        if (['add', 'bulk_import', 'delete', 'update', 'toggle', 'reset'].includes(action)) {
+        if (['delete', 'update', 'toggle', 'reset', 'set_group'].includes(action)) {
           this.providerBalanceCache.deleteProvider(providerId);
           if (this._getOwnProvider(providerId)?.cli === 'opencode') {
             this.opencodeQuotaCache.clear();
           }
+        } else if (
+          (action === 'add' || action === 'bulk_import') &&
+          this.providerBalanceCache.getAll()?.[providerId]?.errorCode === 'no_key' &&
+          !autoSync?.balanceOk
+        ) {
+          this.providerBalanceCache.deleteProvider(providerId);
         }
         this._emitConfigChanged();
         return {
           ok: true,
           providerId,
           ...(bulkStats || {}),
+          ...(autoSync ? { autoSync: { ...autoSync, packyCatalog: undefined } } : {}),
+          ...(packyCatalog ? { packyCatalog } : {}),
           keys: this.store.getPublicKeys(),
           config: this.store.getConfig(),
           opencodeQuota: this.opencodeQuotaCache.getCached(),
@@ -1666,43 +1976,86 @@ export class ModelSchedulerHostService {
         if (!provider || !keyEntry) throw new Error('Provider or key not found.');
 
         const effBaseUrl = this._getEffectiveBaseUrl(provider);
-        const packyCompliance = getPackyGroupCompliance(provider, effBaseUrl);
+        const isUnifiedPacky = isUnifiedPackyProvider(provider, effBaseUrl);
+        const keyGroups = getKeyEffectivePackyGroups(keyEntry);
+        const packyCompliance = getPackyGroupCompliance(provider, effBaseUrl, {
+          tokenGroupOverride: keyGroups[0] || '',
+          autoGroups: keyEntry.autoGroups || null,
+          keyTokenGroups: keyGroups,
+        });
 
-        if (packyCompliance.skipHttpProbe) {
+        if (
+          isUnifiedPacky ||
+          packyCompliance.skipHttpProbe ||
+          (packyCompliance.isPacky &&
+            (keyEntry.groupSource === 'inferred' || (!provider.tokenGroup && keyGroups.length === 0)))
+        ) {
           const started = Date.now();
           const tokenRes = await queryPackyTokenUsage({
             consoleUrl: provider.consoleUrl || PACKYCODE_CONSOLE_URL,
             apiKey: keyEntry.secret,
           });
           const latencyMs = Math.max(1, Date.now() - started);
-          const cliInfo = await this.cliManager.resolveExecutable(packyCompliance.requiredCli);
-          const cliReady = Boolean(cliInfo);
+          const cliInfo = packyCompliance.requiredCli
+            ? await this.cliManager.resolveExecutable(packyCompliance.requiredCli)
+            : null;
+          const cliReady = packyCompliance.requiredCli ? Boolean(cliInfo) : true;
 
-          if (tokenRes.ok) {
+          if (tokenRes.ok || tokenRes.errorCode === 'unsupported') {
+            const directGroups =
+              Array.isArray(tokenRes.directGroups) && tokenRes.directGroups.length > 0
+                ? tokenRes.directGroups
+                : tokenRes.directGroup
+                  ? [tokenRes.directGroup]
+                  : [];
+            if (tokenRes.ok && (tokenRes.tokenName || tokenRes.expiresAt || (directGroups.length > 0 && keyEntry.groupSource !== 'manual'))) {
+              await this.store.updateKeyMeta(providerId, keyId, {
+                ...(tokenRes.tokenName ? { tokenName: tokenRes.tokenName } : {}),
+                ...(tokenRes.expiresAt ? { expiresAt: tokenRes.expiresAt } : {}),
+                ...(directGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                  ? { tokenGroup: directGroups[0], tokenGroups: directGroups, groupSource: 'api' }
+                  : {}),
+                ...(Array.isArray(tokenRes.directAutoGroups) && tokenRes.directAutoGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                  ? { autoGroups: tokenRes.directAutoGroups }
+                  : {}),
+              }).catch(() => {});
+            }
             const catRes = await this._fetchModelsForProvider(providerId);
-            await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
-            await this.providerBalanceCache
-              .refreshProvider({
-                provider,
-                baseUrl: effBaseUrl,
-                keyEntries: this.store.secrets.keys[providerId] || [],
-                balanceAuth: this.store.getBalanceAuth(providerId),
-                forceRefresh: true,
-              })
-              .catch(() => {});
-            return {
-              ok: true,
-              skippedHttpProbe: true,
-              requiredCli: packyCompliance.requiredCli,
-              cliReady,
-              latencyMs,
-              modelCount: catRes.models?.length || 0,
-              configWriteSkipped: Boolean(catRes.configWriteSkipped),
-              error: '',
-              keys: this.store.getPublicKeys(),
-              config: this.store.getConfig(),
-              providerQuotas: this.providerBalanceCache.getAll(),
-            };
+            if (tokenRes.ok || cliReady) {
+              await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+              if (tokenRes.ok) {
+                await this.providerBalanceCache
+                  .refreshProvider({
+                    provider,
+                    baseUrl: effBaseUrl,
+                    keyEntries: this.store.secrets.keys[providerId] || [],
+                    balanceAuth: this.store.getBalanceAuth(providerId),
+                    forceRefresh: true,
+                  })
+                  .catch(() => {});
+              }
+              const warning =
+                !cliReady && packyCompliance.requiredCli
+                  ? `Required CLI "${packyCompliance.requiredCli}" is not installed or logged in.`
+                  : tokenRes.errorCode === 'unsupported'
+                    ? 'Console token usage endpoint is unsupported; verified via pricing catalog.'
+                    : '';
+              return {
+                ok: true,
+                skippedHttpProbe: true,
+                requiredCli: packyCompliance.requiredCli,
+                cliReady,
+                ...(warning ? { warning } : {}),
+                latencyMs,
+                modelCount: catRes.models?.length || 0,
+                ...(catRes.packyCatalog ? { packyCatalog: catRes.packyCatalog } : {}),
+                configWriteSkipped: Boolean(catRes.configWriteSkipped),
+                error: '',
+                keys: this.store.getPublicKeys(),
+                config: this.store.getConfig(),
+                providerQuotas: this.providerBalanceCache.getAll(),
+              };
+            }
           }
 
           const failure = classifyFailure(
@@ -1779,6 +2132,27 @@ export class ModelSchedulerHostService {
         const latencyMs = authCheck.checked && authCheck.ok ? authCheck.latencyMs || res.latencyMs : res.latencyMs;
         if (res.ok) {
           await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+          const needsModelPersist =
+            Array.isArray(res.models) &&
+            res.models.length > 0 &&
+            (!Array.isArray(provider.fetchedModels) || provider.fetchedModels.length === 0);
+          if (needsModelPersist) {
+            const hasActiveRun = Boolean(this.router?.getActiveRunsSummary?.().length);
+            if (!hasActiveRun) {
+              await this.store
+                .updateProvider(
+                  providerId,
+                  {
+                    fetchedModels: res.models,
+                    ...(Array.isArray(provider.selectedModels) && provider.selectedModels.length > 0
+                      ? {}
+                      : { selectedModels: res.models.slice(0, 8) }),
+                  },
+                  { preserveCooldowns: true },
+                )
+                .catch(() => {});
+            }
+          }
           if (provider.kind === 'payg') {
             await this.providerBalanceCache
               .refreshProvider({
@@ -1931,12 +2305,19 @@ export class ModelSchedulerHostService {
       }
 
       case 'app_import_config': {
-        const rawInput =
-          args.backup !== undefined
-            ? args.backup
-            : typeof args.jsonText === 'string'
-              ? JSON.parse(args.jsonText)
-              : args.raw ?? args;
+        let rawInput;
+        if (args.backup !== undefined) {
+          rawInput = args.backup;
+        } else if (typeof args.jsonText === 'string') {
+          try {
+            rawInput = JSON.parse(args.jsonText);
+          } catch {
+            throw new Error('配置参数错误');
+          }
+        } else {
+          rawInput = args.raw ?? args;
+        }
+        const prevRepo = String(this.store.config.updater?.repo || '');
         const prevCliPaths = { ...(this.store.config.cliPaths || {}) };
         const prevPreferHomebrew = this.store.config.preferHomebrew !== false;
         const config = await this.store.importSafeConfig(rawInput, {
@@ -1948,12 +2329,16 @@ export class ModelSchedulerHostService {
         this.colabIdleTracker.clearAll();
         this.colabOverviewCache.clearAll();
         this.agyQuotaCache.clear();
+        if (String(config.updater?.repo || '') !== prevRepo) {
+          this._resetReleaseCheckerCache();
+        }
         this._onImportConfigReset();
         const nextPreferHomebrew = config.preferHomebrew !== false;
         for (const cliId of Object.keys(CLI_SPECS)) {
           const prevPath = prevCliPaths[cliId] || '';
           const nextPath = config.cliPaths?.[cliId] || '';
-          if (prevPath !== nextPath || prevPreferHomebrew !== nextPreferHomebrew) {
+          const cachedPath = this.cliManager.cache?.get?.(cliId)?.state?.customPath || '';
+          if (prevPath !== nextPath || cachedPath !== nextPath || prevPreferHomebrew !== nextPreferHomebrew) {
             this.cliManager.invalidate(cliId);
           }
         }
@@ -2030,10 +2415,14 @@ export class ModelSchedulerHostService {
 
       case 'app_save_updater': {
         await this.reloadAndSync();
+        const prevRepo = String(this.store.config.updater?.repo || '');
         const updater = await this.store.updateUpdater({
           repo: args.repo,
           channel: args.channel,
         });
+        if (String(updater?.repo || '') !== prevRepo) {
+          this._resetReleaseCheckerCache();
+        }
         return {
           ok: true,
           updater,
@@ -2105,6 +2494,7 @@ export class ModelSchedulerHostService {
     this._shutdownPromise = (async () => {
       try {
         this._colabExecController?.abort();
+        this._colabCreateController?.abort();
         this.router?.cancelActiveRun?.();
         await this.router?.waitForAllActiveRuns?.(1500).catch(() => {});
         await killAllActiveChildren().catch(() => {});

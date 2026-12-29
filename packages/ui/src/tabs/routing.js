@@ -1,3 +1,280 @@
+import {
+  MAX_STAGE_PROMPT_CHARS,
+  STAGE_PROMPTS_EXPORT_FORMAT,
+  exportStagePromptsPayload,
+  normalizeStagePrompts,
+  parseStagePromptsImportJson,
+} from '#core/shared/stage-prompts-format.mjs';
+
+export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {}, routingContext = null) {
+  const cur = normalizeStagePrompts(currentStagePrompts);
+  const rc = routingContext && typeof routingContext === 'object' ? routingContext : null;
+  const modeLabelZh = (m) =>
+    m === 'ensemble'
+      ? '择优 · 多模型竞优 (ensemble)'
+      : m === 'race'
+        ? '极速 · 多模型竞速 (race)'
+        : m === 'parallel'
+          ? '加速 · 多路并发分摊 (parallel)'
+          : '故障转移 · 串行顺延 (serial)';
+  const modeLabelEn = (m) =>
+    m === 'ensemble'
+      ? 'Ensemble (multi-model compare & synthesize)'
+      : m === 'race'
+        ? 'Race (fastest wins)'
+        : m === 'parallel'
+          ? 'Parallel (disjoint concurrent shards)'
+          : 'Serial (failover queue)';
+  const formatSlotsSnapshot = (slots, isZh) => {
+    const list = Array.isArray(slots) ? slots : [];
+    if (list.length === 0) return isZh ? '  （暂无启用节点）' : '  (no enabled slots)';
+    return list
+      .map((s) => {
+        const meta = [];
+        if (s.model) meta.push(s.model);
+        if (s.effort) meta.push(`effort=${s.effort}`);
+        if (s.runner && s.runner !== 'auto') meta.push(`runner=${s.runner}`);
+        if (s.isHttpOnly) meta.push(isZh ? '纯 HTTP（无本地文件工具）' : 'HTTP-only (no local file tools)');
+        return `  - #${s.rank} ${s.providerName}${meta.length > 0 ? ` [${meta.join(', ')}]` : ''}`;
+      })
+      .join('\n');
+  };
+  const detectRoutingObservations = (isZh) => {
+    if (!rc) return [];
+    const notes = [];
+    const planSlots = Array.isArray(rc.planSlots) ? rc.planSlots : [];
+    const implSlots = Array.isArray(rc.implementSlots) ? rc.implementSlots : [];
+    const allSlots = [...planSlots, ...implSlots];
+    const hasHttpPlan = planSlots.some((s) => s.isHttpOnly);
+    const distinctModels = [];
+    const seenModels = new Set();
+    let hasEffort = false;
+    for (const s of allSlots) {
+      if (String(s?.effort || '').trim()) hasEffort = true;
+      const m = String(s?.model || '').trim();
+      if (m && !seenModels.has(m)) {
+        seenModels.add(m);
+        distinctModels.push(m);
+      }
+    }
+    if (hasHttpPlan) {
+      notes.push(
+        isZh
+          ? '- 检测到阶段 2 含纯 HTTP 节点：阶段 1 必须将关键代码片段与行号写入 contextSummary，且阶段 2 不可假设能读本地文件。'
+          : '- Stage 2 includes an HTTP-only slot: Stage 1 must include key code snippets in contextSummary, and Stage 2 must not assume local file tools.',
+      );
+    }
+    if (distinctModels.length > 0) {
+      const modelList = distinctModels.join(', ');
+      const effortSuffixZh = hasEffort ? '（含上方标注的思考强度配置）' : '';
+      const effortSuffixEn = hasEffort ? ' (including configured reasoning efforts shown above)' : '';
+      notes.push(
+        isZh
+          ? `- 请即时联网检索当前已启用模型（${modelList}）${effortSuffixZh}的最新官方提示词指南与已知避坑点；若当前无法联网，请明确标注 [未联网核实]，切勿凭旧记忆硬套过期规则。`
+          : `- Search online in real time for the latest official prompting guides and caveats for these active model IDs (${modelList})${effortSuffixEn}; if web access is unavailable, explicitly mark model-specific tips as [UNVERIFIED - offline] rather than guessing from stale memory.`,
+      );
+    }
+    if (distinctModels.length > 1) {
+      notes.push(
+        isZh
+          ? `- 当前队列包含 ${distinctModels.length} 个不同模型：最终 JSON 提示词须保持模型无关的最小公约数约束，严禁在 JSON 内写死特定模型名，确保故障转移与切换安全。`
+          : `- Multiple models (${distinctModels.length}) are active across/within queues: keep the generated JSON prompts model-agnostic (never hardcode specific model names inside the JSON) so failover and switching stay safe.`,
+      );
+    }
+    return notes;
+  };
+  const exampleJson = JSON.stringify(
+    {
+      format: STAGE_PROMPTS_EXPORT_FORMAT,
+      stagePrompts: {
+        overall: {
+          enabled: true,
+          text:
+            lang === 'zh'
+              ? '- 涉及第三方库、SDK 或 API 时，先查阅官方文档并核实版本差异。\n- 将关键接口签名、限制与官方文档要点写入 contextSummary 再交给细节规划。\n- 明确可量化的验收标准与目标文件清单。'
+              : '- For third-party libraries, SDKs, or APIs, verify official documentation and version differences first.\n- Record key signatures, constraints, and doc findings in contextSummary before calling detail planning.\n- Define measurable acceptance criteria and exact target file paths.',
+        },
+        plan: {
+          enabled: false,
+          text: '',
+        },
+        implement: {
+          enabled: true,
+          text:
+            lang === 'zh'
+              ? '- 严格按细节规划编号逐点实施，不遗漏边界与错误处理。\n- 完成后运行针对性校验与测试，禁止仅凭口头推测宣称通过。\n- 回复中逐条给出验收状态、实测命令及关键输出数据（如通过/失败数）。'
+              : '- Implement every numbered item from the specification without skipping edge cases or error handling.\n- Run targeted checks and tests before finishing; never claim pass without running them.\n- Report per-item status along with exact commands and measured output counts.',
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  if (lang === 'zh') {
+    const formatCurrent = (label, key) => {
+      const e = cur[key];
+      const status = e.enabled ? `已启用（${e.text.length}/${MAX_STAGE_PROMPT_CHARS} 字）` : `已关闭（${e.text.length}/${MAX_STAGE_PROMPT_CHARS} 字）`;
+      const body = e.text ? e.text : '（空）';
+      return `- ${label} (${key}) — ${status}:\n${body}`;
+    };
+
+    return [
+      '请根据 Model Scheduler 插件的实际实现原理与边界护栏，先逐条审查并评估我的自定义提示词需求（判断哪些可用、哪些不可用、哪些正向提升、哪些反而带来负面收益），再优化并生成可直接导入「阶段附加提示词 → 导入 JSON」的配置文件。',
+      '',
+      '【我的需求】',
+      '（在这里填写你希望在三个阶段约束的目标、规范、验收方式，或直接粘贴你已有的提示词草稿）',
+      '',
+      '【当前已配置的阶段提示词快照】',
+      formatCurrent('阶段 1 · 主模型附加要求', 'overall'),
+      formatCurrent('阶段 2 · 细节规划提示词', 'plan'),
+      formatCurrent('阶段 3 · 具体实施提示词', 'implement'),
+      ...(rc
+        ? [
+            '',
+            '【当前路由模式与已启用模型队列快照】',
+            `- 触发模式：${rc.triggerMode === 'global' ? '全局接管 (global)' : '关键词触发 (keywords)'}`,
+            `- 阶段 2（细节规划）：${modeLabelZh(rc.planMode)}${rc.planMode !== 'serial' ? `，数量/并发=${rc.planConcurrency}` : ''}`,
+            formatSlotsSnapshot(rc.planSlots, true),
+            `- 阶段 3（具体实施）：${modeLabelZh(rc.implementMode)}${rc.implementMode === 'parallel' ? `，并发=${rc.implementConcurrency}` : ''}`,
+            formatSlotsSnapshot(rc.implementSlots, true),
+            ...detectRoutingObservations(true),
+          ]
+        : []),
+      '',
+      '【Model Scheduler 实现原理与硬边界（审查时必须严格对照）】',
+      '1. 阶段 1 · overall（主模型总体规划与调研）：',
+      '   - 能力：具备联网搜索、官方文档查询、MCP 与仓库只读工具。',
+      '   - 注入方式：通过会话/技能提示词与路由摘要注入；关键词模式下仅在触发工作流时生效。',
+      '   - 硬边界：绝不能覆盖安全、权限或触发规则（及 Antigravity 平台原生 Orchestrator 自动让位策略）。',
+      '   - 正向场景：要求查官方文档核实版本、将关键约束写入 contextSummary 后再交阶段 2、明确验收标准与目标文件清单。',
+      '2. 阶段 2 · plan（细节规划 · 严格只读无网沙箱）：',
+      '   - 拼接顺序：内置硬规则 → 用户附加要求 → <task>/<context> 数据块（闭合标签自动转义，保 Prompt Cache 前缀）。',
+      '   - 真实工具限制（所有执行器均去联网、禁写入）：',
+      '     · opencode：使用 --agent plan，并显式禁用 edit / bash / question / websearch / webfetch / 子代理；',
+      '     · claude：硬锁 --tools Read,Glob,Grep；',
+      '     · agy：仅允许只读内置文件/搜索工具，禁用 Shell 与 MCP；',
+      '     · codex：运行在 --sandbox read-only 沙箱并禁用 web-search；dsh：运行在 read-only 沙箱；',
+      '     · 纯 HTTP 模式：连本地文件与 Shell 工具都没有，仅能读取传入的 contextSummary。',
+      '   - 硬边界：严禁在阶段 2 要求联网查文档、调用 MCP、修改文件或执行写操作命令（否则会导致死循环或凭记忆编造依据）；这类需求必须迁移到阶段 1。',
+      '   - 正向场景：规范方案输出结构（编号、文件路径、行号/符号）、边界条件、跨模块回归风险及 [UNVERIFIED] 诚实标注。',
+      '3. 阶段 3 · implement（具体实施 · 工作区编码与自测）：',
+      '   - 拼接顺序：内置硬规则与允许文件边界 → 用户附加要求 → <task>/<specification> 数据块。',
+      '   - 真实边界：可修改工作区代码并运行测试，但绝不能越界修改无关文件/targetFiles 之外文件、擅自升版本号或执行 git commit/push（除非用户明确要求）。',
+      '   - 正向场景：按细节规划编号逐点实施、强制运行针对性校验/测试、回报每项验收状态与实际命令及通过/失败数等实测数据。',
+      '4. 全局作用域与实证提示词原则（防负收益）：',
+      '   - 插件配置跨所有项目全局生效：单一仓库的构建命令、框架版本或业务规则不要写在这里（会跨项目污染并推高 +20%~23% 无效探索与 Token 成本），应建议用户移至该仓库的 AGENTS.md。',
+      '   - 遵循精简原则：并行约束过多会导致模型遗漏指令（首因效应 + 注意力衰减）。每个启用阶段建议仅保留 3–5 条简短、可验证的跨项目通用规则（推荐 <= 400–600 字符；系统硬上限 1500 字符；Codex SessionStart 钩子上下文预算较小，阶段 1 建议控制在 400–600 字符内以免被截断）。',
+      '   - 宁缺毋滥：某阶段没有明确高频收益时保持 enabled: false 且 text: ""。',
+      '   - 安全红线：严禁包含任何 API Key、Token、密码、密钥片段、控制字符或本机绝对路径/用户名。',
+      '5. 路由模式与模型搭配适配原则：',
+      '   - 择优（ensemble）：3 个及以上候选方案时，插件会对每个候选做 12,000 字符上限截断，请约束阶段 2 输出结构简洁对齐，并提示阶段 1 按已核实事实而非篇幅长短对比（防止冗长偏见）。',
+      '   - 极速（race）：优先短平快、零废话、结构化直接输出。',
+      '   - 加速并发（parallel）：要求阶段 1/2 先冻结跨文件接口契约与互不重叠的 targetFiles，阶段 3 严守允许文件边界。',
+      '   - 故障转移（serial）：强调增量、自包含修改，便于中断后经 Git diff 交接给备用模型；若含纯 HTTP 规划节点，要求阶段 1 填入关键代码上下文。',
+      '   - 即时联网查询模型最新官方优化（不硬编码）：模型迭代极快，本模板刻意不内置具体模型的调优规则。生成建议前，请先实时联网检索上方队列中各模型 ID（及所配思考强度）的最新官方提示词指南与已知避坑点（如推理/非推理模型差异、推荐指令风格、格式偏好、示例/思维链正负收益等），在第一步简要注明检索依据（若当前无法联网，请明确标注 [未联网核实]）；将跨模型通用的正向优化融入最终 JSON，且严禁在 JSON 提示词中写死具体模型名，并在第一步标注哪些建议仅适用于当前路由模式。',
+      '',
+      '【必须按以下两步输出】',
+      '第一步：可行性与收益评估表（逐条对照我的需求归类）',
+      '- ✅ 可用 · 正向提升：保留并给出精炼后的写法与推荐阶段；',
+      '- 🔀 需迁移阶段 / 移至仓库 AGENTS.md：说明为什么原位置不合适及正确归属（例如“查官方文档”从阶段 2 迁至阶段 1）；',
+      '- ❌ 不可用 / 违反边界：明确剔除并指出触碰哪条沙箱或安全边界；',
+      '- ⚠️ 负面收益 / 成本陷阱：冗长空话、与内置规则重复、或易诱发过度探索/高 Token 消耗，说明删改理由。',
+      '',
+      '第二步：只输出一个可直接导入的 ```json 代码块',
+      `- 顶层固定为 {"format": "${STAGE_PROMPTS_EXPORT_FORMAT}", "stagePrompts": { ... }}`,
+      '- 仅允许 overall / plan / implement 三个键（支持只输出需要更新的阶段进行合并导入，或完整输出三个阶段）。',
+      '- 每项结构为 {"enabled": boolean, "text": string}，text <= 1500 字符，严禁密钥片段与控制字符。',
+      '',
+      '【示例 JSON】',
+      '```json',
+      exampleJson,
+      '```',
+    ].join('\n');
+  }
+
+  const formatCurrentEn = (label, key) => {
+    const e = cur[key];
+    const status = e.enabled
+      ? `enabled (${e.text.length}/${MAX_STAGE_PROMPT_CHARS} chars)`
+      : `disabled (${e.text.length}/${MAX_STAGE_PROMPT_CHARS} chars)`;
+    return `- ${label} (${key}) — ${status}:\n${e.text || '(empty)'}`;
+  };
+
+  return [
+    'Please audit my custom stage prompt requirements strictly against Model Scheduler’s real architecture and sandbox boundaries, classify what works / fails / helps / hurts, optimize the wording, and output an importable JSON block for Model Scheduler -> Stage Custom Prompts -> Import JSON.',
+    '',
+    '[My Requirements]',
+    '(Describe the goals, checks, or formatting rules you want across the 3 stages, or paste your draft prompts here.)',
+    '',
+    '[Current Configured Stage Prompts]',
+    formatCurrentEn('Stage 1 · Main Agent Requirements', 'overall'),
+    formatCurrentEn('Stage 2 · Detail Planning Prompt', 'plan'),
+    formatCurrentEn('Stage 3 · Implementation Prompt', 'implement'),
+    ...(rc
+      ? [
+          '',
+          '[Current Routing Modes & Active Model Queues]',
+          `- Trigger mode: ${rc.triggerMode === 'global' ? 'global' : 'keywords'}`,
+          `- Stage 2 (Detail Planning): ${modeLabelEn(rc.planMode)}${rc.planMode !== 'serial' ? `, count/concurrency=${rc.planConcurrency}` : ''}`,
+          formatSlotsSnapshot(rc.planSlots, false),
+          `- Stage 3 (Implementation): ${modeLabelEn(rc.implementMode)}${rc.implementMode === 'parallel' ? `, concurrency=${rc.implementConcurrency}` : ''}`,
+          formatSlotsSnapshot(rc.implementSlots, false),
+          ...detectRoutingObservations(false),
+        ]
+      : []),
+    '',
+    '[Model Scheduler Architecture & Hard Boundaries (Audit Every Item Against These)]',
+    '1. Stage 1 · overall (Main Agent — high-level planning & research):',
+    '   - Capabilities: web search, official docs lookup, MCP tools, and read-only repo inspection.',
+    '   - Delivery: injected via session/skill instructions & routing summary (in keyword mode, applies only when a trigger phrase activates the workflow).',
+    '   - Hard limits: cannot override safety, permissions, or trigger rules (or Antigravity native Orchestrator auto-yield policies).',
+    '   - Best uses: requiring official docs/version verification, writing constraints into contextSummary before Stage 2, and defining measurable acceptance criteria & target file paths.',
+    '2. Stage 2 · plan (Detail Planning — strictly READ-ONLY & OFFLINE sandbox):',
+    '   - Layout: Built-in hard rules -> User additional requirements -> <task>/<context> data blocks (closing tags escaped, prefix cache preserved).',
+    '   - Actual runner limits (all offline & non-mutating):',
+    '     * opencode: runs with --agent plan and denies edit, bash, question, websearch, webfetch, and subagents;',
+    '     * claude: hard-locks --tools Read,Glob,Grep;',
+    '     * agy: built-in read-only file/search tools only (no shell or MCP);',
+    '     * codex: --sandbox read-only with web-search disabled; dsh: read-only sandbox;',
+    '     * pure HTTP mode: zero local file or shell tools (contextSummary only).',
+    '   - Hard limits: NEVER ask Stage 2 to search the web, fetch online docs, call MCP tools, edit files, or run mutating commands (causes loops or hallucinated citations). Move web/docs lookups to Stage 1.',
+    '   - Best uses: spec structure (numbered items, file paths, symbol/line), edge cases, cross-module regression risks, and [UNVERIFIED] honesty markers.',
+    '3. Stage 3 · implement (Code Implementation — workspace edits & self-tests):',
+    '   - Layout: Built-in rules & targetFiles boundary -> User additional requirements -> <task>/<specification> data blocks.',
+    '   - Hard limits: may edit workspace files and run tests, but CANNOT touch unrelated files or paths outside targetFiles, bump versions, or run git commit/push unless explicitly requested.',
+    '   - Best uses: item-by-item numbered execution checklists, mandatory targeted test execution, and reporting exact commands plus measured pass/fail counts.',
+    '4. Global Scope & Empirical Prompt-Engineering Guardrails:',
+    '   - Settings are GLOBAL across all repositories: keep single-repo build/test commands or framework-specific rules out of here (they pollute unrelated repos and add ~20%+ wasted steps/tokens); recommend placing them in the repo’s AGENTS.md instead.',
+    '   - Keep enabled prompts concise: 3–5 short, verifiable cross-project rules (ideally <= 400–600 chars; hard ceiling 1500 chars; Codex SessionStart hook has a tighter context budget so keep Stage 1 within 400–600 chars to avoid truncation) to prevent instruction omission and attention decay.',
+    '   - Leave unneeded stages disabled (enabled: false, text: "").',
+    '   - Security: ZERO API keys, tokens, credentials, control characters, or local absolute paths/usernames.',
+    '5. Routing-Mode & Model-Pairing Optimization Rules:',
+    '   - Ensemble (ensemble): when there are 3+ candidates, each candidate is capped at 12,000 chars—keep Stage 2 output concise and comparable, and tell Stage 1 to compare candidates by verified facts rather than length (anti-verbosity bias).',
+    '   - Race (race): keep output short, direct, and filler-free.',
+    '   - Parallel (parallel): freeze cross-file interfaces and disjoint targetFiles in Stage 1/2; strictly guard boundaries in Stage 3.',
+    '   - Serial failover (serial): favor self-contained incremental edits for clean Git-diff handoffs; if Stage 2 has any HTTP-only slot, remind Stage 1 to embed key code snippets in contextSummary.',
+    '   - Live model-doc lookup (no hardcoded model rules): models iterate rapidly, so this template intentionally omits static per-model tips. Before writing Step 1 & Step 2, search online in real time for the latest official prompting guides and caveats of each configured model ID (and reasoning effort) listed above (e.g., reasoning vs. non-reasoning behavior, preferred instruction structure, formatting/example/CoT sensitivities). Briefly note the verified guidance in Step 1 (or explicitly flag [UNVERIFIED - offline] if web access is unavailable), apply only failover-safe cross-model optimizations to the generated JSON, never hardcode model names inside the JSON, and flag mode-specific advice in Step 1.',
+    '',
+    '[Required 2-Step Output]',
+    'Step 1 — Feasibility & Impact Review Table (classify every requirement):',
+    '- ✅ Valid · Positive Impact: keep, refine, and assign to the right stage;',
+    '- 🔀 Relocate Stage / Move to AGENTS.md: explain why the original target is wrong and where it belongs (e.g., move official docs lookup from Stage 2 to Stage 1);',
+    '- ❌ Invalid / Breaks Boundary: remove and cite the exact sandbox or safety rule violated;',
+    '- ⚠️ Negative / Cost Trap: verbose boilerplate, duplicates built-in rules, or triggers needless exploration / wasted tokens.',
+    '',
+    'Step 2 — Output ONLY ONE importable ```json code block:',
+    `- Top-level object: {"format": "${STAGE_PROMPTS_EXPORT_FORMAT}", "stagePrompts": { ... }}`,
+    '- Allowed keys: overall, plan, implement (partial subset supported for Merge mode, or all 3).',
+    '- Each value: {"enabled": boolean, "text": string}, text <= 1500 chars, no secret fragments or control chars.',
+    '',
+    '[Example JSON]',
+    '```json',
+    exampleJson,
+    '```',
+  ].join('\n');
+}
+
 export function createRoutingTab(ctx) {
   const {
     byId,
@@ -12,6 +289,7 @@ export function createRoutingTab(ctx) {
     clampPct,
     clampRoutingConcurrencies,
     clearActivePointerDragCleanup,
+    copyTextToClipboard,
     countEligibleStageModelsUi,
     deferOrRenderForTabs,
     effortBadgeLabel,
@@ -31,12 +309,15 @@ export function createRoutingTab(ctx) {
     formatQuotaWindowI18n,
     formatResetCountdownI18n,
     formatSlotDisplayTitle,
+    getConfiguredPackyGroupsUi,
     getRefreshCooldownMs,
     getSlotStatusBadge,
+    hostBridge,
     isConfigLockedByActiveRun,
     isConfigLockedError,
     isEditingFormInput,
     isRunnerOptionDisabledUi,
+    isUnifiedPackyProviderUi,
     normalizeUiConcurrency,
     openExternalUrl,
     panelRoot,
@@ -47,8 +328,10 @@ export function createRoutingTab(ctx) {
     renderEffortOptions,
     renderModelCombo,
     renderRefreshButtonMarkup,
+    renderInfoTip,
     renderRunningLockBanner,
     runnerDisplayName,
+    selectCopyShortcutToast,
     setActivePointerDragCleanup,
     showToast,
     syncActiveRunsAfterLockError,
@@ -62,7 +345,7 @@ export function createRoutingTab(ctx) {
     const { config, agyQuota, clis } = uiState.data;
     const configLocked = isConfigLockedByActiveRun();
     const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
-    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, formatMoney, formatQueryTime, renderRefreshButtonMarkup, isConfigLockedByActiveRun, openExternalUrl, panelRoot };
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, formatMoney, formatQueryTime, renderRefreshButtonMarkup, renderInfoTip, isConfigLockedByActiveRun, openExternalUrl, panelRoot };
     const agyInstalled = clis?.agy?.installed;
     const agyProvider = config.providers?.agy || {};
     const creditOverageActive = Boolean(
@@ -184,13 +467,16 @@ export function createRoutingTab(ctx) {
                     : null;
                 const isSub = provObj?.kind === 'subscription';
                 const isAgy = provObj?.cli === 'agy';
+                const isUnifiedPacky = isUnifiedPackyProviderUi(provObj);
+                const slotGroup = String(slot.tokenGroup || '').trim().toLowerCase();
                 const displayTitle = formatSlotDisplayTitle(slot, provName);
                 const showProvBadge = provName && provName.toLowerCase() !== displayTitle.toLowerCase();
                 const isEditing = !configLocked && Boolean(slot.id) && uiState.editingSlot?.stage === stage && uiState.editingSlot?.slotId === slot.id;
                 if (isEditing) {
                   const rawRunner = slot.runner || 'auto';
-                  const curRunner = isRunnerOptionDisabledUi(provObj, rawRunner) ? 'auto' : rawRunner;
+                  const curRunner = isRunnerOptionDisabledUi(provObj, rawRunner, slotGroup) ? 'auto' : rawRunner;
                   const curEffort = isAgy ? '' : slot.effort || '';
+                  const packyGroupOpts = isUnifiedPacky ? getConfiguredPackyGroupsUi(slot.providerId) : [];
                   return `
             <div class="slot-row slot-row-stack" data-slot-stage="${stage}" data-slot-index="${idx}">
               <div class="inline-form">
@@ -198,9 +484,28 @@ export function createRoutingTab(ctx) {
                   <label>${esc(tr('slotDisplayName'))}</label>
                   <input type="text" class="edit-slot-label" value="${esc(displayTitle)}" placeholder="${esc(tr('slotDisplayPlaceholder'))}" />
                 </div>
+                ${
+                  isUnifiedPacky
+                    ? `<div class="field field-packy-group">
+                        <label>${esc(tr('packySlotGroupLabel'))}</label>
+                        <select class="edit-slot-packy-group">
+                          ${
+                            packyGroupOpts.length === 0
+                              ? `<option value="">${esc(tr('packySlotGroupSelectPlaceholder'))}</option>`
+                              : packyGroupOpts
+                                  .map(
+                                    (g) =>
+                                      `<option value="${esc(g)}" ${g === slotGroup ? 'selected' : ''}>${esc(g)}</option>`,
+                                  )
+                                  .join('')
+                          }
+                        </select>
+                      </div>`
+                    : ''
+                }
                 <div class="field field-model">
                   <label>${esc(tr('slotModelId'))}</label>
-                  ${renderModelCombo({ inputClass: 'edit-slot-model', providerId: slot.providerId, value: slot.model || '', placeholder: tr('slotModelPlaceholder') })}
+                  ${renderModelCombo({ inputClass: 'edit-slot-model', providerId: slot.providerId, tokenGroup: slotGroup, value: slot.model || '', placeholder: tr('slotModelPlaceholder') })}
                 </div>
                 ${
                   isSerialOnly
@@ -209,11 +514,11 @@ export function createRoutingTab(ctx) {
                   <label>${esc(tr('slotRunner'))}</label>
                   <select class="edit-slot-runner" ${Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provObj)) || (isSub && provObj?.cli !== 'opencode' && provObj?.cli !== 'dsh') ? 'disabled' : ''}>
                     <option value="auto" ${curRunner === 'auto' ? 'selected' : ''}>${esc(tr('runnerAuto'))}</option>
-                    ${stage === 'plan' ? `<option value="http" ${curRunner === 'http' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'http') ? 'disabled' : ''}>${esc(tr('runnerHttp'))}</option>` : ''}
-                    <option value="codex" ${curRunner === 'codex' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'codex') ? 'disabled' : ''}>Codex</option>
-                    <option value="claude" ${curRunner === 'claude' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'claude') ? 'disabled' : ''}>Claude</option>
-                    <option value="dsh" ${curRunner === 'dsh' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'dsh') ? 'disabled' : ''}>DeepSeek Harness</option>
-                    <option value="opencode" ${curRunner === 'opencode' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'opencode') ? 'disabled' : ''}>OpenCode</option>
+                    ${stage === 'plan' ? `<option value="http" ${curRunner === 'http' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'http', slotGroup) ? 'disabled' : ''}>${esc(tr('runnerHttp'))}</option>` : ''}
+                    <option value="codex" ${curRunner === 'codex' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'codex', slotGroup) ? 'disabled' : ''}>Codex</option>
+                    <option value="claude" ${curRunner === 'claude' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'claude', slotGroup) ? 'disabled' : ''}>Claude</option>
+                    <option value="dsh" ${curRunner === 'dsh' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'dsh', slotGroup) ? 'disabled' : ''}>DeepSeek Harness</option>
+                    <option value="opencode" ${curRunner === 'opencode' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'opencode', slotGroup) ? 'disabled' : ''}>OpenCode</option>
                   </select>
                 </div>`
                 }
@@ -259,6 +564,7 @@ export function createRoutingTab(ctx) {
                   <div class="slot-title">
                     <span>${esc(displayTitle)}</span>
                     ${showProvBadge ? `<span class="badge badge-info">${esc(provName)}</span>` : ''}
+                    ${slotGroup ? `<span class="badge badge-muted">${esc(slotGroup)}</span>` : ''}
                     ${statusHtml}
                   </div>
                   <div class="slot-meta"${metaTitleAttr}>${slot.model ? `<span>${esc(slot.model)}</span>` : ''}${effortBadge}</div>
@@ -280,10 +586,27 @@ export function createRoutingTab(ctx) {
         .join('');
       const defaultAddProviderId = addProviders[0]?.id || '';
 
+      const stageModeHint = isSerialOnly
+        ? (routingExt?.getSerialStageHint ? routingExt.getSerialStageHint(stage, tr) : '')
+        : stage === 'plan'
+          ? curMode === 'parallel'
+            ? tr('routingModeHintPlanParallel')
+            : curMode === 'race'
+              ? tr('routingModeHintPlanRace')
+              : curMode === 'ensemble'
+                ? tr('routingModeHintPlanEnsemble')
+                : tr('routingModeHintPlanSerial')
+          : curMode === 'parallel'
+            ? tr('routingModeHintImplParallel')
+            : tr('routingModeHintImplSerial');
+
       return `
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">${esc(title)}</h2>
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(title)}</h2>
+              ${renderInfoTip({ id: `stage-mode-${stage}`, title, text: stageModeHint })}
+            </div>
             <div class="stage-mode-controls">
               ${
                 isSerialOnly
@@ -293,21 +616,6 @@ export function createRoutingTab(ctx) {
               }
             </div>
           </div>
-          <p class="stage-mode-hint">${esc(
-            isSerialOnly
-              ? (routingExt?.getSerialStageHint ? routingExt.getSerialStageHint(stage, tr) : '')
-              : stage === 'plan'
-                ? curMode === 'parallel'
-                  ? tr('routingModeHintPlanParallel')
-                  : curMode === 'race'
-                    ? tr('routingModeHintPlanRace')
-                    : curMode === 'ensemble'
-                      ? tr('routingModeHintPlanEnsemble')
-                      : tr('routingModeHintPlanSerial')
-                : curMode === 'parallel'
-                  ? tr('routingModeHintImplParallel')
-                  : tr('routingModeHintImplSerial')
-          )}</p>
           <div class="row-list" data-stage-list="${stage}">${rows}</div>
           <details data-details-id="add-slot-${stage}">
             <summary>${esc(tr('addSlot'))}</summary>
@@ -315,6 +623,10 @@ export function createRoutingTab(ctx) {
               <div class="field">
                 <label>${esc(tr('slotProvider'))}</label>
                 <select class="add-slot-provider" data-stage="${stage}"${configLocked ? ' disabled' : ''}>${providerOpts}</select>
+              </div>
+              <div class="field field-packy-group add-slot-packy-group-field" data-stage="${stage}" hidden>
+                <label>${esc(tr('packySlotGroupLabel'))}</label>
+                <select class="add-slot-packy-group" data-stage="${stage}"${configLocked ? ' disabled' : ''}></select>
               </div>
               <div class="field field-model">
                 <label>${esc(tr('slotModelId'))}</label>
@@ -372,7 +684,7 @@ export function createRoutingTab(ctx) {
                   <strong>${esc(p.name)}</strong>
                   <span class="badge badge-warn">${esc(tr('noKeyConfigured'))}</span>
                 </div>
-                <div class="muted"><button type="button" class="tab-footer-link" data-goto-tab="keys">${esc(tr('gotoKeys'))}</button></div>
+                <div class="muted"><button type="button" class="tab-footer-link" data-goto-tab="keys" data-goto-key-pool="${esc(p.id)}">${esc(tr('gotoKeys'))}</button></div>
               </div>`;
           }
           if (!q) {
@@ -430,6 +742,33 @@ export function createRoutingTab(ctx) {
                 : hasNum(s.remaining)
                   ? tr('balanceRemaining', { val: formatMoney(s.remaining, s.currency) })
                   : '';
+          const isUniPacky = isUnifiedPackyProviderUi(p);
+          const groupCountsHtml = (() => {
+            if (!isUniPacky) return '';
+            const map = new Map();
+            for (const k of keyList) {
+              if (k.groupSource === 'inferred') continue;
+              const kGroups =
+                Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
+                  ? k.tokenGroups
+                  : k.tokenGroup
+                    ? [k.tokenGroup]
+                    : [];
+              for (const rawG of kGroups) {
+                const g = String(rawG || '').trim().toLowerCase();
+                if (!g) continue;
+                const entry = map.get(g) || { total: 0, healthy: 0 };
+                entry.total++;
+                if (k.enabled !== false && k.status !== 'invalid' && k.status !== 'exhausted') entry.healthy++;
+                map.set(g, entry);
+              }
+            }
+            if (map.size === 0) return '';
+            return `<div class="packy-quota-groups">${[...map.entries()]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([g, c]) => `<span class="badge badge-muted">${esc(`${g} · ${c.healthy}/${c.total}`)}</span>`)
+              .join('')}</div>`;
+          })();
           return `
             <div class="quota-box">
               <div class="card-header">
@@ -438,6 +777,7 @@ export function createRoutingTab(ctx) {
               </div>
               ${pct !== null ? `<div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
               <div class="muted">${esc(subText)}</div>
+              ${groupCountsHtml}
             </div>`;
         })
         .join('');
@@ -478,7 +818,7 @@ export function createRoutingTab(ctx) {
         ocBody = `
           <div class="notice">
             <span>${esc(tr('opencodeQuotaNeedKey'))}</span>
-            <button type="button" class="btn btn-sm" data-goto-tab="keys">${esc(tr('gotoKeys'))}</button>
+            <button type="button" class="btn btn-sm" data-goto-tab="keys" data-goto-key-pool="${esc(opencodeProviders[0].id)}">${esc(tr('gotoKeys'))}</button>
           </div>`;
       } else if (uiState.opencodeQuotaLoading && !opencodeQuota) {
         ocBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
@@ -664,6 +1004,126 @@ export function createRoutingTab(ctx) {
           ${renderStageQueue('implement', tr('stageImplement'))}
         </div>`;
 
+    const showStagePrompts = routingExt?.isStagePromptsVisible ? routingExt.isStagePromptsVisible(uiState.data) : true;
+    const MAX_PROMPT_CHARS = 1500;
+    const STAGE_PROMPT_KEYS = ['overall', 'plan', 'implement'];
+    const savedStagePrompts = config.routing?.stagePrompts && typeof config.routing.stagePrompts === 'object'
+      ? config.routing.stagePrompts
+      : {};
+    const getEffectiveStagePromptEntry = (key) => {
+      const draftEntry = uiState.stagePromptsDraft?.[key];
+      const savedEntry = savedStagePrompts[key];
+      return {
+        enabled: typeof draftEntry?.enabled === 'boolean' ? draftEntry.enabled : Boolean(savedEntry?.enabled),
+        text: typeof draftEntry?.text === 'string' ? draftEntry.text : String(savedEntry?.text || ''),
+      };
+    };
+    const savedEnabledCount = STAGE_PROMPT_KEYS.filter((k) => Boolean(savedStagePrompts[k]?.enabled)).length;
+    const isStagePromptsDirty = STAGE_PROMPT_KEYS.some((k) => {
+      const cur = getEffectiveStagePromptEntry(k);
+      const saved = savedStagePrompts[k];
+      return cur.enabled !== Boolean(saved?.enabled) || cur.text !== String(saved?.text || '');
+    });
+    const renderStagePromptPanel = (key, titleKey, hintKey, placeholderKey) => {
+      const entry = getEffectiveStagePromptEntry(key);
+      const trimmedLen = entry.text.trim().length;
+      const isEmptyEnabled = entry.enabled && trimmedLen === 0;
+      const titleText = tr(titleKey);
+      return `
+        <div class="stage-prompt-panel${entry.enabled ? ' is-active' : ''}" data-stage-prompt-panel="${key}">
+          <div class="stage-prompt-head">
+            <div class="stage-prompt-title-row">
+              <span>${esc(titleText)}</span>
+              ${renderInfoTip({ id: `stage-prompt-${key}`, title: titleText, text: tr(hintKey) })}
+              <span class="badge badge-warn" data-stage-prompt-empty-badge="${key}"${isEmptyEnabled ? '' : ' hidden'}>${esc(tr('stagePromptEmptyEnabledBadge'))}</span>
+            </div>
+            <label class="brew-switch-wrap">
+              <input type="checkbox" switch role="switch" data-stage-prompt-toggle="${key}" aria-label="${esc(titleText)}" ${entry.enabled ? 'checked' : ''}${uiState.routingSaving || configLocked ? ' disabled' : ''} />
+            </label>
+          </div>
+          <textarea class="stage-prompt-textarea" data-stage-prompt-text="${key}" rows="4" maxlength="${MAX_PROMPT_CHARS}" placeholder="${esc(tr(placeholderKey))}" aria-label="${esc(titleText)}"${configLocked ? ' disabled' : ''}>${esc(entry.text)}</textarea>
+          <div class="stage-prompt-foot">
+            <div class="stage-prompt-foot-actions">
+              <button type="button" class="btn btn-sm btn-ghost" data-stage-prompt-example="${key}"${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptInsertExample'))}</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-stage-prompt-clear="${key}"${configLocked || entry.text.length === 0 ? ' disabled' : ''}>${esc(tr('stagePromptClear'))}</button>
+            </div>
+            <span class="stage-prompt-counter${entry.text.length >= MAX_PROMPT_CHARS ? ' is-limit' : ''}" data-stage-prompt-count="${key}">${entry.text.length} / ${MAX_PROMPT_CHARS}</span>
+          </div>
+        </div>`;
+    };
+    const stagePromptsCard = showStagePrompts
+      ? `
+      <section class="card">
+        <details data-details-id="stage-prompts">
+          <summary class="stage-prompts-summary">
+            <span>${esc(tr('stagePromptsSummary'))}</span>
+            <span class="badge ${savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}" data-stage-prompts-summary-badge>${esc(savedEnabledCount > 0 ? tr('stagePromptsActiveCount', { enabled: savedEnabledCount, total: 3 }) : tr('stagePromptsAllOff'))}</span>
+          </summary>
+          <div class="stage-prompts-toolbar">
+            <div class="label-with-tip">
+              <span class="muted">${esc(tr('infoTipLabel'))}</span>
+              ${renderInfoTip({ id: 'stage-prompts-global', title: tr('stagePromptsSummary'), text: tr('stagePromptsGlobalHint') })}
+            </div>
+            <div class="slot-actions">
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-copy-ai-template')}>${esc(tr('stagePromptsCopyAiTemplateBtn'))}</button>
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export')}>${esc(tr('stagePromptsExportBtn'))}</button>
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-toggle')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportBtn'))}</button>
+            </div>
+          </div>
+          ${
+            uiState.stagePromptsExportText
+              ? `<div class="quota-box stack-sm mb-3">
+                   <div class="card-header">
+                     <strong>${esc(tr('stagePromptsExportTitle'))}</strong>
+                     <div class="slot-actions">
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-copy')}>${esc(tr('copy'))}</button>
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-download')}>${esc(tr('stagePromptsDownloadJsonBtn'))}</button>
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-close')}>${esc(tr('cancel'))}</button>
+                     </div>
+                   </div>
+                   <textarea ${idAttrs('stage-prompts-export-box')} class="mono" rows="8" readonly>${esc(uiState.stagePromptsExportText)}</textarea>
+                 </div>`
+              : ''
+          }
+          ${
+            uiState.stagePromptsImportOpen
+              ? `<div class="quota-box stack-sm mb-3">
+                   <div class="card-header">
+                     <strong>${esc(tr('stagePromptsImportTitle'))}</strong>
+                     <div class="slot-actions">
+                       <label class="btn btn-sm btn-file-label">
+                         ${esc(tr('stagePromptsImportFileBtn'))}
+                         <input type="file" ${idAttrs('stage-prompts-import-file')} accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="file-input-hidden"${configLocked ? ' disabled' : ''} />
+                       </label>
+                       <select class="select-auto" ${idAttrs('stage-prompts-import-mode')}${configLocked ? ' disabled' : ''}>
+                         <option value="merge" ${uiState.stagePromptsImportMode !== 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeMerge'))}</option>
+                         <option value="replace" ${uiState.stagePromptsImportMode === 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeReplace'))}</option>
+                       </select>
+                     </div>
+                   </div>
+                   <textarea ${idAttrs('stage-prompts-import-box')} class="mono" rows="7" placeholder="${esc(tr('stagePromptsImportPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(uiState.stagePromptsImportText)}</textarea>
+                   <div class="editor-footer">
+                     <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-cancel')}>${esc(tr('cancel'))}</button>
+                     <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-stage-prompts-import-confirm')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportConfirmBtn'))}</button>
+                   </div>
+                 </div>`
+              : ''
+          }
+          <div class="stage-prompts-stack">
+            ${renderStagePromptPanel('overall', 'stagePromptOverallTitle', 'stagePromptOverallHint', 'stagePromptOverallPlaceholder')}
+            <div class="grid-2">
+              ${renderStagePromptPanel('plan', 'stagePromptPlanTitle', 'stagePromptPlanHint', 'stagePromptPlanPlaceholder')}
+              ${renderStagePromptPanel('implement', 'stagePromptImplementTitle', 'stagePromptImplementHint', 'stagePromptImplementPlaceholder')}
+            </div>
+          </div>
+          <div class="stage-prompts-actions mt-3">
+            <button type="button" class="btn btn-primary" ${idAttrs('btn-save-stage-prompts')}${uiState.routingSaving || configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
+            <span class="badge badge-warn" data-stage-prompts-dirty${isStagePromptsDirty ? '' : ' hidden'}>${esc(tr('stagePromptUnsaved'))}</span>
+          </div>
+        </details>
+      </section>`
+      : '';
+
     return `
       ${renderRunningLockBanner()}
       ${topCardsHtml}
@@ -680,32 +1140,52 @@ export function createRoutingTab(ctx) {
 
       ${queuesSection}
 
+      ${stagePromptsCard}
+
       <section class="card">
         <details data-details-id="failover-params">
           <summary>${esc(tr('failoverSummary'))}</summary>
           <div class="form-grid mt-3">
             ${showAgyQuotaCard ? `<div class="field">
-              <label>${esc(tr('foReserve'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-reserve")}">${esc(tr('foReserve'))}</label>
+                ${renderInfoTip({ id: 'fo-reserve', title: tr('foReserve'), text: tr('foReserveHint') })}
+              </div>
               <input type="number" ${idAttrs("fo-reserve")} min="0" max="50" value="${esc(f.agyReservePercent)}"${configLocked ? ' disabled' : ''} />
             </div>` : ''}
             <div class="field">
-              <label>${esc(tr('foCache'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-cache")}">${esc(tr('foCache'))}</label>
+                ${renderInfoTip({ id: 'fo-cache', title: tr('foCache'), text: tr('foCacheHint') })}
+              </div>
               <input type="number" ${idAttrs("fo-cache")} min="30" max="3600" value="${esc(f.agyUsageCacheSec)}"${configLocked ? ' disabled' : ''} />
             </div>
             <div class="field">
-              <label>${esc(tr('fo429'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-429")}">${esc(tr('fo429'))}</label>
+                ${renderInfoTip({ id: 'fo-429', title: tr('fo429'), text: tr('fo429Hint') })}
+              </div>
               <input type="number" ${idAttrs("fo-429")} min="5" max="3600" value="${esc(f.rateLimitCooldownSec)}"${configLocked ? ' disabled' : ''} />
             </div>
             <div class="field">
-              <label>${esc(tr('fo5xx'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-5xx")}">${esc(tr('fo5xx'))}</label>
+                ${renderInfoTip({ id: 'fo-5xx', title: tr('fo5xx'), text: tr('fo5xxHint') })}
+              </div>
               <input type="number" ${idAttrs("fo-5xx")} min="5" max="1800" value="${esc(f.networkCooldownSec)}"${configLocked ? ' disabled' : ''} />
             </div>
             <div class="field">
-              <label>${esc(tr('foSwitches'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-switches")}">${esc(tr('foSwitches'))}</label>
+                ${renderInfoTip({ id: 'fo-switches', title: tr('foSwitches'), text: tr('foSwitchesHint') })}
+              </div>
               <input type="number" ${idAttrs("fo-switches")} min="1" max="10" value="${esc(f.maxProviderSwitches)}"${configLocked ? ' disabled' : ''} />
             </div>
             <div class="field">
-              <label>${esc(tr('foKeyRetries'))}</label>
+              <div class="label-with-tip">
+                <label for="${domId("fo-key-retries")}">${esc(tr('foKeyRetries'))}</label>
+                ${renderInfoTip({ id: 'fo-key-retries', title: tr('foKeyRetries'), text: tr('foKeyRetriesHint') })}
+              </div>
               <input type="number" ${idAttrs("fo-key-retries")} min="1" max="10" value="${esc(f.maxKeyRetriesPerProvider)}"${configLocked ? ' disabled' : ''} />
             </div>
           </div>
@@ -768,13 +1248,39 @@ export function createRoutingTab(ctx) {
   const activeStages = routingExt?.getActiveStages ? routingExt.getActiveStages(uiState.data?.config) : ['plan', 'implement'];
   for (const stage of activeStages) {
     const sel = panelRoot.querySelector(`.add-slot-provider[data-stage="${stage}"]`);
+    const grpSel = panelRoot.querySelector(`.add-slot-packy-group[data-stage="${stage}"]`);
     if (sel) {
       populateAddSlotDatalist(stage, sel.value);
       sel.addEventListener('change', () => populateAddSlotDatalist(stage, sel.value));
     }
+    if (grpSel && sel) {
+      grpSel.addEventListener('change', () => populateAddSlotDatalist(stage, sel.value, grpSel.value));
+    }
   }
+  panelRoot.querySelectorAll('.edit-slot-packy-group').forEach((grpSel) => {
+    grpSel.addEventListener('change', () => {
+      const row = grpSel.closest('.slot-row');
+      const combo = row?.querySelector('[data-model-combo]');
+      const runnerSel = row?.querySelector('.edit-slot-runner');
+      const nextGroup = grpSel.value.trim().toLowerCase();
+      if (combo) combo.dataset.tokenGroup = nextGroup;
+      const pid = combo?.dataset?.providerId || '';
+      const prov =
+        uiState.data.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
+          ? uiState.data.config.providers[pid]
+          : null;
+      if (runnerSel && prov) {
+        for (const opt of runnerSel.options) {
+          opt.disabled = isRunnerOptionDisabledUi(prov, opt.value, nextGroup);
+        }
+        if (isRunnerOptionDisabledUi(prov, runnerSel.value, nextGroup)) {
+          runnerSel.value = 'auto';
+        }
+      }
+    });
+  });
 
-  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null) => {
+  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null, toastVars = null) => {
     if (uiState.routingSaving) return false;
     const startTab = uiState.tab;
     uiState.routingSaving = true;
@@ -795,7 +1301,7 @@ export function createRoutingTab(ctx) {
       uiState.data.config = res.config;
       if (args.routing) uiState.editingSlot = null;
       uiState.routingSaving = false;
-      showToast(tr(toastKey));
+      showToast(toastVars ? tr(toastKey, toastVars) : tr(toastKey));
       renderAfterMutation(startTab, { preserveView: false });
       return true;
     } catch (e) {
@@ -1101,18 +1607,26 @@ export function createRoutingTab(ctx) {
           : null;
       const nextModel = row.querySelector('.edit-slot-model')?.value.trim() ?? '';
       const nextLabel = row.querySelector('.edit-slot-label')?.value.trim() ?? '';
+      const editGroupSel = row.querySelector('.edit-slot-packy-group');
+      const nextTokenGroup = editGroupSel ? editGroupSel.value.trim().toLowerCase() : String(slot.tokenGroup || '').trim().toLowerCase();
+      if (isUnifiedPackyProviderUi(prov) && !nextTokenGroup) {
+        showToast(tr('packySlotGroupRequiredToast'));
+        return;
+      }
       const rawNextRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, prov)) ||
         (prov?.kind === 'subscription' && prov?.cli !== 'opencode' && prov?.cli !== 'dsh')
           ? 'auto'
           : row.querySelector('.edit-slot-runner')?.value || 'auto';
       const nextRunner =
-        isRunnerOptionDisabledUi(prov, rawNextRunner) || (stage !== 'plan' && rawNextRunner === 'http')
+        isRunnerOptionDisabledUi(prov, rawNextRunner, nextTokenGroup) || (stage !== 'plan' && rawNextRunner === 'http')
           ? 'auto'
           : rawNextRunner;
       const nextEffort = prov?.cli === 'agy' ? '' : row.querySelector('.edit-slot-effort')?.value.trim() ?? '';
       slot.model = nextModel;
       slot.label = nextLabel || prov?.name || slot.providerId;
+      if (nextTokenGroup) slot.tokenGroup = nextTokenGroup;
+      else delete slot.tokenGroup;
       slot.runner = nextRunner;
       slot.effort = nextEffort;
       clampRoutingConcurrencies(routing);
@@ -1186,13 +1700,19 @@ export function createRoutingTab(ctx) {
           ? uiState.data.config.providers[providerId]
           : null;
       if (!provider || typeof provider !== 'object') return;
+      const addGroupSel = form.querySelector('.add-slot-packy-group');
+      const tokenGroup = isUnifiedPackyProviderUi(provider) ? (addGroupSel?.value || '').trim().toLowerCase() : '';
+      if (isUnifiedPackyProviderUi(provider) && !tokenGroup) {
+        showToast(tr('packySlotGroupRequiredToast'));
+        return;
+      }
       const rawRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provider)) ||
         (provider?.kind === 'subscription' && provider?.cli !== 'opencode' && provider?.cli !== 'dsh')
           ? 'auto'
           : runnerSel?.value || 'auto';
       const runner =
-        isRunnerOptionDisabledUi(provider, rawRunner) || (stage !== 'plan' && rawRunner === 'http')
+        isRunnerOptionDisabledUi(provider, rawRunner, tokenGroup) || (stage !== 'plan' && rawRunner === 'http')
           ? 'auto'
           : rawRunner;
       const effort = provider?.cli === 'agy' ? '' : effortSel?.value.trim() || '';
@@ -1209,6 +1729,7 @@ export function createRoutingTab(ctx) {
         label: label || provider.name,
         enabled: true,
         quotaGroup: '',
+        ...(tokenGroup ? { tokenGroup } : {}),
         runner,
         effort,
       });
@@ -1236,6 +1757,316 @@ export function createRoutingTab(ctx) {
     };
     await saveRoutingLocked({ failover }, 'toastFailoverSaved', ev.currentTarget);
   });
+
+  // ---- Stage Custom Prompts Events (Stage 1 / Stage 2 / Stage 3) ----
+  const STAGE_PROMPT_KEYS = ['overall', 'plan', 'implement'];
+  const MAX_PROMPT_CHARS = 1500;
+  const EXAMPLE_KEYS = {
+    overall: 'stagePromptOverallExample',
+    plan: 'stagePromptPlanExample',
+    implement: 'stagePromptImplementExample',
+  };
+  const readStagePromptsDraft = () => {
+    const saved = uiState.data?.config?.routing?.stagePrompts || {};
+    const out = {};
+    for (const k of STAGE_PROMPT_KEYS) {
+      const d = uiState.stagePromptsDraft?.[k];
+      const s = saved[k];
+      out[k] = {
+        enabled: typeof d?.enabled === 'boolean' ? d.enabled : Boolean(s?.enabled),
+        text: typeof d?.text === 'string' ? d.text : String(s?.text || ''),
+      };
+    }
+    return out;
+  };
+  const ensureStagePromptsDraft = () => {
+    if (!uiState.stagePromptsDraft) {
+      uiState.stagePromptsDraft = readStagePromptsDraft();
+    }
+    return uiState.stagePromptsDraft;
+  };
+  const syncStagePromptsUiMeta = () => {
+    const saved = uiState.data?.config?.routing?.stagePrompts || {};
+    const draft = readStagePromptsDraft();
+    const locked = isConfigLockedByActiveRun();
+    let dirty = false;
+    for (const k of STAGE_PROMPT_KEYS) {
+      const entry = draft[k];
+      const s = saved[k];
+      if (entry.enabled !== Boolean(s?.enabled) || entry.text !== String(s?.text || '')) dirty = true;
+      const panel = panelRoot.querySelector(`[data-stage-prompt-panel="${k}"]`);
+      if (panel) panel.classList.toggle('is-active', entry.enabled);
+      const emptyBadge = panelRoot.querySelector(`[data-stage-prompt-empty-badge="${k}"]`);
+      if (emptyBadge) emptyBadge.hidden = !(entry.enabled && entry.text.trim().length === 0);
+      const countEl = panelRoot.querySelector(`[data-stage-prompt-count="${k}"]`);
+      if (countEl) {
+        countEl.textContent = `${entry.text.length} / ${MAX_PROMPT_CHARS}`;
+        countEl.classList.toggle('is-limit', entry.text.length >= MAX_PROMPT_CHARS);
+      }
+      const clearBtn = panelRoot.querySelector(`[data-stage-prompt-clear="${k}"]`);
+      if (clearBtn) clearBtn.disabled = locked || entry.text.length === 0;
+    }
+    const dirtyEl = panelRoot.querySelector('[data-stage-prompts-dirty]');
+    if (dirtyEl) dirtyEl.hidden = !dirty;
+  };
+
+  panelRoot.querySelectorAll('[data-stage-prompt-text]').forEach((ta) => {
+    ta.addEventListener('input', () => {
+      const key = ta.dataset.stagePromptText;
+      if (!STAGE_PROMPT_KEYS.includes(key)) return;
+      const draft = ensureStagePromptsDraft();
+      draft[key].text = ta.value;
+      syncStagePromptsUiMeta();
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-stage-prompt-example]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.stagePromptExample;
+      if (!STAGE_PROMPT_KEYS.includes(key) || isConfigLockedByActiveRun()) return;
+      const draft = ensureStagePromptsDraft();
+      const example = tr(EXAMPLE_KEYS[key]);
+      draft[key].text = example;
+      const ta = panelRoot.querySelector(`[data-stage-prompt-text="${key}"]`);
+      if (ta) {
+        ta.value = example;
+        ta.focus();
+      }
+      syncStagePromptsUiMeta();
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-stage-prompt-clear]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.stagePromptClear;
+      if (!STAGE_PROMPT_KEYS.includes(key) || isConfigLockedByActiveRun()) return;
+      const draft = ensureStagePromptsDraft();
+      draft[key].text = '';
+      const ta = panelRoot.querySelector(`[data-stage-prompt-text="${key}"]`);
+      if (ta) {
+        ta.value = '';
+        ta.focus();
+      }
+      syncStagePromptsUiMeta();
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-stage-prompt-toggle]').forEach((chk) => {
+    chk.addEventListener('change', async () => {
+      const key = chk.dataset.stagePromptToggle;
+      if (!STAGE_PROMPT_KEYS.includes(key)) return;
+      const prevDraft = uiState.stagePromptsDraft ? structuredClone(uiState.stagePromptsDraft) : null;
+      const draft = ensureStagePromptsDraft();
+      const nextEnabled = Boolean(chk.checked);
+      draft[key].enabled = nextEnabled;
+      const wasEmpty = draft[key].text.trim().length === 0;
+      syncStagePromptsUiMeta();
+      const ok = await saveRoutingLocked({ routing: { stagePrompts: structuredClone(draft) } }, 'toastStagePromptsSaved', chk);
+      if (ok) {
+        uiState.stagePromptsDraft = null;
+        if (nextEnabled && wasEmpty) {
+          panelRoot.querySelector(`[data-stage-prompt-text="${key}"]`)?.focus();
+        }
+      } else {
+        uiState.stagePromptsDraft = prevDraft;
+        if (chk.isConnected) chk.checked = !nextEnabled;
+        syncStagePromptsUiMeta();
+      }
+    });
+  });
+
+  byId('btn-save-stage-prompts')?.addEventListener('click', async (ev) => {
+    const draft = readStagePromptsDraft();
+    const ok = await saveRoutingLocked({ routing: { stagePrompts: draft } }, 'toastStagePromptsSaved', ev.currentTarget);
+    if (ok) {
+      uiState.stagePromptsDraft = null;
+    }
+  });
+
+  byId('btn-stage-prompts-copy-ai-template')?.addEventListener('click', async () => {
+    const cfg = uiState.data?.config || {};
+    const r = cfg.routing && typeof cfg.routing === 'object' ? cfg.routing : {};
+    const providers = cfg.providers && typeof cfg.providers === 'object' ? cfg.providers : {};
+    const mapActiveSlots = (stage) => {
+      const list = Array.isArray(r[stage]) ? r[stage] : [];
+      const out = [];
+      let rank = 1;
+      for (const s of list) {
+        if (!s || typeof s !== 'object' || s.enabled === false) continue;
+        const p = Object.hasOwn(providers, s.providerId) ? providers[s.providerId] : null;
+        if (!p || p.enabled === false) continue;
+        const wire = String(p.wireApi || '').toLowerCase();
+        const runner = String(s.runner || 'auto').toLowerCase();
+        const cliKey = String(p.cli || '').toLowerCase();
+        const cliInfo = cliKey ? uiState.data?.clis?.[cliKey] : null;
+        const isCliMissing = Boolean(cliKey && cliInfo && cliInfo.installed === false);
+        const isPackyGeminiGroup =
+          isUnifiedPackyProviderUi(p) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '').trim());
+        const isHttpOnly =
+          stage === 'plan' &&
+          (runner === 'http' ||
+            (wire === 'gemini' && runner === 'auto') ||
+            (isPackyGeminiGroup && runner === 'auto') ||
+            (isCliMissing && runner === 'auto'));
+        out.push({
+          rank: rank++,
+          providerName: String(p.name || s.providerId),
+          model: String(s.model || p.defaultModel || '').trim(),
+          runner,
+          effort: p.cli === 'agy' ? '' : String(s.effort || '').trim(),
+          isHttpOnly,
+        });
+      }
+      return out;
+    };
+    const routingContext = {
+      triggerMode: cfg.triggerMode === 'global' ? 'global' : 'keywords',
+      planMode: r.planMode || 'serial',
+      planConcurrency: r.planConcurrency ?? r.maxParallel ?? 2,
+      implementMode: r.implementMode || 'serial',
+      implementConcurrency: r.implementConcurrency ?? r.maxParallel ?? 2,
+      planSlots: mapActiveSlots('plan'),
+      implementSlots: mapActiveSlots('implement'),
+    };
+    const tpl = buildStagePromptsAiTemplate(uiState.lang, readStagePromptsDraft(), routingContext);
+    const ok = await copyTextToClipboard(tpl);
+    showToast(ok ? tr('toastStagePromptsAiTemplateCopied') : selectCopyShortcutToast());
+  });
+
+  byId('btn-stage-prompts-export')?.addEventListener('click', () => {
+    const payload = exportStagePromptsPayload(readStagePromptsDraft());
+    uiState.stagePromptsExportText = JSON.stringify(payload, null, 2);
+    uiState.stagePromptsImportOpen = false;
+    render({ preserveView: true });
+  });
+
+  byId('btn-stage-prompts-export-copy')?.addEventListener('click', async () => {
+    if (!uiState.stagePromptsExportText) return;
+    const ok = await copyTextToClipboard(uiState.stagePromptsExportText);
+    if (ok) {
+      showToast(tr('toastCopied'));
+      return;
+    }
+    const box = byId('stage-prompts-export-box');
+    if (box) {
+      box.focus?.();
+      box.select?.();
+    }
+    showToast(selectCopyShortcutToast());
+  });
+
+  byId('btn-stage-prompts-export-download')?.addEventListener('click', async () => {
+    if (!uiState.stagePromptsExportText) return;
+    try {
+      const hostRes = await hostBridge?.downloadFile?.({
+        fileName: 'stage-prompts.json',
+        mimeType: 'application/json;charset=utf-8',
+        text: uiState.stagePromptsExportText,
+      });
+      if (hostRes) return;
+    } catch {
+      // fall through to browser anchor download
+    }
+    try {
+      const blob = new Blob([uiState.stagePromptsExportText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'stage-prompts.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      const box = byId('stage-prompts-export-box');
+      if (box) {
+        box.focus?.();
+        box.select?.();
+      }
+      showToast(selectCopyShortcutToast());
+    }
+  });
+
+  byId('btn-stage-prompts-export-close')?.addEventListener('click', () => {
+    uiState.stagePromptsExportText = '';
+    render({ preserveView: true });
+  });
+
+  byId('btn-stage-prompts-import-toggle')?.addEventListener('click', () => {
+    uiState.stagePromptsImportOpen = !uiState.stagePromptsImportOpen;
+    if (uiState.stagePromptsImportOpen) uiState.stagePromptsExportText = '';
+    render({ preserveView: true });
+  });
+
+  byId('btn-stage-prompts-import-cancel')?.addEventListener('click', () => {
+    uiState.stagePromptsImportOpen = false;
+    render({ preserveView: true });
+  });
+
+  byId('stage-prompts-import-mode')?.addEventListener('change', (ev) => {
+    uiState.stagePromptsImportMode = ev.currentTarget.value === 'replace' ? 'replace' : 'merge';
+  });
+
+  byId('stage-prompts-import-box')?.addEventListener('input', (ev) => {
+    uiState.stagePromptsImportText = ev.currentTarget.value;
+  });
+
+  byId('stage-prompts-import-file')?.addEventListener('change', async (ev) => {
+    const inputEl = ev.currentTarget;
+    if (isConfigLockedByActiveRun()) {
+      if (inputEl) inputEl.value = '';
+      return;
+    }
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    try {
+      uiState.stagePromptsImportText = await file.text();
+      render({ preserveView: true });
+    } catch {
+      showToast(tr('actionFailed'));
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
+  });
+
+  byId('btn-stage-prompts-import-confirm')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const rawText = String(byId('stage-prompts-import-box')?.value ?? uiState.stagePromptsImportText ?? '').trim();
+    if (!rawText) {
+      showToast(tr('errStagePromptsImportInvalid'));
+      return;
+    }
+    const mode = byId('stage-prompts-import-mode')?.value === 'replace' ? 'replace' : 'merge';
+    let parsed;
+    try {
+      parsed = parseStagePromptsImportJson(rawText, {
+        mode,
+        existing: readStagePromptsDraft(),
+      });
+    } catch (err) {
+      const msg = String(err?.message || '').trim();
+      const translated = msg ? translateServerMessage(uiState.lang, msg) : '';
+      showToast(
+        translated && translated !== '配置参数错误' && msg !== '配置参数错误'
+          ? translated
+          : tr('errStagePromptsImportInvalid'),
+      );
+      return;
+    }
+    const ok = await saveRoutingLocked(
+      { routing: { stagePrompts: parsed.stagePrompts } },
+      'toastStagePromptsImported',
+      btn,
+      { updated: parsed.updatedCount, enabled: parsed.enabledCount },
+    );
+    if (ok) {
+      uiState.stagePromptsDraft = null;
+      uiState.stagePromptsImportOpen = false;
+      uiState.stagePromptsImportText = '';
+      render({ preserveView: true });
+    }
+  });
+
   routingExt?.bindEvents?.(extCtx, { saveRoutingLocked });
   }
 

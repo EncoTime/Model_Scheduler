@@ -11,6 +11,7 @@
  */
 
 import { normalizeBaseUrl } from '../catalog.mjs';
+import { isPackyConsoleUrl } from '../packycode.mjs';
 import { extractNetworkErrorCode, formatNetworkError } from '../net-retry.mjs';
 import { redactSecrets, safeShortMessage } from '../redactor.mjs';
 import {
@@ -499,7 +500,7 @@ export function applyThinkingParams(body, { wireApi, normalizedBaseUrl, model, e
   return { appliedThinkingParams: true };
 }
 
-function stripThinkingParams(body, { originalMaxTokens } = {}) {
+export function stripThinkingParams(body, { originalMaxTokens } = {}) {
   const clone = { ...body };
   delete clone.reasoning_effort;
   delete clone.reasoning;
@@ -522,7 +523,7 @@ function stripThinkingParams(body, { originalMaxTokens } = {}) {
   return clone;
 }
 
-function isThinkingParamRejection(status, rawText, { raisedMaxTokens = false } = {}) {
+export function isThinkingParamRejection(status, rawText, { raisedMaxTokens = false } = {}) {
   if (status !== 400 && status !== 422) return false;
   const text = String(rawText ?? '');
   if (!text) return false;
@@ -537,6 +538,7 @@ function isThinkingParamRejection(status, rawText, { raisedMaxTokens = false } =
       text,
     ) ||
     /(?:cannot\s+disable|not\s+enabled)[\s\S]{0,40}\b(?:thinking|reasoning)\b/iu.test(text) ||
+    /temperature[^.\n]{0,40}only be set to 1 when thinking/iu.test(text) ||
     /\b(?:thinking|reasoning)\b[\s\S]{0,40}(?:is\s+not\s+enabled|cannot\s+be\s+disabled)/iu.test(text) ||
     /not\s+(?:a\s+)?valid\s+(?:thinking|reasoning|effort|parameter|field|value|option)[\s\S]{0,80}\b(?:reasoning_effort|reasoning_split|output_config|thinkingConfig|thinking_config|thinkingLevel|thinking_level|thinkingBudget|thinking_budget|thinking|reasoning|effort|enable_thinking)\b/iu.test(
       text,
@@ -547,7 +549,7 @@ function isThinkingParamRejection(status, rawText, { raisedMaxTokens = false } =
     /(?:literal_error|extra_forbidden)[\s\S]{0,120}\b(?:reasoning_effort|reasoning_split|output_config|thinkingConfig|thinking_config|thinkingLevel|thinking_level|thinkingBudget|thinking_budget|thinking|reasoning|effort|enable_thinking)\b/iu.test(
       text,
     ) ||
-    /(?:thinking\s*)?budget\s+0\s+is\s+invalid|only\s+works\s+in\s+thinking\s+mode/iu.test(text) ||
+    /(?:thinking\s*)?budget\s+0\s+is\s+invalid|only\s+works\s+in\s+thinking\s+mode|expected\s+`?thinking`?\s+or\s+`?redacted_thinking`?/iu.test(text) ||
     (raisedMaxTokens &&
       /\bmax_tokens\b[\s\S]{0,120}(?:exceed|greater|maximum|too\s+large|limit|invalid|must\s+be\s*(?:<=|less|at\s+most))/iu.test(
         text,
@@ -658,6 +660,17 @@ export async function runHttpTask({
     };
   }
 
+  if (isPackyConsoleUrl(cleanBaseUrl)) {
+    return {
+      ok: false,
+      output: '',
+      error: 'PackyCode console URL cannot be used as an API Base URL.',
+      status: 400,
+      durationMs: 0,
+      stdout: '',
+      stderr: 'PackyCode console URL cannot be used as an API Base URL.',
+    };
+  }
   let effectiveWireApi = wireApi;
   const normalized = normalizeBaseUrl(cleanBaseUrl, wireApi);
   if (!normalized) {

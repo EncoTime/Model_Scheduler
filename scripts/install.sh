@@ -16,7 +16,7 @@ Usage:
 
 Options:
   --platform <agy|dsh|opencode|codex>  Target client platform (required)
-  --version <latest|tag>               Release tag (e.g. v3.0.2) or "latest" (default: latest)
+  --version <latest|tag>               Release tag (e.g. v3.1.0) or "latest" (default: latest)
   --repo <owner/repo>                  GitHub repository (default: EncoTime/Model_Scheduler)
   --profile <name>                     DSH profile name (default: web)
   --dry-run                            Print planned download URLs and install actions without modifying disk
@@ -27,19 +27,23 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --platform)
-      PLATFORM="${2:-}"
+      [[ $# -ge 2 ]] || { echo "Error: --platform requires a value." >&2; usage >&2; exit 1; }
+      PLATFORM="$2"
       shift 2
       ;;
     --version)
-      VERSION="${2:-}"
+      [[ $# -ge 2 ]] || { echo "Error: --version requires a value." >&2; usage >&2; exit 1; }
+      VERSION="$2"
       shift 2
       ;;
     --repo)
-      REPO="${2:-}"
+      [[ $# -ge 2 ]] || { echo "Error: --repo requires a value." >&2; usage >&2; exit 1; }
+      REPO="$2"
       shift 2
       ;;
     --profile)
-      PROFILE="${2:-}"
+      [[ $# -ge 2 ]] || { echo "Error: --profile requires a value." >&2; usage >&2; exit 1; }
+      PROFILE="$2"
       shift 2
       ;;
     --dry-run)
@@ -77,9 +81,14 @@ if [[ ! "$PROFILE" =~ ^[A-Za-z0-9-]+$ ]]; then
   exit 1
 fi
 
-if [[ "$VERSION" != "latest" && ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-  echo "Error: Invalid --version value: $VERSION" >&2
-  exit 1
+if [[ "$VERSION" != "latest" ]]; then
+  if [[ ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+    echo "Error: Invalid --version value: $VERSION" >&2
+    exit 1
+  fi
+  if [[ "$VERSION" != v* ]]; then
+    VERSION="v${VERSION}"
+  fi
 fi
 
 if [[ "$VERSION" == "latest" ]]; then
@@ -93,6 +102,8 @@ AGY_TARGET_DIR="${HOME}/.gemini/config/plugins/model-scheduler"
 AGY_DATA_DIR="${HOME}/.gemini/antigravity/plugin_data/model-scheduler"
 OPENCODE_DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
 OPENCODE_TARGET_DIR="${OPENCODE_DATA_HOME}/opencode/plugins/opencode-model-scheduler"
+DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
+DSH_CACHE_DIR="${DSH_HOME_DIR}/plugin_cache/model-scheduler"
 CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
 CODEX_MARKETPLACE_DIR="${CODEX_HOME_DIR}/marketplaces/model-scheduler-marketplace"
 
@@ -149,7 +160,7 @@ require_cmd() {
 sync_stage_to_target() {
   local stage_dir="${1%/}"
   local target_dir="${2%/}"
-  mkdir -p "$target_dir"
+  mkdir -p "$target_dir" || return 1
   while IFS= read -r -d '' src; do
     local rel="${src#"${stage_dir}/"}"
     if [[ -z "$rel" || "$rel" == "$src" ]]; then
@@ -158,17 +169,40 @@ sync_stage_to_target() {
     local dest="${target_dir}/${rel}"
     if [[ -d "$src" && ! -L "$src" ]]; then
       if [[ -L "$dest" || ( -e "$dest" && ! -d "$dest" ) ]]; then
-        rm -f "$dest"
+        rm -f "$dest" || return 1
       fi
-      mkdir -p "$dest"
+      mkdir -p "$dest" || return 1
     elif [[ -f "$src" && ! -L "$src" ]]; then
       if [[ -L "$dest" || -d "$dest" ]]; then
-        rm -rf "$dest"
+        rm -rf "$dest" || return 1
       fi
-      mkdir -p "$(dirname "$dest")"
-      cp -f "$src" "$dest"
+      mkdir -p "$(dirname "$dest")" || return 1
+      cp -pf "$src" "$dest" || return 1
     fi
   done < <(find "$stage_dir" -mindepth 1 -print0)
+}
+
+sync_with_backup() {
+  local stage_dir="${1%/}"
+  local target_dir="${2%/}"
+  local backup_dir="${TMP_DIR}/backup-$(basename "$target_dir")"
+  local had_existing=0
+  rm -rf "$backup_dir" || return 1
+  if [[ -d "$target_dir" ]]; then
+    had_existing=1
+    mkdir -p "$backup_dir" || return 1
+    cp -a "${target_dir}/." "$backup_dir/" || return 1
+  fi
+  if ! (sync_stage_to_target "$stage_dir" "$target_dir" && prune_stale_files "$stage_dir" "$target_dir"); then
+    echo "Error: Failed syncing ${target_dir}; attempting rollback..." >&2
+    if [[ "$had_existing" -eq 1 && -d "$backup_dir" ]]; then
+      sync_stage_to_target "$backup_dir" "$target_dir" || true
+      prune_stale_files "$backup_dir" "$target_dir" || true
+    elif [[ "$had_existing" -eq 0 ]]; then
+      rm -rf "$target_dir" || true
+    fi
+    return 1
+  fi
 }
 
 prune_stale_files() {
@@ -180,10 +214,15 @@ prune_stale_files() {
       continue
     fi
     if [[ ! -e "${stage_dir}/${rel}" && ! -L "${stage_dir}/${rel}" ]]; then
-      rm -rf "$existing"
+      rm -rf "$existing" || return 1
     fi
   done < <(find -H "$target_dir" -mindepth 1 -depth -print0)
 }
+
+if [[ "$PLATFORM" == "agy" && -e "${AGY_TARGET_DIR}/.marketplace-managed" ]]; then
+  echo "Error: ${AGY_TARGET_DIR} is managed by the Antigravity Marketplace (.marketplace-managed marker present). Update via Antigravity Plugins UI instead." >&2
+  exit 1
+fi
 
 require_cmd curl
 
@@ -196,6 +235,7 @@ trap cleanup EXIT
 SUMS_FILE="${TMP_DIR}/SHA256SUMS.txt"
 echo "Downloading checksums from ${SUMS_URL}..."
 curl -fsSL "$SUMS_URL" -o "$SUMS_FILE"
+tr -d '\r' < "$SUMS_FILE" > "${SUMS_FILE}.lf" && mv "${SUMS_FILE}.lf" "$SUMS_FILE"
 
 case "$PLATFORM" in
   agy)
@@ -246,15 +286,18 @@ case "$PLATFORM" in
       echo "Error: Extracted archive is missing plugin.json." >&2
       exit 1
     fi
-    sync_stage_to_target "$STAGE_DIR" "$AGY_TARGET_DIR"
-    prune_stale_files "$STAGE_DIR" "$AGY_TARGET_DIR"
+    sync_with_backup "$STAGE_DIR" "$AGY_TARGET_DIR"
     echo "Installed Model Scheduler for Antigravity -> ${AGY_TARGET_DIR}"
     echo "Reload the plugin in Antigravity: Plugins -> Model Scheduler (toggle off/on)."
     ;;
   dsh)
     require_cmd dsh
+    mkdir -p "$DSH_CACHE_DIR"
+    CACHED_TARBALL="${DSH_CACHE_DIR}/${ASSET_NAME}"
+    cp -pf "$ASSET_FILE" "$CACHED_TARBALL"
     echo "Installing ${ASSET_NAME} into DeepSeek Harness profile '${PROFILE}'..."
-    dsh plugin --profile "$PROFILE" add "$ASSET_FILE"
+    dsh plugin --profile "$PROFILE" add "$CACHED_TARBALL"
+    find "$DSH_CACHE_DIR" -maxdepth 1 -type f -name 'dsh-model-scheduler-*.tgz' ! -name "$ASSET_NAME" -delete 2>/dev/null || true
     echo "Installed Model Scheduler for DeepSeek Harness (profile: ${PROFILE})."
     ;;
   opencode)
@@ -266,8 +309,7 @@ case "$PLATFORM" in
       echo "Error: Extracted OpenCode archive is missing package.json." >&2
       exit 1
     fi
-    sync_stage_to_target "$STAGE_DIR" "$OPENCODE_TARGET_DIR"
-    prune_stale_files "$STAGE_DIR" "$OPENCODE_TARGET_DIR"
+    sync_with_backup "$STAGE_DIR" "$OPENCODE_TARGET_DIR"
     echo "Installed Model Scheduler for OpenCode -> ${OPENCODE_TARGET_DIR}"
     echo "Ensure your opencode.jsonc includes:"
     echo "  { \"plugins\": [\"${OPENCODE_TARGET_DIR}\"] }"
@@ -282,8 +324,7 @@ case "$PLATFORM" in
       echo "Error: Extracted Codex archive is missing marketplace metadata or plugin.json." >&2
       exit 1
     fi
-    sync_stage_to_target "$STAGE_DIR" "$CODEX_MARKETPLACE_DIR"
-    prune_stale_files "$STAGE_DIR" "$CODEX_MARKETPLACE_DIR"
+    sync_with_backup "$STAGE_DIR" "$CODEX_MARKETPLACE_DIR"
     echo "Installed Codex marketplace files -> ${CODEX_MARKETPLACE_DIR}"
     add_err=""
     if ! add_err="$(codex plugin marketplace add "$CODEX_MARKETPLACE_DIR" 2>&1)"; then
@@ -297,6 +338,8 @@ case "$PLATFORM" in
           echo "Error: codex plugin marketplace add failed after remove: ${readd_err}" >&2
           exit 1
         fi
+      elif printf '%s' "$add_err" | grep -iqE 'already (added|configured)'; then
+        echo "Marketplace already configured; refreshing plugin..."
       else
         echo "Error: codex plugin marketplace add failed: ${add_err}" >&2
         exit 1
@@ -304,8 +347,16 @@ case "$PLATFORM" in
     fi
     plugin_out=""
     if ! plugin_out="$(codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
-      if [[ "$plugin_out" =~ already[[:space:]]+installed ]]; then
-        echo "Plugin already installed; refreshing from marketplace..."
+      if printf '%s' "$plugin_out" | grep -iqE 'already[[:space:]]+installed'; then
+        echo "Plugin already installed; reinstalling updated version from marketplace..."
+        if ! rem_p_err="$(codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1)"; then
+          echo "Error: codex plugin remove failed: ${rem_p_err}" >&2
+          exit 1
+        fi
+        if ! readd_p_err="$(codex plugin add model-scheduler@model-scheduler-marketplace 2>&1)"; then
+          echo "Error: codex plugin add failed after remove: ${readd_p_err}" >&2
+          exit 1
+        fi
       else
         echo "Error: codex plugin add failed: ${plugin_out}" >&2
         exit 1

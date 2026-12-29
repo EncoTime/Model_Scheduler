@@ -11,6 +11,7 @@ export function createTriggersTab(ctx) {
     escapeAttrSelectorValue,
     panelRoot,
     renderAfterMutation,
+    renderInfoTip,
     runMutation,
     showToast,
     tr,
@@ -21,7 +22,7 @@ export function createTriggersTab(ctx) {
 
   function renderTriggersTab() {
     const triggersExt = typeof extensions !== 'undefined' ? extensions?.triggers : null;
-    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, renderAfterMutation, panelRoot };
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, runMutation, showToast, renderAfterMutation, renderInfoTip, panelRoot };
     const topNoticeHtml = triggersExt?.renderTopNotice ? triggersExt.renderTopNotice(extCtx) : '';
     const list = (Array.isArray(uiState.data.config?.triggers) ? uiState.data.config.triggers : []).filter(
       (item) => item && typeof item === 'object',
@@ -70,8 +71,10 @@ export function createTriggersTab(ctx) {
       ${topNoticeHtml}
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">${esc(tr('triggerModeTitle'))}</h2>
-          <span class="muted">${esc(tr('triggerNewChatNote'))}</span>
+          <div class="card-title-row">
+            <h2 class="card-title">${esc(tr('triggerModeTitle'))}</h2>
+            ${renderInfoTip({ id: 'trigger-mode', title: tr('triggerModeTitle'), text: `${modeHint}\n${tr('triggerNewChatNote')}` })}
+          </div>
         </div>
         <div class="trigger-mode-switch" role="radiogroup" aria-label="${esc(tr('triggerModeTitle'))}">
           <button
@@ -99,7 +102,6 @@ export function createTriggersTab(ctx) {
             <span class="trigger-mode-option-check" aria-hidden="true">${triggerMode === 'global' ? '✓' : ''}</span>
           </button>
         </div>
-        <p class="trigger-mode-hint">${esc(modeHint)}</p>
         ${triggersExt?.renderModeCardExtra ? triggersExt.renderModeCardExtra(extCtx, triggerMode) : ''}
       </section>
 
@@ -108,7 +110,6 @@ export function createTriggersTab(ctx) {
       <section class="${keywordsCardClass}">
         <div class="card-header">
           <h2 class="card-title">${esc(tr('triggerAddTitle'))}</h2>
-          <span class="muted">${esc(tr('triggerNewChatNote'))}</span>
         </div>
         <div class="inline-form">
           <div class="field field-grow-1">

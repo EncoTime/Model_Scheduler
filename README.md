@@ -16,7 +16,7 @@
 
 ## What Is Model Scheduler?
 
-**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, and **OpenAI Codex**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, Claude Code, OpenCode, DeepSeek) into one priority queue and visual console.
+**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, and **OpenAI Codex**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, OpenCode, DeepSeek) into one priority queue and visual console.
 
 <p align="center">
   <img src="./docs/images/console-routing-en.png" alt="Model Scheduler Console — Google Antigravity" width="100%" />
@@ -27,7 +27,7 @@
 - **Never get blocked by quotas or outages**: Monitor remaining quotas and balances in one place. When a model hits its limit, slows down, or goes offline, Model Scheduler automatically switches to the next backup model—even handing off in-progress code changes cleanly.
 - **Use the right model for the right job**: Save flagship models for architecture and final review, while assigning faster, cost-effective models to detailed planning or hands-on coding.
 - **Speed up complex tasks**: Split independent parts across multiple models in parallel, race them for the fastest answer, or compare multiple plans to combine the best ideas.
-- **Manage everything visually**: Add providers from 36 built-in presets (or custom endpoints), reorder model priority by drag-and-drop, test API keys, and install or upgrade official CLIs—without hand-editing config files.
+- **Manage everything visually**: Add providers from 33 built-in presets (or custom endpoints), reorder model priority by drag-and-drop, automatically verify balances and models after adding API keys, and install or upgrade official CLIs—without hand-editing config files.
 
 ## Key Highlights
 
@@ -40,7 +40,7 @@
 - **All-in-One Visual Console**:
   - **Live Quotas & Balances**: Track Antigravity, OpenCode Go, Kimi, MiniMax, DeepSeek, PackyCode, and optional Google Colab balances at a glance, with independent refresh cooldowns.
   - **Drag-and-Drop Queues & Thinking Depth**: Reorder models, pick thinking depth per slot, and pool multiple API keys with automatic rotation and failover.
-  - **36 Provider Presets & 1-Click CLI Setup**: Ready-to-use templates for mainstream global and regional providers (plus custom endpoints), and one-click detection, install, and upgrade for official coding CLIs on macOS, Windows, and Linux.
+  - **33 Provider Presets & 1-Click CLI Setup**: Ready-to-use templates for mainstream global and regional providers (including unified multi-group PackyCode keys and custom endpoints), optional per-stage custom guidance with AI-assisted optimization templates, and one-click detection, install, and upgrade for official coding CLIs on macOS, Windows, and Linux.
   - **Run Traces, Secret-Free Backups & 6 Languages**: Review timing, model switches, and token usage for every task; export backups without API keys (language preference stays local); update directly from GitHub inside the console; and choose **Sync App Language** (defaulting to English for other languages) or pick Chinese, English, Japanese, Korean, Russian, or Latin.
 - **Fits Your Workflow Naturally**:
   - Trigger on demand by mentioning **`Model Scheduler`** in chat—or turn on **Global Takeover** so coding tasks route automatically while casual Q&A and plain documentation edits stay untouched.
@@ -71,7 +71,7 @@ Need cloud GPU or TPU power for heavy creative or compute work? Enable the optio
 </p>
 
 - **Tiered Quick Presets for Image & Video Creation**: Set up dedicated tiers for every stage of your creative workflow—use a fast, economical GPU for quick image drafts (L1 Draft), step up for high-resolution image polishing (L2 HD) and video storyboard previews (L3 Storyboard), and reserve flagship GPUs for final video rendering (L4 Flagship). Just say the matching phrase in chat to launch the right hardware tier automatically—saving compute balance on drafts while delivering top quality for finals.
-- **Reusable Cloud Environments, Auto-Fallback & AI-Assisted Setup**: Each preset can reuse an existing cloud environment so large models stay cached and ready, and automatically fall back to backup GPU tiers during peak hours. Click **Copy AI Template** to have AI generate a ready-to-import preset for you, or export and share setups with built-in duplicate-phrase checks.
+- **Reusable Cloud Environments, Auto-Fallback & AI-Assisted Setup**: Each preset can reuse an existing cloud environment so large models stay cached and ready, and automatically fall back to backup GPU tiers during peak hours with configurable retry limits. Click **Copy AI Template** to have AI generate a ready-to-import preset for you, or export and share setups with built-in duplicate-phrase checks.
 - **Direct Save to Google Drive (Zero Local Bandwidth)**: Send generated images, videos, and large outputs straight from Colab to your Google Drive without using your local internet bandwidth. You can connect a **separate Google account** for Drive (independent of your Colab billing account), and the console refreshes authorization status automatically.
 - **Live Balance Tracking & Safety Guards**: Check remaining compute units, hourly burn rate, and active cloud sessions—along with each session's runtime duration and estimated compute units consumed—at a glance with automatic sign-in/sign-out sync. Turn on low-balance alerts, idle warnings, or auto-stop timers—and let Model Scheduler scan for unsaved outputs and cached large models before shutting down so nothing important is lost by accident.
 
@@ -138,10 +138,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.0.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.1.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.0.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.1.0.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -161,7 +161,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.0.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.1.0.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -200,7 +200,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.0.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.1.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 <!-- GITHUB-ONLY-END -->
 ## Quick Start

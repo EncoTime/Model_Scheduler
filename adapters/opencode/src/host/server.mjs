@@ -94,7 +94,7 @@ export const ModelSchedulerPlugin = {
       disposers.push(() => toolReg?.dispose?.());
     }
 
-    if (ctx?.skill && typeof ctx.skill.transform === 'function') {
+    if (!service.isNested && ctx?.skill && typeof ctx.skill.transform === 'function') {
       const disposeSkill = await registerOpencodeSkill(ctx, service);
       disposers.push(disposeSkill);
     }

@@ -6,6 +6,8 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildColabPresetsBlock } from '#core/triggers-core.mjs';
 import { buildWorkflowPromptText } from '#dsh/triggers.mjs';
 
 function resolveDriveUploadScriptPath() {
@@ -17,33 +19,26 @@ function resolveDriveUploadScriptPath() {
   }
 }
 
-export function buildColabPresetsPromptText(config = {}, { driveUploadScript = resolveDriveUploadScriptPath() } = {}) {
-  const monitor = config?.colabMonitor;
-  if (monitor?.enabled !== true || !Array.isArray(monitor.presets) || monitor.presets.length === 0) {
+function resolveCreateRuntimeScriptPath() {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    return join(here, 'scripts', 'colab-create-runtime.mjs');
+  } catch {
     return '';
   }
-  const lines = ['[Colab Quick Presets]'];
-  for (const preset of monitor.presets) {
-    if (!preset || preset.enabled === false) continue;
-    const keywords = Array.isArray(preset.keywords)
-      ? preset.keywords.map((k) => String(k || '').trim()).filter(Boolean)
-      : [];
-    if (keywords.length === 0) continue;
-    const fallbacks =
-      preset.autoFallback === true && Array.isArray(preset.fallbackChain) && preset.fallbackChain.length > 0
-        ? preset.fallbackChain.map((t) => `${t.accelerator}${t.highMem ? ' --high-mem' : ''}`).join(' -> ')
-        : 'off';
-    lines.push(
-      `- ${preset.name || preset.id}: keywords=[${keywords.join(', ')}] | hardware=${preset.accelerator || 'CPU'}${preset.highMem ? ' --high-mem' : ''} | fallback=${fallbacks} | output=${preset.outputMode || 'keep_remote'}`,
-    );
-  }
-  if (lines.length <= 1) return '';
-  if (monitor.driveDirectUpload?.enabled === true && driveUploadScript) {
-    lines.push(
-      `Direct Drive upload helper: node ${JSON.stringify(driveUploadScript)} --session <name> --remote-path <path>`,
-    );
-  }
-  return lines.join('\n');
+}
+
+export function buildColabPresetsPromptText(
+  config = {},
+  {
+    driveUploadScript = resolveDriveUploadScriptPath(),
+    createRuntimeScript = resolveCreateRuntimeScriptPath(),
+  } = {},
+) {
+  return buildColabPresetsBlock(config, {
+    createScript: createRuntimeScript,
+    uploadScript: driveUploadScript,
+  });
 }
 
 export function registerSchedulerPromptSections(ctx, service) {
@@ -55,6 +50,21 @@ export function registerSchedulerPromptSections(ctx, service) {
       text: () => buildWorkflowPromptText(service.store.config),
       replacement: 'The Model Scheduler workflow policy has changed.',
       retirement: 'The Model Scheduler workflow policy no longer applies.',
+    });
+
+    spCtx.systemPrompt.section({
+      name: 'model-scheduler:stage1-prompt',
+      order: 322,
+      interpolate: false,
+      text: () =>
+        service.store.config?.routing?.workflowEnabled === false
+          ? ''
+          : buildStage1PromptBlock(service.store.config, {
+              scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
+              planToolName: 'run_detail_plan',
+            }),
+      replacement: 'The Model Scheduler Stage 1 main agent requirements have changed.',
+      retirement: 'The Model Scheduler Stage 1 main agent requirements no longer apply.',
     });
 
     spCtx.systemPrompt.section({

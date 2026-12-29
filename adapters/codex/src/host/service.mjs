@@ -14,7 +14,7 @@ import { CodexReleaseChecker } from '#codex/release-check.mjs';
 import * as codexStoreModule from '#codex/store.mjs';
 import * as codexTriggersModule from '#codex/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.0.2';
+export const PLUGIN_VERSION = '3.1.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 
@@ -38,7 +38,8 @@ export class ModelSchedulerCodexService extends ModelSchedulerHostService {
       providerTemplates: CODEX_PROVIDER_TEMPLATES,
       pluginVersion: PLUGIN_VERSION,
       pollToolName: 'poll_scheduler_run',
-      includeStageHeader: false,
+      planToolName: 'run_detail_plan',
+      includeStageHeader: true,
       initLogLabel: 'Model Scheduler Codex adapter initialized',
       writeLockedEndpoints: CONFIG_WRITE_LOCKED_ENDPOINTS,
     });

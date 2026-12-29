@@ -76,17 +76,40 @@ export async function runColabDriveCli({
   const quotaProject = String(args['quota-project'] || cm.driveDirectUpload?.quotaProject || '').trim();
   const timeoutSec = Number(args['timeout-sec']) || 300;
 
-  const res = await uploadColabFileDirectToDrive(cliManager, {
-    session,
-    remotePath,
-    filename: String(args.name || '').trim(),
-    folderId,
-    folderName,
-    quotaProject,
-    authMode,
-    timeoutSec,
-  });
+  const abortController = new AbortController();
+  let handlingSignal = false;
+  const { killAllActiveChildren } = await import('./runners/base.mjs');
+  const onSignal = (sig) => {
+    if (handlingSignal) return;
+    handlingSignal = true;
+    abortController.abort(new Error(`Received ${sig}`));
+    Promise.resolve(killAllActiveChildren()).finally(() => {
+      process.stdout.write(
+        `${JSON.stringify({ ok: false, errorCode: 'aborted', error: `Drive upload cancelled (${sig}).` })}\n`,
+      );
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    });
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
-  process.stdout.write(`${JSON.stringify(res)}\n`);
-  process.exitCode = res.ok ? 0 : 1;
+  try {
+    const res = await uploadColabFileDirectToDrive(cliManager, {
+      session,
+      remotePath,
+      filename: String(args.name || '').trim(),
+      folderId,
+      folderName,
+      quotaProject,
+      authMode,
+      timeoutSec,
+      signal: abortController.signal,
+    });
+
+    process.stdout.write(`${JSON.stringify(res)}\n`);
+    process.exitCode = res.ok ? 0 : 1;
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+  }
 }

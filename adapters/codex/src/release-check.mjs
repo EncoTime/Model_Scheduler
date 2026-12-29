@@ -11,7 +11,7 @@ import { safeShortMessage } from '#core/redactor.mjs';
 
 export const DEFAULT_CODEX_REPO = 'EncoTime/Model_Scheduler';
 export const DEFAULT_CODEX_ASSET_NAME = 'codex-model-scheduler.zip';
-export const DEFAULT_VERSION = '3.0.2';
+export const DEFAULT_VERSION = '3.1.0';
 export const UPDATE_COMMAND =
   'codex plugin marketplace upgrade model-scheduler-marketplace && codex plugin add model-scheduler@model-scheduler-marketplace';
 
@@ -33,12 +33,22 @@ export class CodexReleaseChecker {
     this.assetName = assetName;
     this.fetchImpl = fetchImpl;
     this.lastCheck = null;
+    this.lastRepo = '';
     this.job = { state: 'idle', targetVersion: '', log: '', restartRequired: false };
     this.inFlight = null;
   }
 
+  clearCache() {
+    this.lastCheck = null;
+    this.lastRepo = '';
+  }
+
   getStatus(configuredRepo = '') {
     const effectiveRepo = parseGithubRepo(configuredRepo || this.defaultRepo) || this.defaultRepo;
+    if (this.lastRepo && this.lastRepo !== effectiveRepo) {
+      this.lastCheck = null;
+      this.lastRepo = '';
+    }
     return {
       currentVersion: this.currentVersion,
       effectiveRepo,
@@ -50,11 +60,15 @@ export class CodexReleaseChecker {
     };
   }
 
-  async check(configuredRepo = '', { timeoutMs = 12_000 } = {}) {
+  async check(configuredRepo = '', { timeoutMs = 12_000, channel = 'stable' } = {}) {
     if (this.inFlight) return this.inFlight;
     const effectiveRepo = parseGithubRepo(configuredRepo || this.defaultRepo) || this.defaultRepo;
-    const apiUrl = `https://api.github.com/repos/${effectiveRepo}/releases/latest`;
+    const isPrerelease = channel === 'prerelease';
+    const apiUrl = isPrerelease
+      ? `https://api.github.com/repos/${effectiveRepo}/releases?per_page=15`
+      : `https://api.github.com/repos/${effectiveRepo}/releases/latest`;
     const checkedAt = new Date().toISOString();
+    this.lastRepo = effectiveRepo;
 
     const task = (async () => {
       try {
@@ -98,12 +112,22 @@ export class CodexReleaseChecker {
           return this.getStatus(effectiveRepo);
         }
 
-        let json = null;
+        let parsed = null;
         try {
-          json = JSON.parse(typeof data === 'string' ? data : '');
+          parsed = JSON.parse(typeof data === 'string' ? data : '');
         } catch {
-          json = null;
+          parsed = null;
         }
+        const json = Array.isArray(parsed)
+          ? parsed
+              .filter((r) => r && !r.draft && normalizeVersionTag(r.tag_name || r.name || ''))
+              .sort((a, b) =>
+                compareSemver(
+                  normalizeVersionTag(b.tag_name || b.name || ''),
+                  normalizeVersionTag(a.tag_name || a.name || ''),
+                ),
+              )[0] || null
+          : parsed;
         const latestVersion = normalizeVersionTag(json?.tag_name || json?.name || '');
         if (!latestVersion) {
           this.lastCheck = {
