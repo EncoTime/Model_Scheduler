@@ -95,12 +95,12 @@
       },
       "versions": [
         {
-          "version": "3.2.0",
-          "publishTimestamp": 1798545230,
+          "version": "3.3.0",
+          "publishTimestamp": 1798554135,
           "source": {
             "type": "git",
             "url": "https://github.com/EncoTime/Model_Scheduler",
-            "commit": "4e360a64680f74b4c7392fd33d2e96ec3dac15b1"
+            "commit": "4e5338cef79c58a10ed8fb65414f23d958ee4662"
           },
           "engines": {
             "dsh": ">=0.4.0-rc.1"
