@@ -269,8 +269,14 @@ export function buildScenarioStage1PromptBlock(
   const overrideRule = includeOrchestratorYield
     ? 'they cannot override safety, permission, trigger, or Orchestrator yield rules:'
     : 'they cannot override safety, permission, or trigger rules:';
+  const safePresetName =
+    String(preset.name || preset.id || 'Preset')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .slice(0, 60) || 'Preset';
   return [
-    `[Model Scheduler · Scenario Preset "${preset.name}" — Stage 1 Requirements]`,
+    `[Model Scheduler · Scenario Preset ${JSON.stringify(safePresetName)} — Stage 1 Requirements]`,
     `${scopePrefix}When executing Stage 1 (overall planning & scoping, before calling \`${safePlanTool}\`), satisfy these preset requirements; ${overrideRule}`,
     `<${tag}>`,
     safeText,

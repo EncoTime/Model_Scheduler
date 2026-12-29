@@ -2693,6 +2693,7 @@ const CLI_DISPLAY_NAMES = {
   claude: 'Claude',
   dsh: 'DeepSeek Harness',
   opencode: 'OpenCode',
+  pi: 'Pi',
   colab: 'Google Colab',
 };
 
@@ -2761,6 +2762,7 @@ function resolveSubscriptionCliUi(provider) {
   if (provider?.cli === 'opencode') return 'opencode';
   if (provider?.cli === 'dsh') return 'dsh';
   if (provider?.cli === 'codex') return 'codex';
+  if (provider?.cli === 'pi') return 'pi';
   return 'agy';
 }
 
@@ -2769,12 +2771,12 @@ function getPreferredCliCandidatesUi(provider, model = '') {
   if (provider.kind === 'subscription') {
     return [resolveSubscriptionCliUi(provider)];
   }
-  if (provider.wireApi === 'anthropic') return ['claude'];
+  if (provider.wireApi === 'anthropic') return ['claude', 'pi'];
   if (provider.wireApi === 'gemini') return [];
   const modelLower = String(model || provider.defaultModel || '').toLowerCase();
   const provHint = `${provider.templateId || ''} ${provider.name || ''}`.toLowerCase();
-  if (modelLower.includes('deepseek') || provHint.includes('deepseek')) return ['dsh', 'codex'];
-  return ['codex'];
+  if (modelLower.includes('deepseek') || provHint.includes('deepseek')) return ['dsh', 'codex', 'pi'];
+  return ['codex', 'pi'];
 }
 
 function isKeyUsableUi(k, now = Date.now()) {
@@ -2852,7 +2854,7 @@ function getSlotStatusBadge(slot, stage = 'plan') {
       const label = ocKeys.length === 0 ? tr('noKeyConfigured') : tr('noUsableKey');
       return { state: 'err', title: label, html: `<span class="badge ${ocKeys.length === 0 ? 'badge-warn' : 'badge-err'}">${esc(label)}</span>` };
     }
-    if (cliId !== 'dsh' && !data.clis?.[cliId]?.installed) {
+    if (!data.clis?.[cliId]?.installed) {
       if (cliId === 'opencode' && stage === 'plan' && ocHasKey) {
         if (!(slot.model || provider.defaultModel)) {
           const label = tr('noModelSelected');
@@ -3019,7 +3021,7 @@ function getSlotStatusBadge(slot, stage = 'plan') {
     for (const k of usable) {
       const info = getPackyKeyCompatInfo(k);
       if (info.unresolvedAuto) {
-        if (resolvedRunner === 'http') {
+        if (resolvedRunner !== 'claude' && resolvedRunner !== 'codex') {
           const label = tr('packyStrictCliBadge');
           firstErr = firstErr || { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
           continue;
@@ -3047,7 +3049,7 @@ function getSlotStatusBadge(slot, stage = 'plan') {
     return firstErr;
   };
 
-  if (effWire === 'gemini') {
+  if (effWire === 'gemini' && requested !== 'pi') {
     if (stage === 'implement' || (requested !== 'auto' && requested !== 'http')) {
       const label = tr('geminiPlanOnly');
       return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
@@ -3090,12 +3092,11 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   if (
     stage === 'implement' &&
     effWire === 'chat' &&
-    candidates.length === 1 &&
-    candidates[0] === 'codex' &&
+    candidates.includes('codex') &&
     effModelLower &&
     !isResponsesCompatibleModel
   ) {
-    const resolvedAutoCli = ['dsh', 'codex'].find((cid) => data.clis?.[cid]?.installed);
+    const resolvedAutoCli = ['dsh', 'pi', 'codex'].find((cid) => data.clis?.[cid]?.installed);
     if (resolvedAutoCli) {
       const compatErr = checkPackyKeyRunnerCompat(resolvedAutoCli);
       if (compatErr) return compatErr;
@@ -3432,6 +3433,7 @@ function isRunnerOptionDisabledUi(provider, optValue, tokenGroupOverride = '') {
   if (optValue === 'opencode') return !(isSub && provider.cli === 'opencode');
   if (optValue === 'dsh' && isSub && provider.cli === 'dsh') return false;
   if (optValue === 'codex' && isSub && provider.cli === 'codex') return false;
+  if (optValue === 'pi' && isSub && provider.cli === 'pi') return false;
   if (optValue === 'http' && isSub && provider.cli === 'opencode') return false;
   if (isSub) return true;
   const effGroup =
@@ -3452,6 +3454,7 @@ function isRunnerOptionDisabledUi(provider, optValue, tokenGroupOverride = '') {
     return reqCli ? optValue !== reqCli : false;
   }
   if (effGroup === 'auto') return false;
+  if (optValue === 'pi') return false;
   const isUnified = typeof isUnifiedPackyProviderUi === 'function' && isUnifiedPackyProviderUi(provider);
   const wire = isUnified && effGroup && typeof getPackyGroupRecommendedWireUi === 'function'
     ? getPackyGroupRecommendedWireUi(effGroup)
@@ -3536,8 +3539,8 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
       isUnifiedPacky && typeof getPackyGroupRecommendedWireUi === 'function'
         ? getPackyGroupRecommendedWireUi(effGroup)
         : provider.wireApi;
-    if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (effectiveWire === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
+    if ((slot.runner === 'http' || ((slot.runner === 'codex' || slot.runner === 'pi') && provider.kind !== 'subscription')) && effectiveModel === '') continue;
+    if (effectiveWire === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
     const isRestricted =
       typeof isPackyGroupRestrictedUi === 'function'
         ? Boolean(effGroup && isPackyGroupRestrictedUi(effGroup))
@@ -3551,7 +3554,7 @@ function countEligibleStageModelsUi(stage, mode, routingOverride = null) {
             : 'codex';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
     }
-    if (stage === 'implement' && (slot.runner === 'http' || effectiveWire === 'gemini')) continue;
+    if (stage === 'implement' && (slot.runner === 'http' || (effectiveWire === 'gemini' && slot.runner !== 'pi'))) continue;
     const cap = provider.kind === 'subscription' ? 1 : 2;
     const used = perProvider.get(providerId) || 0;
     if (used >= cap) continue;

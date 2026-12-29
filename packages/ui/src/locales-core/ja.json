@@ -115,6 +115,7 @@
   "defaultModelPlaceholder": "空欄または取得後に選択",
   "quotaGroupOverride": "クォータグループ上書き",
   "quotaGroupPlaceholder": "空欄で自動一致",
+  "quotaGroupHint": "通常は空欄のままで問題ありません。選択したモデルに応じて対応するクォータグループ（Gemini Models、Claude and GPT Models など）を自動一致します。新しく追加されたモデルが自動認識されない場合のみ、クォータカードに表示されるグループ名を手動入力してください。",
   "planSandbox": "計画サンドボックス",
   "implSandbox": "実装サンドボックス",
   "gotoKeys": "API キー →",

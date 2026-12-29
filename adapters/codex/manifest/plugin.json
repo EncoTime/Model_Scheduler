@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "model-scheduler",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Multi-model orchestration plugin for OpenAI Codex with quota-aware failover, custom triggers, Google Colab presets, and a 6-language 9-tab visual console.",
   "author": {
     "name": "CoffeeOwl",

@@ -506,6 +506,7 @@ function buildMockPayload(lang, version) {
         claude: { id: 'claude', name: 'Claude Code CLI', installed: true, inPath: true, canAutoInstall: true, version: '1.2.0', displayPath: 'claude (v1.2.0)', checkedAt: nowIso },
         opencode: { id: 'opencode', name: 'OpenCode CLI', installed: true, inPath: true, canAutoInstall: true, version: '0.8.0', displayPath: 'opencode (v0.8.0)', checkedAt: nowIso },
         dsh: { id: 'dsh', name: 'DeepSeek Harness CLI', installed: true, inPath: true, canAutoInstall: true, version: '0.4.0-rc.1', displayPath: 'dsh (v0.4.0-rc.1)', checkedAt: nowIso },
+        pi: { id: 'pi', name: 'Pi CLI', installed: true, inPath: true, canAutoInstall: true, version: '1.12.0', displayPath: 'pi (v1.12.0)', checkedAt: nowIso },
         colab: { id: 'colab', name: 'Google Colab CLI', installed: true, inPath: true, optional: true, canAutoInstall: true, version: '0.5.0', displayPath: 'colab (v0.5.0)', checkedAt: nowIso },
       },
       homebrewAvailable: true,

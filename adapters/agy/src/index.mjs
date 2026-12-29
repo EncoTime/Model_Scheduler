@@ -94,10 +94,12 @@ import {
 } from '#core/scenario-presets.mjs';
 import { isSameEntryPath, killAllActiveChildren } from '#core/runners/base.mjs';
 import { fetchAgyModelsFromCli, fetchAgyUsageFromCli, sweepStaleAgyTmp } from '#core/runners/agy-runner.mjs';
+import { fetchPiModelsFromCli } from '#core/runners/pi-runner.mjs';
 import { sweepStaleClaudeTmp } from '#core/runners/claude-runner.mjs';
 import { sweepStaleCodexTmp } from '#core/runners/codex-runner.mjs';
 import { sweepStaleDshTmp } from '#core/runners/dsh-runner.mjs';
 import { fetchOpencodeModelsFromCli } from '#core/runners/opencode-runner.mjs';
+import { sweepStalePiTmp } from '#core/runners/pi-runner.mjs';
 import {
   getEffectiveBaseUrl,
   resolveHostDataSurface,
@@ -107,7 +109,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.2.0';
+export const PLUGIN_VERSION = '3.3.0';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -279,6 +281,7 @@ export async function createSchedulerServer({
     void sweepStaleClaudeTmp(effectiveDataDir).catch(() => {});
     void sweepStaleCodexTmp(effectiveDataDir).catch(() => {});
     void sweepStaleDshTmp(effectiveDataDir).catch(() => {});
+    void sweepStalePiTmp(effectiveDataDir).catch(() => {});
   }
 
   const agyQuotaCache = new AgyQuotaCache(() => fetchAgyUsageFromCli(cliManager), {
@@ -598,6 +601,8 @@ export async function createSchedulerServer({
     let res;
     if (provider.cli === 'agy') {
       res = await fetchAgyModelsFromCli(cliManager);
+    } else if (provider.cli === 'pi' && provider.kind === 'subscription') {
+      res = await fetchPiModelsFromCli(cliManager);
     } else if (provider.cli === 'opencode') {
       const keySecret = explicitKeySecret || pickUsableKeySecret(providerId);
       if (keySecret && effBaseUrl) {
@@ -1538,7 +1543,7 @@ export async function createSchedulerServer({
     return origRegisterTool(name, config, cb);
   };
 
-  const CLI_ID_ENUM = z.enum(['agy', 'codex', 'claude', 'opencode', 'dsh', 'colab']);
+  const CLI_ID_ENUM = z.enum(['agy', 'codex', 'claude', 'opencode', 'dsh', 'colab', 'pi']);
 
   server.registerTool(
     'app_get_state',

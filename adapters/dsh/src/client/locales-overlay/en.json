@@ -51,7 +51,7 @@
   "workflowBadgeOn": "Workflow On",
   "workflowBadgeOff": "Failover Only",
   "stageDirect": "Failover Queue",
-  "directQueueHint": "Uses the first model in order and automatically switches to the next if rate-limited, out of quota, or unavailable.",
+  "directQueueHint": "Uses the first model in order and automatically switches to the next if rate-limited, out of quota, or unavailable. Note: Due to official compliance boundaries, Antigravity is only available when Detail Planning & Implementation is enabled and is not shown in the direct failover queue.",
   "directAgyUnsupportedBadge": "CLI-only, unsupported in Direct mode",
   "toastWorkflowEnabled": "Detail Planning & Implementation workflow enabled",
   "toastWorkflowDisabled": "Planning & Implementation disabled; Failover only",

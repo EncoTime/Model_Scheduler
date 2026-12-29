@@ -24,7 +24,7 @@
 
 ## What Is Model Scheduler?
 
-**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, and **OpenAI Codex**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, OpenCode, DeepSeek) into one priority queue and visual console.
+**Model Scheduler** is a local multi-model scheduling plugin for **Google Antigravity**<!-- GITHUB-DSH-ONLY-START -->, **DeepSeek Harness**<!-- GITHUB-DSH-ONLY-END --><!-- GITHUB-ONLY-START -->, **OpenCode**, **OpenAI Codex**, and **Pi Coding Agent**<!-- GITHUB-ONLY-END -->. Instead of relying on a single model for every step, it connects your built-in account quotas, pay-as-you-go API keys, and official coding CLIs (Antigravity, Codex, OpenCode, DeepSeek, Pi) into one priority queue and visual console.
 
 <p align="center">
   <img src="./docs/images/console-routing-en.png" alt="Model Scheduler Console — Google Antigravity" width="100%" />
@@ -166,10 +166,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.1.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.3.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.1.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.3.0.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -189,7 +189,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.1.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.0.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -228,7 +228,33 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.1.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.3.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+
+### For Pi Coding Agent
+
+**Requirements:** Node.js `>= 22.19.0`, Pi Coding Agent (`pi`).
+
+**Option A: Direct Install via Pi CLI (Recommended)**
+
+```bash
+pi install git:github.com/EncoTime/Model_Scheduler@dist/pi
+```
+
+**Option B: One-Line Verified Installer**
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform pi
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
+```
+
+Alternatively, download `pi-model-scheduler-3.3.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
 
 <!-- GITHUB-ONLY-END -->
 ## Quick Start

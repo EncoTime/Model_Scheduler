@@ -684,6 +684,8 @@ function createHeadTailBuffer(maxBytes) {
   const TERMINAL_NDJSON_TYPES = new Set([
     'result',
     'error',
+    'agent_end',
+    'message_end',
     'turn.completed',
     'turn.failed',
     'response.completed',

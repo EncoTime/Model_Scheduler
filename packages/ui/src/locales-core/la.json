@@ -115,6 +115,7 @@
   "defaultModelPlaceholder": "Vacuum vel post petitionem elige",
   "quotaGroupOverride": "Grex Mensurae Proprius",
   "quotaGroupPlaceholder": "Sponte aptabitur si vacuum",
+  "quotaGroupHint": "Plerumque vacuum relinque: exemplar ad gregem mensurae aptum (ut Gemini Models vel Claude and GPT Models) sponte iungitur. Nomen gregis manu inscribe solum si novum exemplar nondum sponte agnoscitur.",
   "planSandbox": "Capsa Consilii",
   "implSandbox": "Capsa Exsecutionis",
   "gotoKeys": "Claves API →",

@@ -51,7 +51,7 @@
   "workflowBadgeOn": "협업 워크플로",
   "workflowBadgeOff": "장애 조치 전용",
   "stageDirect": "장애 조치 큐",
-  "directQueueHint": "순서대로 첫 번째 모델을 호출하며 제한, 할당량 부족 또는 사용 불가 시 자동으로 다음 모델로 전환합니다.",
+  "directQueueHint": "순서대로 첫 번째 모델을 호출하며 제한, 할당량 부족 또는 사용 불가 시 자동으로 다음 모델로 전환합니다. 참고: 공식 규정 준수 제한으로 인해 Antigravity는 '세부 계획 및 구체 구현'이 켜진 경우에만 사용할 수 있으며 직접 장애 조치 대기열에는 표시되지 않습니다.",
   "directAgyUnsupportedBadge": "CLI 전용(직접 모드 미지원)",
   "toastWorkflowEnabled": "세부 계획 및 구현 워크플로가 활성화되었습니다",
   "toastWorkflowDisabled": "세부 계획 및 구현이 꺼지고 장애 조치만 활성화되었습니다",

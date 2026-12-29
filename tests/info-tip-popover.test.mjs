@@ -67,3 +67,11 @@ test('no tab or extension nests renderInfoTip inside a <label> element', async (
     }
   }
 });
+
+test('providers tab shows quotaGroupOverride gray ! tip strictly inside current.cli === agy branch', async () => {
+  const src = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'providers.js'), 'utf8');
+  assert.match(
+    src,
+    /current\.cli === 'agy'\s*\?\s*`<div class="field">[\s\S]*?<label for="\$\{domId\("prov-quota-group"\)\}">\$\{esc\(tr\('quotaGroupOverride'\)\)\}<\/label>[\s\S]*?renderInfoTip\(\{\s*id:\s*'prov-quota-group',\s*title:\s*tr\('quotaGroupOverride'\),\s*text:\s*tr\('quotaGroupHint'\)\s*\}\)/u,
+  );
+});

@@ -784,13 +784,14 @@ export function createRoutingTab(ctx) {
                     ? ''
                     : `<div class="field field-compact">
                   <label>${esc(tr('slotRunner'))}</label>
-                  <select class="edit-slot-runner" ${Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provObj)) || (isSub && provObj?.cli !== 'opencode' && provObj?.cli !== 'dsh') ? 'disabled' : ''}>
+                  <select class="edit-slot-runner" ${Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provObj)) || (isSub && provObj?.cli !== 'opencode') ? 'disabled' : ''}>
                     <option value="auto" ${curRunner === 'auto' ? 'selected' : ''}>${esc(tr('runnerAuto'))}</option>
                     ${stage === 'plan' ? `<option value="http" ${curRunner === 'http' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'http', slotGroup) ? 'disabled' : ''}>${esc(tr('runnerHttp'))}</option>` : ''}
                     <option value="codex" ${curRunner === 'codex' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'codex', slotGroup) ? 'disabled' : ''}>Codex</option>
                     <option value="claude" ${curRunner === 'claude' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'claude', slotGroup) ? 'disabled' : ''}>Claude</option>
                     <option value="dsh" ${curRunner === 'dsh' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'dsh', slotGroup) ? 'disabled' : ''}>DeepSeek Harness</option>
                     <option value="opencode" ${curRunner === 'opencode' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'opencode', slotGroup) ? 'disabled' : ''}>OpenCode</option>
+                    <option value="pi" ${curRunner === 'pi' ? 'selected' : ''} ${isRunnerOptionDisabledUi(provObj, 'pi', slotGroup) ? 'disabled' : ''}>Pi</option>
                   </select>
                 </div>`
                 }
@@ -920,6 +921,7 @@ export function createRoutingTab(ctx) {
                   <option value="claude">Claude</option>
                   <option value="dsh">DeepSeek Harness</option>
                   <option value="opencode">OpenCode</option>
+                  <option value="pi">Pi</option>
                 </select>
               </div>`
               }
@@ -2201,7 +2203,7 @@ export function createRoutingTab(ctx) {
       }
       const rawNextRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, prov)) ||
-        (prov?.kind === 'subscription' && prov?.cli !== 'opencode' && prov?.cli !== 'dsh')
+        (prov?.kind === 'subscription' && prov?.cli !== 'opencode')
           ? 'auto'
           : row.querySelector('.edit-slot-runner')?.value || 'auto';
       const nextRunner =
@@ -2294,7 +2296,7 @@ export function createRoutingTab(ctx) {
       }
       const rawRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provider)) ||
-        (provider?.kind === 'subscription' && provider?.cli !== 'opencode' && provider?.cli !== 'dsh')
+        (provider?.kind === 'subscription' && provider?.cli !== 'opencode')
           ? 'auto'
           : runnerSel?.value || 'auto';
       const runner =

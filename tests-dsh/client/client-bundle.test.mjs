@@ -9,6 +9,7 @@ import { verifyLocales } from '#compliance/verify-locales.mjs';
 import { verifyStyleRules } from '#compliance/verify-style-rules.mjs';
 import { groupRunsIntoTasks } from '#ui/run-groups.js';
 import { getCooldownRemainingMs } from '#ui/refresh-cooldown.js';
+import { createDshExtensions } from '#dsh/client/dsh-extensions.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -126,4 +127,27 @@ test('built lib/client.js conforms to DSH lazy-CJS ModuleLoader contract and reg
   assert.equal(rightTabs.length, 1);
   assert.equal(rightTabs[0].kind, 'model-scheduler');
   for (const d of disposers) d();
+});
+
+test('DSH extensions align Antigravity quota visibility with workflow mode and explain direct queue exclusion', async () => {
+  const ext = createDshExtensions({ uiState: {}, tr: (k) => k });
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: {}, routing: { workflowEnabled: true } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: false } }, routing: { workflowEnabled: true } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: false } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: true } } }), true);
+
+  const sampleProviders = [{ id: 'dsh', cli: 'dsh' }, { id: 'agy', cli: 'agy' }, { id: 'deepseek', cli: 'auto' }];
+  assert.deepEqual(
+    ext.routing.filterAddSlotProviders('direct', sampleProviders).map((p) => p.id),
+    ['dsh', 'deepseek'],
+  );
+  assert.deepEqual(
+    ext.routing.filterAddSlotProviders('plan', sampleProviders).map((p) => p.id),
+    ['dsh', 'agy', 'deepseek'],
+  );
+
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
+    const dict = JSON.parse(await readFile(join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay', `${lang}.json`), 'utf8'));
+    assert.match(ext.routing.getSerialStageHint('direct', (k) => dict[k] || ''), /Antigravity/u, `${lang} directQueueHint must explain Antigravity exclusion`);
+  }
 });

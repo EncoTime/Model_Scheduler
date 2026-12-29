@@ -49,6 +49,7 @@ import { runCodexTask } from './runners/codex-runner.mjs';
 import { runDshTask } from './runners/dsh-runner.mjs';
 import { runHttpTask } from './runners/http-runner.mjs';
 import { runOpencodeTask } from './runners/opencode-runner.mjs';
+import { runPiTask } from './runners/pi-runner.mjs';
 
 const COMPLETED_RUN_TTL_MS = 30 * 60 * 1000;
 const MAX_COMPLETED_RUNS = 10;
@@ -445,6 +446,7 @@ export function resolveSubscriptionCliId(provider) {
   if (provider?.cli === 'dsh') return 'dsh';
   if (provider?.cli === 'opencode') return 'opencode';
   if (provider?.cli === 'codex') return 'codex';
+  if (provider?.cli === 'pi') return 'pi';
   return 'agy';
 }
 
@@ -454,7 +456,7 @@ export function getPreferredCliCandidates(provider, model = '') {
     return [resolveSubscriptionCliId(provider)];
   }
   if (provider.wireApi === 'anthropic') {
-    return ['claude'];
+    return ['claude', 'pi'];
   }
   if (provider.wireApi === 'gemini') {
     return [];
@@ -462,9 +464,9 @@ export function getPreferredCliCandidates(provider, model = '') {
   const modelLower = String(model || provider.defaultModel || '').toLowerCase();
   const provHint = `${provider.templateId || ''} ${provider.name || ''}`.toLowerCase();
   if (modelLower.includes('deepseek') || provHint.includes('deepseek')) {
-    return ['dsh', 'codex'];
+    return ['dsh', 'codex', 'pi'];
   }
-  return ['codex'];
+  return ['codex', 'pi'];
 }
 
 export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, hasApiKey = false }) {
@@ -563,7 +565,7 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
     return { ok: true, runnerId: reqCli, executable: cliInfo.executable, error: '' };
   }
 
-  if (effectiveWireApi === 'gemini') {
+  if (effectiveWireApi === 'gemini' && requested !== 'pi') {
     if (stage === 'implement') {
       return {
         ok: false,
@@ -653,12 +655,11 @@ export async function resolveRuntimeRunner({ provider, slot, stage, cliManager, 
     stage === 'implement' &&
     requested === 'auto' &&
     effectiveWireApi === 'chat' &&
-    candidates.length === 1 &&
-    candidates[0] === 'codex' &&
+    candidates.includes('codex') &&
     effModelLower &&
     !isResponsesCompatibleModel
   ) {
-    const searchOrder = ['dsh', 'codex'];
+    const searchOrder = ['dsh', 'pi', 'codex'];
     for (const cliId of searchOrder) {
       const cliInfo = await cliManager.resolveExecutable(cliId);
       if (cliInfo) {
@@ -732,6 +733,7 @@ export class ModelRouter {
       opencode: runOpencodeTask,
       dsh: runDshTask,
       claude: runClaudeTask,
+      pi: runPiTask,
       http: runHttpTask,
     };
     this.activeRuns = new Map(); // runId -> { id, stage, mode, workspaceKey, targetFiles, providerId, model, startedAt, startedAtMs, controller, promise }
@@ -2158,8 +2160,8 @@ export class ModelRouter {
             finalStatus = 'failed';
             continue;
           }
-          if (keyCompliance.group === 'auto' && keyCompliance.skipHttpProbe && resolved.runnerId === 'http') {
-            const autoErr = 'PackyCode "auto" key has unresolved auto_groups; bind System Access Token to sync console groups or use an official CLI runner (blocked on "http").';
+          if (keyCompliance.group === 'auto' && keyCompliance.skipHttpProbe && resolved.runnerId !== 'claude' && resolved.runnerId !== 'codex') {
+            const autoErr = `PackyCode "auto" key has unresolved auto_groups; bind System Access Token to sync console groups or use an official CLI runner (blocked on "${resolved.runnerId}").`;
             slotAttempts.push({
               slotId: slot.id,
               providerId: slot.providerId,

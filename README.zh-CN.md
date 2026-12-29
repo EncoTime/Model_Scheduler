@@ -24,7 +24,7 @@
 
 ## 这是什么？
 
-**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode** 与 **OpenAI Codex**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、OpenCode、DeepSeek）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
+**Model Scheduler** 是一款运行在本地的跨平台多模型调度插件，同时支持 **Google Antigravity**、**DeepSeek Harness**、**OpenCode**、**OpenAI Codex** 与 **Pi Coding Agent**。它帮你把内置账号配额、各家按量 API 以及主流官方编程 CLI（Antigravity、Codex、OpenCode、DeepSeek、Pi）整合到同一个优先级队列和可视化控制台中，让不同模型在最擅长的环节协同完成开发任务。
 
 <p align="center">
   <img src="./docs/images/console-routing-zh.png" alt="Model Scheduler 控制台预览 — Google Antigravity" width="100%" />
@@ -163,10 +163,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.1.0.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.3.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.1.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.3.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -186,7 +186,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.1.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.0.tgz
 ```
 
 ### OpenCode
@@ -223,7 +223,33 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.1.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.3.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+
+### Pi Coding Agent
+
+**环境要求：** Node.js `>= 22.19.0`，Pi Coding Agent（`pi`）。
+
+**方式一：通过 Pi CLI 直接安装（推荐）**
+
+```bash
+pi install git:github.com/EncoTime/Model_Scheduler@dist/pi
+```
+
+**方式二：一行命令校验安装**
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.sh | bash -s -- --platform pi
+```
+
+Windows（PowerShell）：
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
+```
+
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.3.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
 
 ## 快速上手
 

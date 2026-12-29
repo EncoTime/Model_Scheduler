@@ -2720,7 +2720,7 @@ function resolvePreToolUseOutput(payload, cfg) {
       if (typeof s.providerId !== 'string' || !Object.hasOwn(providers, s.providerId)) return false;
       const prov = providers[s.providerId];
       if (!prov || typeof prov !== 'object' || prov.enabled === false) return false;
-      if (prov.wireApi === 'gemini') return false;
+      if (prov.wireApi === 'gemini' && s.runner !== 'pi') return false;
       if (prov.kind !== 'subscription' && (s.runner === 'opencode' || s.runner === 'agy')) return false;
       if (prov.kind === 'subscription') {
         const subCli =
@@ -2730,12 +2730,14 @@ function resolvePreToolUseOutput(payload, cfg) {
               ? 'dsh'
               : prov.cli === 'codex'
                 ? 'codex'
-                : 'agy';
+                : prov.cli === 'pi'
+                  ? 'pi'
+                  : 'agy';
         if (s.runner && s.runner !== 'auto' && s.runner !== subCli) return false;
       }
       const effectiveModel =
         String(s.model ?? '').trim() || String(prov.defaultModel ?? '').trim();
-      if (s.runner === 'codex' && effectiveModel === '') return false;
+      if ((s.runner === 'codex' || s.runner === 'pi') && prov.kind !== 'subscription' && effectiveModel === '') return false;
       if (isPackyCodeProviderLike(prov)) {
         const grp = String(prov.tokenGroup || '').trim().toLowerCase();
         const tpl = String(prov.templateId || '').trim().toLowerCase();
@@ -2754,7 +2756,7 @@ function resolvePreToolUseOutput(payload, cfg) {
                 ? 'gemini'
                 : '');
         if (isUnifiedPacky && !effGroup) return false;
-        if (isUnifiedPacky && /^gemini(?:$|-)/u.test(effGroup)) return false;
+        if (isUnifiedPacky && /^gemini(?:$|-)/u.test(effGroup) && s.runner !== 'pi') return false;
         const reqCli =
           effGroup === 'cc'
             ? 'claude'
@@ -2884,8 +2886,13 @@ function buildColabPresetsSystemMessage(cfg, { scriptsDir } = {}) {
     }
     const promptNote = safePrompt ? ` | task=${JSON.stringify(safePrompt)}` : '';
     const presetIdNote = p.id ? ` id=${JSON.stringify(String(p.id))}` : '';
+    const safePresetName =
+      String(p.name || p.id || 'Preset')
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim() || 'Preset';
     itemLines.push(
-      `- ${String(p.name || 'Preset')}:${presetIdNote} keywords=[${kws}] | hardware=${hwFlag}${highMem} | ${fallbackInfo} | lifecycle=${lifecycle}${sess} | ${confirm} | ${confirmSavePath} | ${autoSaveRound} | ${outDetails}${promptNote}`,
+      `- ${JSON.stringify(safePresetName)}:${presetIdNote} keywords=[${kws}] | hardware=${hwFlag}${highMem} | ${fallbackInfo} | lifecycle=${lifecycle}${sess} | ${confirm} | ${confirmSavePath} | ${autoSaveRound} | ${outDetails}${promptNote}`,
     );
   }
   const rawBody = itemLines.join('\n');

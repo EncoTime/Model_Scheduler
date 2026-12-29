@@ -51,7 +51,7 @@
   "workflowBadgeOn": "多模型协同",
   "workflowBadgeOff": "仅故障转移",
   "stageDirect": "故障转移队列",
-  "directQueueHint": "按顺序优先调用首个模型，遇到限流、额度不足或不可用时自动切换下一个。",
+  "directQueueHint": "按顺序优先调用首个模型，遇到限流、额度不足或不可用时自动切换下一个。注意：Antigravity 因官方合规限制仅支持在开启「细节规划与具体实施」时使用，直连故障转移队列不显示该渠道。",
   "directAgyUnsupportedBadge": "CLI 专属，直连模式不支持",
   "toastWorkflowEnabled": "已开启细节规划与具体实施工作流",
   "toastWorkflowDisabled": "已关闭细节规划与具体实施，仅启用故障转移",

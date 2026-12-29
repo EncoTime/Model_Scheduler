@@ -88,6 +88,7 @@ import { sweepStaleClaudeTmp } from './runners/claude-runner.mjs';
 import { fetchCodexModelsFromCli, sweepStaleCodexTmp } from './runners/codex-runner.mjs';
 import { sweepStaleDshTmp } from './runners/dsh-runner.mjs';
 import { fetchOpencodeModelsFromCli } from './runners/opencode-runner.mjs';
+import { fetchPiModelsFromCli, sweepStalePiTmp } from './runners/pi-runner.mjs';
 
 export const MAX_TOOL_OUTPUT_BYTES = 512 * 1024;
 export const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -259,6 +260,8 @@ export class ModelSchedulerHostService {
     pluginVersion = '0.0.0',
     pollToolName = 'poll_scheduler_run',
     planToolName = 'run_detail_plan',
+    implToolName = 'run_code_implement',
+    summaryToolName = 'get_routing_summary',
     includeStageHeader = false,
     initLogLabel = 'Model Scheduler initialized',
     writeLockedEndpoints = BASE_CONFIG_WRITE_LOCKED_ENDPOINTS,
@@ -274,6 +277,8 @@ export class ModelSchedulerHostService {
     this._providerTemplates = providerTemplates;
     this._pollToolName = pollToolName;
     this._planToolName = planToolName;
+    this._implToolName = implToolName;
+    this._summaryToolName = summaryToolName;
     this._includeStageHeader = Boolean(includeStageHeader);
     this._initLogLabel = initLogLabel;
     this._writeLockedEndpoints = new Set(writeLockedEndpoints);
@@ -477,6 +482,8 @@ export class ModelSchedulerHostService {
         if (!res || !res.ok) {
           res = await fetchOpencodeModelsFromCli(this.cliManager, keySecret);
         }
+      } else if (provider.cli === 'pi' && provider.kind === 'subscription') {
+        res = await fetchPiModelsFromCli(this.cliManager);
       } else if (provider.cli === 'dsh' && provider.kind === 'subscription') {
         res = {
           ok: true,
@@ -725,6 +732,7 @@ export class ModelSchedulerHostService {
       void sweepStaleClaudeTmp(this.dataDir).catch(() => {});
       void sweepStaleCodexTmp(this.dataDir).catch(() => {});
       void sweepStaleDshTmp(this.dataDir).catch(() => {});
+      void sweepStalePiTmp(this.dataDir).catch(() => {});
       this._startupDetectPromise = this.cliManager
         .detectAll({ forceRefresh: false, checkLatest: false })
         .catch(() => null);
@@ -993,6 +1001,11 @@ export class ModelSchedulerHostService {
     const presetId = String(args.presetId ?? '').trim();
     const resolvedPrompt = resolveStagePromptForRun(this.store.config, stage, presetId);
     const rawTargetFiles = Array.isArray(args.targetFiles) ? args.targetFiles : [];
+    const preferredProvider = String(args.preferredProvider ?? '').trim();
+    const effectiveImplMode =
+      !preferredProvider && resolvedPrompt.preset?.routingOverride?.implementMode === 'parallel'
+        ? 'parallel'
+        : this.store.config?.routing?.implementMode;
     const prompt =
       stage === 'plan'
         ? buildStage2DetailPlanPrompt({
@@ -1006,7 +1019,7 @@ export class ModelSchedulerHostService {
             spec: String(args.spec).trim(),
             customPrompt: resolvedPrompt.text,
             targetFiles:
-              this.store.config?.routing?.implementMode === 'parallel' ? rawTargetFiles : [],
+              effectiveImplMode === 'parallel' ? rawTargetFiles : [],
             nonce,
           });
 
@@ -1015,7 +1028,7 @@ export class ModelSchedulerHostService {
       stage,
       prompt,
       workspacePath,
-      preferredProvider: String(args.preferredProvider ?? '').trim(),
+      preferredProvider,
       targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : [],
       taskTitle: task,
       sessionTitle: String(args.sessionTitle ?? '').trim(),

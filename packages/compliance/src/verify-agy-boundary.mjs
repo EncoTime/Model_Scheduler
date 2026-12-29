@@ -48,6 +48,10 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
   { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
+  // Pi-only host adapter & runtime internals
+  { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
+  { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
+  { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
   // Restricted internal Antigravity host RPCs
   { id: 'agy-internal-jetbox', pattern: /\bJetboxWriteState\b/u },
   { id: 'agy-internal-refresh-mcp', pattern: /\bRefreshMcpServers\b/u },

@@ -17,8 +17,8 @@ import * as agyI18n from '#agy/ui/i18n.js';
 import { createAgyExtensions } from '#agy/ui/agy-extensions.js';
 import { mountConsole } from '#ui/controller.js';
 
-const FALLBACK_VERSION = '3.2.0';
-const app = new App({ name: 'Model_Scheduler', version: '3.2.0' }, {});
+const FALLBACK_VERSION = '3.3.0';
+const app = new App({ name: 'Model_Scheduler', version: '3.3.0' }, {});
 
 function syncPinnedScrollMode(ctx) {
   const maxH = ctx?.containerDimensions?.maxHeight;
@@ -110,7 +110,7 @@ mountConsole(rootEl, {
   platformProfile: {
     id: 'agy',
     builtinProviderId: 'agy',
-    cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'],
+    cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh', 'pi'],
     dismissedUpdateStorageKey: 'ms_agy_dismissed_update_ver',
     fallbackVersion: FALLBACK_VERSION,
     renderShell: false,

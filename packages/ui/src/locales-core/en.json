@@ -115,6 +115,7 @@
   "defaultModelPlaceholder": "Leave empty or pick after fetch",
   "quotaGroupOverride": "Quota Group Override",
   "quotaGroupPlaceholder": "Auto-match if empty",
+  "quotaGroupHint": "Leave blank for normal use—Model Scheduler automatically matches your model to its quota group (such as Gemini Models or Claude and GPT Models). Only enter a group name shown on the quota card if a newly released model is not auto-matched yet.",
   "planSandbox": "Planning Sandbox",
   "implSandbox": "Implementation Sandbox",
   "gotoKeys": "API Keys →",

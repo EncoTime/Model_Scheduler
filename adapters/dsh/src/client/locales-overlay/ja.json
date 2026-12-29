@@ -51,7 +51,7 @@
   "workflowBadgeOn": "連携モード",
   "workflowBadgeOff": "フェイルオーバーのみ",
   "stageDirect": "フェイルオーバーキュー",
-  "directQueueHint": "先頭のモデルから順に呼び出し、制限・残量不足・利用不可の際は自動で次へ切り替えます。",
+  "directQueueHint": "先頭のモデルから順に呼び出し、制限・残量不足・利用不可の際は自動で次へ切り替えます。注：公式規約上の制限により、Antigravity は「詳細計画と具体実装」を有効にした場合のみ利用でき、直接フェイルオーバーキューには表示されません。",
   "directAgyUnsupportedBadge": "CLI 専用（ダイレクト非対応）",
   "toastWorkflowEnabled": "詳細設計と具体実装ワークフローを有効にしました",
   "toastWorkflowDisabled": "詳細設計と具体実装をオフにし、フェイルオーバーのみ有効にしました",

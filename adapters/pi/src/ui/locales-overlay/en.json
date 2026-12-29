@@ -1,0 +1,16 @@
+{
+  "foCache": "Quota Cache (s)",
+  "subChannelsTab": "Pi",
+  "subChannelsMultiTab": "Subscriptions",
+  "updaterSummary": "Version & Update Check",
+  "updaterApply": "Check Updates",
+  "updaterManualHint": "Run this command in your terminal to update:",
+  "timeoutHint": "Streaming CLIs (Pi / Codex / Antigravity / Claude / OpenCode / DeepSeek Harness) use this as an idle timeout and extend while active (up to 2× for planning / 3× for implementation, capped at 1800s).",
+  "triggerModeKeywordsHint": "Only uses Model Scheduler when your message includes an enabled trigger phrase below; regular chats stay on Pi's native flow.",
+  "errBuiltinProviderProtected": "Built-in Pi provider cannot be deleted",
+  "errAgyBuiltinSingle": "Pi is already built in and cannot be added again",
+  "errCustomCannotBindAgy": "Custom providers cannot bind the official Antigravity CLI",
+  "errCustomOpencodeDisallowed": "Custom providers cannot bind the official OpenCode subscription CLI",
+  "errCustomCannotBindPi": "Custom providers cannot bind the built-in Pi CLI",
+  "errCustomCannotBindDsh": "Custom providers cannot bind the official DeepSeek Harness CLI"
+}

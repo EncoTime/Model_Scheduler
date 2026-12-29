@@ -499,7 +499,10 @@ export function createProvidersTab(ctx) {
           ${
             current.cli === 'agy'
               ? `<div class="field">
-                  <label>${esc(tr('quotaGroupOverride'))}</label>
+                  <div class="label-with-tip">
+                    <label for="${domId("prov-quota-group")}">${esc(tr('quotaGroupOverride'))}</label>
+                    ${renderInfoTip({ id: 'prov-quota-group', title: tr('quotaGroupOverride'), text: tr('quotaGroupHint') })}
+                  </div>
                   <input type="text" ${idAttrs("prov-quota-group")} value="${esc(current.quotaGroupOverride || '')}" placeholder="${esc(tr('quotaGroupPlaceholder'))}"${configLocked ? ' disabled' : ''} />
                 </div>
                 <div class="field">

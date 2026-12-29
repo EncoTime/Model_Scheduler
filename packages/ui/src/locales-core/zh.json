@@ -115,6 +115,7 @@
   "defaultModelPlaceholder": "留空或拉取后选择",
   "quotaGroupOverride": "配额分组覆盖",
   "quotaGroupPlaceholder": "留空自动匹配",
+  "quotaGroupHint": "平时留空即可，插件会按所选模型自动匹配对应的额度分组（如 Gemini Models、Claude and GPT Models）。仅当未来新增模型暂未被自动识别时，手动填入额度看板上显示的分组名称覆盖。",
   "planSandbox": "规划沙箱",
   "implSandbox": "实施沙箱",
   "gotoKeys": "密钥管理 →",

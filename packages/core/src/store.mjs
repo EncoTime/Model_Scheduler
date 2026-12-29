@@ -175,8 +175,8 @@ function isLocalPidAlive(pid) {
 }
 
 const VALID_WIRE_APIS = new Set(['chat', 'responses', 'anthropic', 'gemini']);
-const VALID_CLIS = new Set(['agy', 'codex', 'claude', 'opencode', 'dsh']);
-const VALID_CLI_PATH_IDS = new Set(['agy', 'codex', 'claude', 'opencode', 'dsh', 'colab']);
+const VALID_CLIS = new Set(['agy', 'codex', 'claude', 'opencode', 'dsh', 'pi']);
+const VALID_CLI_PATH_IDS = new Set(['agy', 'codex', 'claude', 'opencode', 'dsh', 'pi', 'colab']);
 const VALID_COLAB_AUTH_MODES = new Set(['oauth2', 'adc']);
 const MAX_COLAB_LOW_BALANCE_THRESHOLD = 100000;
 const MAX_COLAB_IDLE_MINUTES = 1440;
@@ -192,8 +192,8 @@ const COLAB_SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/u;
 const COLAB_DRIVE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 const COLAB_QUOTA_PROJECT_RE = /^[a-z][a-z0-9-]{4,29}$/u;
 const COLAB_PRESET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const VALID_PROVIDER_CLIS = new Set(['auto', 'agy', 'codex', 'claude', 'opencode', 'dsh']);
-const VALID_SLOT_RUNNERS = new Set(['auto', 'http', 'codex', 'claude', 'dsh', 'opencode']);
+const VALID_PROVIDER_CLIS = new Set(['auto', 'agy', 'codex', 'claude', 'opencode', 'dsh', 'pi']);
+const VALID_SLOT_RUNNERS = new Set(['auto', 'http', 'codex', 'claude', 'dsh', 'opencode', 'pi']);
 export const VALID_SLOT_EFFORTS = Object.freeze(['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']);
 const VALID_SLOT_EFFORT_SET = new Set(VALID_SLOT_EFFORTS);
 export const VALID_PLAN_MODES = Object.freeze(['serial', 'parallel', 'race', 'ensemble']);
@@ -695,7 +695,7 @@ export function countEligibleStageModels(
       : '';
     if (isUnifiedPacky && !effGroup) continue;
     const effectiveWireApi = isUnifiedPacky ? resolvePackyGroupWireApi(effGroup) : provider.wireApi;
-    if (preferCliOnly && effectiveWireApi === 'gemini') continue;
+    if (preferCliOnly && effectiveWireApi === 'gemini' && slot.runner !== 'pi') continue;
     if (provider.kind !== 'subscription' && (slot.runner === 'opencode' || slot.runner === 'agy')) continue;
     if (provider.kind === 'subscription') {
       const subCli =
@@ -705,14 +705,16 @@ export function countEligibleStageModels(
             ? 'opencode'
             : provider.cli === 'codex'
               ? 'codex'
-              : 'agy';
+              : provider.cli === 'pi'
+                ? 'pi'
+                : 'agy';
       if (slot.runner && slot.runner !== 'auto' && slot.runner !== subCli && !(subCli === 'opencode' && slot.runner === 'http')) {
         continue;
       }
     }
     const effectiveModel = String(slot.model ?? '').trim() || String(provider.defaultModel ?? '').trim();
-    if ((slot.runner === 'http' || (slot.runner === 'codex' && provider.kind !== 'subscription')) && effectiveModel === '') continue;
-    if (effectiveWireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http') continue;
+    if ((slot.runner === 'http' || ((slot.runner === 'codex' || slot.runner === 'pi') && provider.kind !== 'subscription')) && effectiveModel === '') continue;
+    if (effectiveWireApi === 'gemini' && slot.runner && slot.runner !== 'auto' && slot.runner !== 'http' && slot.runner !== 'pi') continue;
     if (isPackyCodeProvider(provider)) {
       const reqCli = effGroup === 'cc' ? 'claude' : effGroup === 'codex' || effGroup === 'codex-sale' ? 'codex' : '';
       if (reqCli && slot.runner && slot.runner !== 'auto' && slot.runner !== reqCli) continue;
@@ -1123,6 +1125,7 @@ function createDefaultConfig({
       opencode: '',
       dsh: '',
       colab: '',
+      pi: '',
     },
     colabMonitor: normalizeColabMonitor(),
     preferHomebrew: true,

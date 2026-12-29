@@ -50,7 +50,7 @@ export const DSH_STORE_PROFILE = {
   providerTemplates: DSH_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-dsh-backup',
   defaultHostSurface: 'web',
-  defaultPluginVersion: '3.2.0',
+  defaultPluginVersion: '3.3.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'dsh-model-scheduler.tgz',
   resolveHostDataSurface,

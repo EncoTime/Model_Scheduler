@@ -1,0 +1,16 @@
+{
+  "foCache": "Кэш квот (с)",
+  "subChannelsTab": "Pi",
+  "subChannelsMultiTab": "Подписки",
+  "updaterSummary": "Версия и проверка обновлений",
+  "updaterApply": "Проверить обновления",
+  "updaterManualHint": "Выполните в терминале для обновления:",
+  "timeoutHint": "Потоковые CLI (Pi / Codex / Antigravity / Claude / OpenCode / DeepSeek Harness) используют это значение как таймаут простоя и автоматически продлевают его при выводе (до 2× для плана / 3× для реализации, максимум 1800s).",
+  "triggerModeKeywordsHint": "Плагин запускается только при наличии активной фразы ниже; обычные чаты остаются в стандартном потоке Pi.",
+  "errBuiltinProviderProtected": "Встроенный канал Pi нельзя удалить",
+  "errAgyBuiltinSingle": "Pi уже встроен и не может быть добавлен повторно",
+  "errCustomCannotBindAgy": "Пользовательские каналы нельзя привязать к официальному Antigravity CLI",
+  "errCustomOpencodeDisallowed": "Пользовательские каналы нельзя привязать к официальному CLI подписки OpenCode",
+  "errCustomCannotBindPi": "Пользовательские каналы нельзя привязать к встроенному Pi CLI",
+  "errCustomCannotBindDsh": "Пользовательские каналы нельзя привязать к официальному DeepSeek Harness CLI"
+}

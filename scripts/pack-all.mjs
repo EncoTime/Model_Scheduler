@@ -1,10 +1,11 @@
 /**
- * Unified release packer for Model_Scheduler (AGY + DSH + OpenCode + Codex).
+ * Unified release packer for Model_Scheduler (AGY + DSH + OpenCode + Codex + Pi).
  * Produces:
  *   - dist/plugin/ + dist/model-scheduler-plugin.zip
  *   - dist/dsh/ + dist/dsh-model-scheduler-<dshVersion>.tgz
  *   - dist/opencode/ + dist/opencode-model-scheduler-<opencodeVersion>.tgz
  *   - dist/codex/ + dist/codex-marketplace/ + dist/codex-model-scheduler-<codexVersion>.zip
+ *   - dist/pi/ + dist/pi-model-scheduler-<piVersion>.tgz
  *   - dist/SHA256SUMS.txt (unified checksums for all release artifacts)
  */
 
@@ -21,6 +22,7 @@ import { verifyCodexBoundary } from '#compliance/verify-codex-boundary.mjs';
 import { verifyDshBoundary } from '#compliance/verify-dsh-boundary.mjs';
 import { verifyLocales } from '#compliance/verify-locales.mjs';
 import { verifyOpencodeBoundary } from '#compliance/verify-opencode-boundary.mjs';
+import { verifyPiBoundary } from '#compliance/verify-pi-boundary.mjs';
 import { verifyStyleRules } from '#compliance/verify-style-rules.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,10 +30,11 @@ const distDir = join(rootDir, 'dist');
 const dshOnly = process.argv.includes('--dsh-only');
 const opencodeOnly = process.argv.includes('--opencode-only');
 const codexOnly = process.argv.includes('--codex-only');
+const piOnly = process.argv.includes('--pi-only');
 
-const selectedOnlyFlags = [dshOnly, opencodeOnly, codexOnly].filter(Boolean).length;
+const selectedOnlyFlags = [dshOnly, opencodeOnly, codexOnly, piOnly].filter(Boolean).length;
 if (selectedOnlyFlags > 1) {
-  throw new Error('Pass at most one of --dsh-only, --opencode-only, or --codex-only.');
+  throw new Error('Pass at most one of --dsh-only, --opencode-only, --codex-only, or --pi-only.');
 }
 
 async function sha256File(filePath) {
@@ -166,8 +169,24 @@ async function main() {
     });
   }
 
+  if (runAll || piOnly) {
+    runNodeScript('adapters/pi/scripts/build.mjs');
+    const piDistDir = join(distDir, 'pi');
+    const piPkg = JSON.parse(await readFile(join(piDistDir, 'package.json'), 'utf8'));
+    await pruneOldArtifacts(/^pi-model-scheduler-.*\.tgz$/u);
+
+    const piBoundary = await verifyPiBoundary({ distPiDir: piDistDir });
+    const piTgzName = packNpmTarball(piDistDir);
+    const piMeta = await sha256File(join(distDir, piTgzName));
+    checksumEntries.push({
+      name: piTgzName,
+      ...piMeta,
+      note: `Pi bundle v${piPkg.version} (${piBoundary.scannedFiles} files OK)`,
+    });
+  }
+
   if (runAll) {
-    for (const stale of ['SHA256SUMS.dsh.txt', 'SHA256SUMS.opencode.txt', 'SHA256SUMS.codex.txt']) {
+    for (const stale of ['SHA256SUMS.dsh.txt', 'SHA256SUMS.opencode.txt', 'SHA256SUMS.codex.txt', 'SHA256SUMS.pi.txt']) {
       await rm(join(distDir, stale), { force: true });
     }
     const sumsContent = `${checksumEntries.map((e) => `${e.sha256}  ${e.name}`).join('\n')}\n`;
@@ -178,9 +197,12 @@ async function main() {
   } else if (opencodeOnly) {
     const ocEntry = checksumEntries[0];
     await writeFile(join(distDir, 'SHA256SUMS.opencode.txt'), `${ocEntry.sha256}  ${ocEntry.name}\n`, 'utf8');
-  } else {
+  } else if (codexOnly) {
     const cxEntry = checksumEntries[0];
     await writeFile(join(distDir, 'SHA256SUMS.codex.txt'), `${cxEntry.sha256}  ${cxEntry.name}\n`, 'utf8');
+  } else {
+    const piEntry = checksumEntries[0];
+    await writeFile(join(distDir, 'SHA256SUMS.pi.txt'), `${piEntry.sha256}  ${piEntry.name}\n`, 'utf8');
   }
 
   console.log('\nUnified Pack Summary:');
@@ -188,7 +210,7 @@ async function main() {
     console.log(`  - ${e.name} (${(e.bytes / 1024).toFixed(1)} KiB) SHA-256: ${e.sha256} [${e.note}]`);
   }
   if (runAll) {
-    console.log('  - dist/SHA256SUMS.txt updated with AGY, DSH, OpenCode, and Codex artifacts.');
+    console.log('  - dist/SHA256SUMS.txt updated with AGY, DSH, OpenCode, Codex, and Pi artifacts.');
   }
 }
 

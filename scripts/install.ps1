@@ -7,11 +7,12 @@
   .\scripts\install.ps1 -Platform dsh -Profile web
   .\scripts\install.ps1 -Platform opencode
   .\scripts\install.ps1 -Platform codex
+  .\scripts\install.ps1 -Platform pi
   .\scripts\install.ps1 -Platform agy -DryRun
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('agy', 'dsh', 'opencode', 'codex')]
+  [ValidateSet('agy', 'dsh', 'opencode', 'codex', 'pi')]
   [string]$Platform,
 
   [string]$Version = 'latest',
@@ -60,6 +61,9 @@ $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $h
 $opencodeTargetDir = Join-Path $localAppData 'opencode\plugins\opencode-model-scheduler'
 $codexHomeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $homeRoot '.codex' }
 $codexMarketplaceDir = Join-Path $codexHomeDir 'marketplaces\model-scheduler-marketplace'
+$piAgentDirTrimmed = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR.Trim() } else { '' }
+$piAgentDir = if ($piAgentDirTrimmed) { $piAgentDirTrimmed } else { Join-Path $homeRoot '.pi\agent' }
+$piTargetDir = Join-Path $piAgentDir 'plugins\pi-model-scheduler'
 
 function Test-IsReparsePoint {
   param([Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item)
@@ -155,7 +159,7 @@ function Sync-WithBackup {
   if (Test-Path -LiteralPath $backupDir) {
     Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
   }
-  $hadExisting = Test-Path -LiteralPath $TargetDir
+  $hadExisting = Test-Path -LiteralPath $TargetDir -PathType Container
   if ($hadExisting) {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
     Sync-StageToTarget -StageDir $TargetDir -TargetDir $backupDir
@@ -170,6 +174,8 @@ function Sync-WithBackup {
         Sync-StageToTarget -StageDir $backupDir -TargetDir $TargetDir
         Remove-StaleEntries -StageDir $backupDir -TargetDir $TargetDir
       } catch {}
+    } elseif (-not $hadExisting -and (Test-Path -LiteralPath $TargetDir)) {
+      Remove-Item -LiteralPath $TargetDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     throw
   }
@@ -218,6 +224,12 @@ if ($DryRun) {
       Write-Host "[dry-run] Marketplace dir: $codexMarketplaceDir"
       Write-Host "[dry-run] Install commands: codex plugin marketplace add `"$codexMarketplaceDir`" && codex plugin add model-scheduler@model-scheduler-marketplace"
     }
+    'pi' {
+      Write-Host "[dry-run] Asset pattern: pi-model-scheduler-*.tgz (resolved from SHA256SUMS.txt)"
+      Write-Host "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
+      Write-Host "[dry-run] Target plugin dir: $piTargetDir"
+      Write-Host "[dry-run] Install command: pi install `"$piTargetDir`" (if pi CLI is available)"
+    }
   }
   exit 0
 }
@@ -257,6 +269,11 @@ try {
         break
       }
       if ($Platform -eq 'codex' -and $name -match '^codex-model-scheduler-[0-9A-Za-z.-]+\.zip$') {
+        $assetName = $name
+        $expectedHash = $hash
+        break
+      }
+      if ($Platform -eq 'pi' -and $name -match '^pi-model-scheduler-[0-9A-Za-z.-]+\.tgz$') {
         $assetName = $name
         $expectedHash = $hash
         break
@@ -386,6 +403,56 @@ try {
         $ErrorActionPreference = $prevEap
       }
       Write-Host 'Installed Model Scheduler for OpenAI Codex (model-scheduler@model-scheduler-marketplace).'
+    }
+    'pi' {
+      $tarExe = if ($env:SystemRoot -and (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\tar.exe'))) {
+        Join-Path $env:SystemRoot 'System32\tar.exe'
+      } else {
+        'tar'
+      }
+      if (-not (Get-Command $tarExe -ErrorAction SilentlyContinue)) {
+        throw 'Required command not found: tar'
+      }
+      $stageDir = Join-Path $tmpDir 'stage'
+      New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+      Push-Location -LiteralPath $tmpDir
+      try {
+        & $tarExe -xzf $assetName -C stage --strip-components=1
+        if ($LASTEXITCODE -ne 0) {
+          throw "tar extraction failed with exit code $LASTEXITCODE"
+        }
+      } finally {
+        Pop-Location
+      }
+      if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'package.json')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir 'dist\extension.js'))) {
+        throw 'Extracted Pi archive is missing package.json or dist\extension.js.'
+      }
+      Sync-WithBackup -StageDir $stageDir -TargetDir $piTargetDir -TempRoot $tmpDir
+      Write-Host "Installed Model Scheduler for Pi Coding Agent -> $piTargetDir"
+      if (Get-Command pi -ErrorAction SilentlyContinue) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+          $global:LASTEXITCODE = 1
+          $piOut = & pi install $piTargetDir 2>&1
+          $piExit = $LASTEXITCODE
+          $piText = ($piOut | Out-String)
+          if ($piExit -eq 0) {
+            Write-Host 'Registered Model Scheduler in Pi Coding Agent.'
+          } elseif ($piText -match 'already\s+(installed|added|configured)') {
+            Write-Host 'Model Scheduler is already registered in Pi Coding Agent; files updated in place.'
+          } else {
+            throw "pi install failed (exit=$piExit): $piText"
+          }
+        } finally {
+          $ErrorActionPreference = $prevEap
+        }
+      } else {
+        Write-Host "Pi CLI ('pi') not found in PATH. Register the package manually after installing Pi:"
+        Write-Host "  pi install `"$piTargetDir`""
+        Write-Host 'Or install directly from the distribution branch:'
+        Write-Host "  pi install git:github.com/$Repo@dist/pi"
+      }
     }
   }
 } finally {

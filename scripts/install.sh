@@ -12,10 +12,10 @@ usage() {
 Model Scheduler cross-platform installer (macOS / Linux)
 
 Usage:
-  install.sh --platform <agy|dsh|opencode|codex> [options]
+  install.sh --platform <agy|dsh|opencode|codex|pi> [options]
 
 Options:
-  --platform <agy|dsh|opencode|codex>  Target client platform (required)
+  --platform <agy|dsh|opencode|codex|pi>  Target client platform (required)
   --version <latest|tag>               Release tag (e.g. v3.1.0) or "latest" (default: latest)
   --repo <owner/repo>                  GitHub repository (default: EncoTime/Model_Scheduler)
   --profile <name>                     DSH profile name (default: web)
@@ -63,9 +63,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$PLATFORM" in
-  agy|dsh|opencode|codex) ;;
+  agy|dsh|opencode|codex|pi) ;;
   *)
-    echo "Error: --platform must be one of 'agy', 'dsh', 'opencode', or 'codex'." >&2
+    echo "Error: --platform must be one of 'agy', 'dsh', 'opencode', 'codex', or 'pi'." >&2
     usage >&2
     exit 1
     ;;
@@ -106,6 +106,9 @@ DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
 DSH_CACHE_DIR="${DSH_HOME_DIR}/plugin_cache/model-scheduler"
 CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
 CODEX_MARKETPLACE_DIR="${CODEX_HOME_DIR}/marketplaces/model-scheduler-marketplace"
+PI_AGENT_DIR_TRIMMED="$(printf '%s' "${PI_CODING_AGENT_DIR:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+PI_AGENT_DIR="${PI_AGENT_DIR_TRIMMED:-${HOME}/.pi/agent}"
+PI_TARGET_DIR="${PI_AGENT_DIR}/plugins/pi-model-scheduler"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[dry-run] Platform: ${PLATFORM}"
@@ -133,6 +136,12 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       echo "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
       echo "[dry-run] Marketplace dir: ${CODEX_MARKETPLACE_DIR}"
       echo "[dry-run] Install commands: codex plugin marketplace add \"${CODEX_MARKETPLACE_DIR}\" && codex plugin add model-scheduler@model-scheduler-marketplace"
+      ;;
+    pi)
+      echo "[dry-run] Asset pattern: pi-model-scheduler-*.tgz (resolved from SHA256SUMS.txt)"
+      echo "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
+      echo "[dry-run] Target plugin dir: ${PI_TARGET_DIR}"
+      echo "[dry-run] Install command: pi install \"${PI_TARGET_DIR}\" (if pi CLI is available)"
       ;;
   esac
   exit 0
@@ -250,6 +259,9 @@ case "$PLATFORM" in
   codex)
     ASSET_NAME="$(awk '{print $2}' "$SUMS_FILE" | sed 's/^\*//' | grep -E '^codex-model-scheduler-[0-9A-Za-z.-]+\.zip$' | head -n 1 || true)"
     ;;
+  pi)
+    ASSET_NAME="$(awk '{print $2}' "$SUMS_FILE" | sed 's/^\*//' | grep -E '^pi-model-scheduler-[0-9A-Za-z.-]+\.tgz$' | head -n 1 || true)"
+    ;;
 esac
 
 if [[ -z "${ASSET_NAME:-}" ]]; then
@@ -363,5 +375,33 @@ case "$PLATFORM" in
       fi
     fi
     echo "Installed Model Scheduler for OpenAI Codex (model-scheduler@model-scheduler-marketplace)."
+    ;;
+  pi)
+    require_cmd tar
+    STAGE_DIR="${TMP_DIR}/stage"
+    mkdir -p "$STAGE_DIR"
+    tar -xzf "$ASSET_FILE" -C "$STAGE_DIR" --strip-components=1
+    if [[ ! -f "${STAGE_DIR}/package.json" || ! -f "${STAGE_DIR}/dist/extension.js" ]]; then
+      echo "Error: Extracted Pi archive is missing package.json or dist/extension.js." >&2
+      exit 1
+    fi
+    sync_with_backup "$STAGE_DIR" "$PI_TARGET_DIR"
+    echo "Installed Model Scheduler for Pi Coding Agent -> ${PI_TARGET_DIR}"
+    if command -v pi >/dev/null 2>&1; then
+      pi_out=""
+      if pi_out="$(pi install "$PI_TARGET_DIR" 2>&1)"; then
+        echo "Registered Model Scheduler in Pi Coding Agent."
+      elif printf '%s' "$pi_out" | grep -iqE 'already[[:space:]]+(installed|added|configured)'; then
+        echo "Model Scheduler is already registered in Pi Coding Agent; files updated in place."
+      else
+        echo "Error: 'pi install \"${PI_TARGET_DIR}\"' failed: ${pi_out}" >&2
+        exit 1
+      fi
+    else
+      echo "Pi CLI ('pi') not found in PATH. Register the package manually after installing Pi:"
+      echo "  pi install \"${PI_TARGET_DIR}\""
+      echo "Or install directly from the distribution branch:"
+      echo "  pi install git:github.com/${REPO}@dist/pi"
+    fi
     ;;
 esac

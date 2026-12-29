@@ -351,10 +351,14 @@ export function buildColabPresetsBlock(
       ? ` | task=${JSON.stringify(sliceUtf16Safe(String(p.taskPrompt), taskMax))}`
       : '';
     const idNote = p.id ? ` id=${JSON.stringify(String(p.id))}` : '';
+    const safePresetName = String(p.name || p.id || 'Preset')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim() || 'Preset';
     itemLines.push(
       compact
-        ? `- ${String(p.name || p.id || 'Preset')}:${idNote} kw=[${kws}] hw=${hwFlag}${highMem} ${fallbackInfo} ${lifecycle}${sess} ${outDetails}${promptNote}`
-        : `- ${String(p.name || p.id || 'Preset')}:${idNote} keywords=[${kws}] | hardware=${hwFlag}${highMem} | ${fallbackInfo} | lifecycle=${lifecycle}${sess} | ${confirmStart} | ${confirmSave} | ${autoSave} | ${outDetails}${promptNote}`,
+        ? `- ${JSON.stringify(safePresetName)}:${idNote} kw=[${kws}] hw=${hwFlag}${highMem} ${fallbackInfo} ${lifecycle}${sess} ${outDetails}${promptNote}`
+        : `- ${JSON.stringify(safePresetName)}:${idNote} keywords=[${kws}] | hardware=${hwFlag}${highMem} | ${fallbackInfo} | lifecycle=${lifecycle}${sess} | ${confirmStart} | ${confirmSave} | ${autoSave} | ${outDetails}${promptNote}`,
     );
   }
 

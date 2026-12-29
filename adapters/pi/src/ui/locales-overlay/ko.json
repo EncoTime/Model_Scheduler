@@ -1,0 +1,16 @@
+{
+  "foCache": "할당량 캐시 (초)",
+  "subChannelsTab": "Pi",
+  "subChannelsMultiTab": "구독 채널",
+  "updaterSummary": "버전 및 업데이트 확인",
+  "updaterApply": "업데이트 확인",
+  "updaterManualHint": "터미널에서 다음 명령을 실행해 업데이트하세요:",
+  "timeoutHint": "스트리밍 CLI(Pi / Codex / Antigravity / Claude / OpenCode / DeepSeek Harness)는 무출력 유휴 시간으로 계산되며 출력 중에는 자동 연장됩니다(계획 최대 2× / 구현 최대 3×, 최대 1800s).",
+  "triggerModeKeywordsHint": "아래 활성화된 트리거 문구가 포함된 경우에만 실행됩니다. 일반 대화는 Pi 기본 흐름을 유지합니다.",
+  "errBuiltinProviderProtected": "기본 제공 Pi 채널은 삭제할 수 없습니다",
+  "errAgyBuiltinSingle": "Pi는 이미 기본 제공되어 다시 추가할 수 없습니다",
+  "errCustomCannotBindAgy": "사용자 지정 채널에 공식 Antigravity CLI를 연결할 수 없습니다",
+  "errCustomOpencodeDisallowed": "사용자 지정 채널에 공식 OpenCode 구독 CLI를 연결할 수 없습니다",
+  "errCustomCannotBindPi": "사용자 지정 채널에 기본 제공 Pi CLI를 연결할 수 없습니다",
+  "errCustomCannotBindDsh": "사용자 지정 채널에 공식 DeepSeek Harness CLI를 연결할 수 없습니다"
+}

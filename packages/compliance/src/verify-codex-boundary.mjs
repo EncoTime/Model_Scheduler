@@ -54,6 +54,10 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'opencode-package-name', pattern: /opencode-model-scheduler/u },
   { id: 'opencode-plugin-sdk', pattern: /@opencode\/plugin/u },
   { id: 'opencode-backup-format', pattern: /model-scheduler-opencode-backup/u },
+  // Pi-only host adapter internals
+  { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
+  { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
+  { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
   // Private Codex auth scraping
   { id: 'codex-auth-json-scrape', pattern: /\.codex\/auth\.json/u },
   // Machine-local absolute path leaks

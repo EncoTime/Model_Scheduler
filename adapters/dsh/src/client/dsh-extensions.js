@@ -7,12 +7,12 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.2.0';
+export const FALLBACK_VERSION = '3.3.0';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
   builtinProviderId: 'dsh',
-  cliDisplayOrder: ['dsh', 'agy', 'colab', 'codex', 'claude', 'opencode'],
+  cliDisplayOrder: ['dsh', 'agy', 'colab', 'codex', 'claude', 'opencode', 'pi'],
   dismissedUpdateStorageKey: 'ms_dsh_dismissed_update_ver',
   fallbackVersion: FALLBACK_VERSION,
   renderShell: true,
@@ -313,7 +313,12 @@ export function createDshExtensions(api) {
         return stage === 'direct';
       },
       isAgyQuotaVisible(data) {
-        return Boolean(data?.clis?.agy?.installed || data?.config?.providers?.agy?.enabled);
+        const agyProv = data?.config?.providers?.agy;
+        return Boolean(
+          data?.config?.routing?.workflowEnabled !== false &&
+          agyProv &&
+          agyProv.enabled !== false,
+        );
       },
       isStagePromptsVisible(data) {
         return data?.config?.routing?.workflowEnabled !== false;

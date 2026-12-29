@@ -2,12 +2,12 @@
  * OpenCode v2 platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.2.0';
+export const FALLBACK_VERSION = '3.3.0';
 
 export const OPENCODE_PLATFORM_PROFILE = Object.freeze({
   id: 'opencode',
   builtinProviderId: 'opencode',
-  cliDisplayOrder: ['opencode', 'agy', 'colab', 'codex', 'claude', 'dsh'],
+  cliDisplayOrder: ['opencode', 'agy', 'colab', 'codex', 'claude', 'dsh', 'pi'],
   dismissedUpdateStorageKey: 'ms_opencode_dismissed_update_ver',
   fallbackVersion: FALLBACK_VERSION,
   renderShell: true,

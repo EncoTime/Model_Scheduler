@@ -115,6 +115,7 @@
   "defaultModelPlaceholder": "비워두거나 조회 후 선택",
   "quotaGroupOverride": "할당량 그룹 재정의",
   "quotaGroupPlaceholder": "비워두면 자동 매칭",
+  "quotaGroupHint": "평소에는 비워 두시면 선택한 모델에 맞는 할당량 그룹(예: Gemini Models, Claude and GPT Models)을 자동으로 매칭합니다. 새로 출시된 모델이 자동 인식되지 않을 때만 할당량 카드에 표시된 그룹 이름을 직접 입력하세요.",
   "planSandbox": "계획 샌드박스",
   "implSandbox": "구현 샌드박스",
   "gotoKeys": "API 키 →",

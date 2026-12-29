@@ -494,6 +494,23 @@ export const CODEX_PROVIDER_TEMPLATES = deepFreeze([
   ...PROVIDER_TEMPLATES,
 ]);
 
+export const PI_SUBSCRIPTION_TEMPLATE = deepFreeze({
+  id: 'pi',
+  name: 'Pi',
+  group: 'P',
+  kind: 'subscription',
+  cli: 'pi',
+  defaultBaseUrl: '',
+  wireApi: 'chat',
+  keywords: ['pi', 'pi-coding-agent', 'earendil'],
+});
+
+export const PI_PROVIDER_TEMPLATES = deepFreeze([
+  AGY_SUBSCRIPTION_TEMPLATE,
+  DSH_SUBSCRIPTION_TEMPLATE,
+  ...PROVIDER_TEMPLATES,
+]);
+
 /**
  * Legacy fixed-group PackyCode template aliases retained strictly for backward-compatible
  * resolution of older configs, backups, and tests. Not listed in the "+ Add Provider" picker.

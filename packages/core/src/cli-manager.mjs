@@ -99,6 +99,15 @@ export const CLI_SPECS = Object.freeze({
     installArgs: ['install', '-g', '@deepseek-ai/dsh@latest'],
     versionArgs: ['--version'],
   },
+  pi: {
+    id: 'pi',
+    name: 'Pi CLI',
+    npmPackage: '@earendil-works/pi-coding-agent',
+    npmBinRel: ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js'],
+    installMethod: 'npm',
+    installArgs: ['install', '-g', '@earendil-works/pi-coding-agent@latest', '--ignore-scripts'],
+    versionArgs: ['--version'],
+  },
 });
 
 // Strictly allow local drive-letter absolute paths on Windows; reject UNC (`\\host\share`) and device (`\\.\`, `\\?\`) paths.
@@ -1630,6 +1639,11 @@ export function planCliInstall(
     if (cliId === 'dsh') {
       const warning = checkDshNodeVersionWarning(nodeVersion);
       if (warning) plan.warning = warning;
+    } else if (cliId === 'pi') {
+      const warning = checkDshNodeVersionWarning(nodeVersion);
+      if (warning) {
+        plan.warning = `Note: @earendil-works/pi-coding-agent (Pi CLI) requires Node.js >= 22.19.0 (or >= 24.0.0); current runtime is ${String(nodeVersion || '').trim() || 'unknown'}.`;
+      }
     }
     return plan;
   }
