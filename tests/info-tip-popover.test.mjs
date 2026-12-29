@@ -101,3 +101,51 @@ test('Antigravity channel surfaces render gray ! info-tip and non-AGY hosts plac
     /p\.cli === 'agy'\s*\?\s*renderInfoTip\(\{\s*id:\s*`keys-agy-info-\$\{p\.id\}`,\s*title:\s*p\.name,\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)\s*:\s*''/u,
   );
 });
+
+test('info-tip popover renders bulleted lists with bold lead-ins and keeps Chinese hints concise', async () => {
+  const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
+  const baseCss = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
+
+  assert.match(controllerSrc, /function formatInfoTipBodyHtml\(/u);
+  assert.match(controllerSrc, /<ul class="info-tip-list">/u);
+  assert.match(controllerSrc, /<strong class="info-tip-lead">/u);
+  assert.match(baseCss, /\.ms-root \.info-tip-list\s*\{/u);
+  assert.match(baseCss, /\.ms-root \.info-tip-lead\s*\{/u);
+
+  const coreZh = JSON.parse(await readFile(join(rootDir, 'packages', 'ui', 'src', 'locales-core', 'zh.json'), 'utf8'));
+  const dshZh = JSON.parse(await readFile(join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay', 'zh.json'), 'utf8'));
+  const overlayTimeoutPaths = [
+    join(rootDir, 'adapters', 'agy', 'src', 'ui', 'locales-overlay', 'zh.json'),
+    join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay', 'zh.json'),
+    join(rootDir, 'adapters', 'opencode', 'src', 'ui', 'locales-overlay', 'zh.json'),
+    join(rootDir, 'adapters', 'codex', 'src', 'ui', 'locales-overlay', 'zh.json'),
+    join(rootDir, 'adapters', 'pi', 'src', 'ui', 'locales-overlay', 'zh.json'),
+  ];
+
+  const coreBulleted = [
+    'agyChannelInfoHint',
+    'quotaGroupHint',
+    'packyMultiGroupSectionHint',
+    'packyRestrictedKeyNote',
+    'stagePromptsGlobalHint',
+    'foReserveHint',
+    'scenarioPresetsGlobalHint',
+    'fo429Hint',
+    'packyBalanceAuthHint',
+    'packyStrictCliNotice',
+    'fo5xxHint',
+    'colabFallbackComplianceNotice',
+  ];
+  for (const key of coreBulleted) {
+    assert.ok(coreZh[key]?.startsWith('• '), `core zh.${key} should start with bullet "• "`);
+    assert.ok(coreZh[key].includes('\n• '), `core zh.${key} should contain multiple bullets`);
+  }
+  assert.ok(coreZh.agyChannelInfoHint.length <= 125, `core zh.agyChannelInfoHint too long: ${coreZh.agyChannelInfoHint.length}`);
+  assert.ok(dshZh.agyChannelInfoHint.startsWith('• ') && dshZh.agyChannelInfoHint.length <= 165, `dsh zh.agyChannelInfoHint too long: ${dshZh.agyChannelInfoHint.length}`);
+  assert.ok(dshZh.directQueueHint.startsWith('• ') && dshZh.directQueueHint.length <= 155, `dsh zh.directQueueHint too long: ${dshZh.directQueueHint.length}`);
+
+  for (const p of overlayTimeoutPaths) {
+    const obj = JSON.parse(await readFile(p, 'utf8'));
+    assert.ok(obj.timeoutHint.startsWith('• ') && obj.timeoutHint.length <= 70, `${p} timeoutHint too long: ${obj.timeoutHint.length}`);
+  }
+});

@@ -3,7 +3,7 @@
   "subChannelsTab": "DeepSeek Harness",
   "updaterSummary": "バージョンとプラグイン更新",
   "updaterApply": "今すぐ更新",
-  "timeoutHint": "ストリーミング CLI（DeepSeek Harness / Codex / Claude / OpenCode / Antigravity）では無出力アイドル時間として適用され、出力中は自動延長されます（計画 最大 2× / 実装 最大 3×、上限 1800 秒）。",
+  "timeoutHint": "• 計測方式：ストリーミング CLI は無出力時間で計測し、出力中は自動延長\n• 自動上限：計画は最大 2×、実装は最大 3×（上限 1800s）",
   "triggerModeKeywordsHint": "メッセージに下の有効なトリガー語が含まれるときだけ Model Scheduler を使います。普段の会話は DeepSeek Harness 標準の応答のままです。",
   "errBuiltinProviderProtected": "組み込みの DeepSeek Harness プロバイダーは削除できません",
   "toastUpdateReopenPanel": "更新をインストールしました。DeepSeek Harness を完全に終了して再起動（macOS は ⌘Q）すると新バージョンが読み込まれます。",
@@ -51,12 +51,12 @@
   "workflowBadgeOn": "連携モード",
   "workflowBadgeOff": "フェイルオーバーのみ",
   "stageDirect": "フェイルオーバーキュー",
-  "directQueueHint": "先頭のモデルから順に呼び出し、制限・残量不足・利用不可の際は自動で次へ切り替えます。注：公式規約上の制限により、Antigravity は「詳細計画と具体実装」を有効にした場合のみ利用でき、直接フェイルオーバーキューには表示されません。ダイレクトモードで Google AI Studio の API キー（Google AI Pro / Ultra の月間クレジットを含む）を使う場合は、「チャネルとモデル」で + を押し、「Gemini (Google AI Studio)」を追加してください。",
+  "directQueueHint": "• 切替規則：先頭モデルを優先し、制限や障害時に次へ自動切替\n• Antigravity：規定により「詳細計画と実装」のみ対応し、直接切替キューは非表示\n• Gemini API キー：「チャネルとモデル」の + から「Gemini (Google AI Studio)」を追加（Pro/Ultra クレジット対応）",
   "directAgyUnsupportedBadge": "CLI 専用（ダイレクト非対応）",
   "toastWorkflowEnabled": "詳細設計と具体実装ワークフローを有効にしました",
   "toastWorkflowDisabled": "詳細設計と具体実装をオフにし、フェイルオーバーのみ有効にしました",
   "triggersWorkflowDisabledNotice": "「詳細設計と具体実装」がオフのため、トリガー設定は現在無効です。再び有効にすると再開されます。",
   "gotoRouting": "ルーティングへ →",
   "errCustomCannotBindDsh": "カスタムチャネルには組み込み DeepSeek Harness CLI を紐づけできません",
-  "agyChannelInfoHint": "Antigravity チャネルはローカルの公式 agy CLI のログイン状態とサブスクリプション枠を使用し、公式 CLI 経由でのみ実行されます（ここでは API キーを入力できません）。公式規約上の制限により、「詳細設計と具体実装」が有効なときのみサブタスクとして利用でき、直接フェイルオーバーキューには表示されません。Google AI Studio の Gemini API キー（Google AI Pro / Ultra の月間クレジットを含み、ダイレクト・連携の両モード対応）を使う場合は、「チャネルとモデル」で + を押し、「Gemini (Google AI Studio)」を追加してください。"
+  "agyChannelInfoHint": "• サブスク枠：Antigravity はローカルの agy CLI ログインを使用（API キー入力不可）\n• 利用範囲：規定により「詳細計画と実装」のみ対応し、直接切替キューは非対象\n• API キー：「チャネルとモデル」の + から「Gemini (Google AI Studio)」を追加（Pro/Ultra クレジット対応・直接利用可）"
 }

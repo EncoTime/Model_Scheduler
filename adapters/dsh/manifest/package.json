@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-scheduler",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "Model Scheduler for DeepSeek Harness — compliant multi-model orchestrator bundle with priority routing, quota monitoring, dynamic CLI/HTTP runners, and 9-tab multilingual Web Client console.",
   "keywords": [
     "dsh",

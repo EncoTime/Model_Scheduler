@@ -3,7 +3,7 @@
   "subChannelsTab": "DeepSeek Harness",
   "updaterSummary": "版本与插件更新",
   "updaterApply": "一键更新",
-  "timeoutHint": "流式 CLI（DeepSeek Harness / Codex / Claude / OpenCode / Antigravity）按无输出空闲时长计时，持续产出时自动延长（规划最高 2× / 实施最高 3×，封顶 1800s）。",
+  "timeoutHint": "• 计时方式：流式 CLI 按无输出空闲计时，持续输出自动延长\n• 自动上限：规划最高 2×，实施最高 3×（封顶 1800s）",
   "triggerModeKeywordsHint": "只有消息里包含下方已启用的触发词时才启动本插件；日常对话保持 DeepSeek Harness 原生回复。",
   "errBuiltinProviderProtected": "内置 DeepSeek Harness 渠道不可删除",
   "toastUpdateReopenPanel": "更新已安装，请完全退出并重新打开 DeepSeek Harness（macOS 按 ⌘Q）以加载新版本",
@@ -51,12 +51,12 @@
   "workflowBadgeOn": "多模型协同",
   "workflowBadgeOff": "仅故障转移",
   "stageDirect": "故障转移队列",
-  "directQueueHint": "按顺序优先调用首个模型，遇到限流、额度不足或不可用时自动切换下一个。注意：Antigravity 因官方合规限制仅支持在开启「细节规划与具体实施」时使用，直连故障转移队列不显示该渠道。如需在直连模式使用 Google AI Studio API Key（含 Google AI Pro / Ultra 月度赠金），请前往「渠道与模型」点击 + 添加「Gemini (Google AI Studio)」。",
+  "directQueueHint": "• 切换规则：按序优先首个模型，限流或故障自动切下一个\n• Antigravity 说明：因合规限制仅限「细节规划与具体实施」，不进直连队列\n• Gemini API Key：在「渠道与模型」点 + 添加「Gemini (Google AI Studio)」（支持 Pro/Ultra 赠金）",
   "directAgyUnsupportedBadge": "CLI 专属，直连模式不支持",
   "toastWorkflowEnabled": "已开启细节规划与具体实施工作流",
   "toastWorkflowDisabled": "已关闭细节规划与具体实施，仅启用故障转移",
   "triggersWorkflowDisabledNotice": "当前已关闭「细节规划与具体实施」，触发词规则暂不生效。重新开启后将自动恢复。",
   "gotoRouting": "前往路由与额度 →",
   "errCustomCannotBindDsh": "自定义渠道不可绑定内置 DeepSeek Harness CLI",
-  "agyChannelInfoHint": "Antigravity 渠道使用本机官方 agy CLI 登录态与订阅额度，仅支持官方 CLI 执行（不开放 API Key 输入）；因官方合规限制，仅可在开启「细节规划与具体实施」时作为子任务调用，不会出现在直连故障转移队列中。如需使用 Google AI Studio 的 Gemini API Key（含 Google AI Pro / Ultra 月度赠金，直连与协同模式均可使用），请前往「渠道与模型」点击 + 添加「Gemini (Google AI Studio)」渠道。"
+  "agyChannelInfoHint": "• 订阅额度：Antigravity 复用本机 agy CLI 登录态，不支持填 API Key\n• 使用范围：因合规限制，仅用于「细节规划与具体实施」，不进直连队列\n• API Key：在「渠道与模型」点 + 添加「Gemini (Google AI Studio)」（支持 Pro/Ultra 赠金，直连可用）"
 }

@@ -5,7 +5,7 @@
   "updaterSummary": "Versio et renovatio",
   "updaterApply": "Renovationes quaere",
   "updaterManualHint": "Hoc mandatum in terminali exsequere ad renovandum:",
-  "timeoutHint": "CLI fluentes (Pi / Codex / Antigravity / Claude / OpenCode / DeepSeek Harness) hoc tempore otii utuntur et dum scribunt prorogantur (usque ad 2× consilio / 3× exsecutioni, max 1800s).",
+  "timeoutHint": "• Tempus otii: CLI fluens tempus sine exitu numerat et dum operatur extendit\n• Limes: usque ad 2× pro consilio, 3× pro exsecutione (max 1800s)",
   "triggerModeKeywordsHint": "Tantum incipit cum verbum excitans infra adest; sermones ordinarii in Pi manent.",
   "errBuiltinProviderProtected": "Canalis Pi insitus deleri non potest",
   "errAgyBuiltinSingle": "Pi iam insitus est nec iterum addi potest",

@@ -168,10 +168,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.3.1.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.3.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.3.1.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.3.2.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -191,7 +191,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.1.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.2.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -230,7 +230,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.3.1.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.3.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 ### For Pi Coding Agent
 
@@ -256,7 +256,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-Alternatively, download `pi-model-scheduler-3.3.1.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+Alternatively, download `pi-model-scheduler-3.3.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
 
 <!-- GITHUB-ONLY-END -->
 ## Quick Start

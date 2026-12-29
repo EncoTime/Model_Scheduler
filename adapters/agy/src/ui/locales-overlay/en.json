@@ -8,7 +8,7 @@
   "updaterSucceededHint": "The new version is installed. Close and reopen the console panel to load the updated UI; if background features changed, restart the plugin once in Plugins.",
   "updaterReloadNow": "Refresh Status",
   "updaterLater": "Got it",
-  "timeoutHint": "Streaming CLIs (Antigravity / Claude / OpenCode / Codex / DeepSeek Harness) use this as an idle timeout and extend while active (up to 2× for planning / 3× for implementation, capped at 1800s).",
+  "timeoutHint": "• Idle timer: Streaming CLIs count idle time without output and extend while active\n• Auto cap: Up to 2× for Plan, 3× for Implement (max 1800s)",
   "triggerModeKeywordsHint": "Only uses Model Scheduler when your message includes an enabled trigger phrase below; regular chats stay on Antigravity's native flow.",
   "updaterMarketplaceNotice": "Installed via Antigravity Marketplace ({source}). Updates are managed automatically by Antigravity (Plugins → Installed); GitHub self-overwrite is disabled.",
   "errUpdaterBackupFailed": "Failed to back up the current plugin directory; update aborted",

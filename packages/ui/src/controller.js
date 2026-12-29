@@ -3208,6 +3208,39 @@ const GRIP_ICON_SVG = `<svg width="14" height="16" viewBox="0 0 14 16" fill="cur
 
 const INFO_TIP_ICON_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 2.2v4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="9.2" r="0.95" fill="currentColor"/></svg>`;
 
+function formatInfoTipBodyHtml(cleanText) {
+  const lines = String(cleanText ?? '')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const parts = [];
+  let bullets = [];
+  const flushBullets = () => {
+    if (!bullets.length) return;
+    parts.push(`<ul class="info-tip-list">${bullets.join('')}</ul>`);
+    bullets = [];
+  };
+  for (const line of lines) {
+    const bulletMatch = /^•\s+(.+)$/u.exec(line);
+    if (bulletMatch) {
+      const item = bulletMatch[1];
+      const leadMatch = /^([^:：\n]{1,28})([:：]\s*)(.+)$/u.exec(item);
+      if (leadMatch && !leadMatch[1].toLowerCase().includes('http')) {
+        bullets.push(
+          `<li><strong class="info-tip-lead">${esc(leadMatch[1])}${esc(leadMatch[2])}</strong>${esc(leadMatch[3])}</li>`,
+        );
+      } else {
+        bullets.push(`<li>${esc(item)}</li>`);
+      }
+      continue;
+    }
+    flushBullets();
+    parts.push(`<p class="info-tip-line">${esc(line)}</p>`);
+  }
+  flushBullets();
+  return parts.join('');
+}
+
 function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
   const cleanText = String(text ?? '').trim();
   if (!cleanText) return '';
@@ -3244,7 +3277,7 @@ function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
           aria-label="${esc(tr('infoTipClose'))}"
         >×</button>
       </div>
-      <p class="info-tip-popover-body"${bodyId ? ` ${idAttrs(bodyId)}` : ''}>${esc(cleanText)}</p>
+      <div class="info-tip-popover-body"${bodyId ? ` ${idAttrs(bodyId)}` : ''}>${formatInfoTipBodyHtml(cleanText)}</div>
     </div>
   </span>`;
 }

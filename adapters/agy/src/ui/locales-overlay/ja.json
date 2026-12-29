@@ -8,7 +8,7 @@
   "updaterSucceededHint": "新バージョンを保存しました。コンソールパネルを閉じて開き直すと最新画面が読み込まれます。バックグラウンド機能が変わった場合は Plugins で一度再起動してください。",
   "updaterReloadNow": "状態を更新",
   "updaterLater": "了解",
-  "timeoutHint": "ストリーミング CLI（Antigravity / Claude / OpenCode / Codex / DeepSeek Harness）では無出力アイドル時間として適用され、出力中は自動延長されます（計画 最大 2× / 実装 最大 3×、上限 1800 秒）。",
+  "timeoutHint": "• 計測方式：ストリーミング CLI は無出力時間で計測し、出力中は自動延長\n• 自動上限：計画は最大 2×、実装は最大 3×（上限 1800s）",
   "triggerModeKeywordsHint": "メッセージに下の有効なトリガー語が含まれるときだけ Model Scheduler を使います。普段の会話は Antigravity 標準の応答のままです。",
   "updaterMarketplaceNotice": "公式 Antigravity Marketplace（{source}）からインストールされています。更新は Antigravity（Plugins → Installed）で自動管理されるため、GitHub 上書き更新は無効化されています。",
   "errUpdaterBackupFailed": "現在のプラグインディレクトリのバックアップに失敗したため更新を中止しました",

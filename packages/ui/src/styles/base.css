@@ -2915,7 +2915,7 @@ from {
 .ms-root .info-tip-popover {
   box-sizing: border-box;
   inline-size: max-content;
-  max-inline-size: min(320px, calc(100vw - 24px));
+  max-inline-size: min(340px, calc(100vw - 24px));
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: var(--hairline) solid var(--border-2);
@@ -2964,7 +2964,7 @@ from {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .ms-root .info-tip-popover-title {
@@ -2998,12 +2998,45 @@ from {
 
 .ms-root .info-tip-popover-body {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--fg-2);
-  white-space: pre-line;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.ms-root .info-tip-line {
+  margin: 0;
+}
+
+.ms-root .info-tip-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-root .info-tip-list li {
+  position: relative;
+  padding-inline-start: 11px;
+}
+
+.ms-root .info-tip-list li::before {
+  content: '•';
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--fg-3);
+  font-weight: 600;
+}
+
+.ms-root .info-tip-lead {
+  color: var(--fg-1);
+  font-weight: 600;
 }
 
 @media (hover: hover) {

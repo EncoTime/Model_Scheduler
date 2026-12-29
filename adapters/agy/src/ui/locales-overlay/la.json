@@ -8,7 +8,7 @@
   "updaterSucceededHint": "Nova versio servata est. Claude et denuo aperi tabulam ut facies nova oneretur; si munera postica mutata sunt, supplementum semel in Plugins renascere.",
   "updaterReloadNow": "Statum renova",
   "updaterLater": "Intellexi",
-  "timeoutHint": "CLI fluentia (Antigravity / Claude / OpenCode / Codex / DeepSeek Harness) hoc pro mora otii utuntur et dum agunt prorogantur (usque ad 2× in consilio / 3× in exsecutione, max. 1800s).",
+  "timeoutHint": "• Tempus otii: CLI fluens tempus sine exitu numerat et dum operatur extendit\n• Limes: usque ad 2× pro consilio, 3× pro exsecutione (max 1800s)",
   "triggerModeKeywordsHint": "Model Scheduler tantum adhibetur cum nuntius verbum excitans infra activum continet; colloquia ordinaria in modo nativo Antigravity manent.",
   "updaterMarketplaceNotice": "Per Antigravity Marketplace ({source}) institutum. Renovationes ab Antigravity (Plugins → Installed) automatice administrantur; renovatio GitHub inhibita est.",
   "errUpdaterBackupFailed": "Copia subsidii directorii praesentis defecit; renovatio intermissa est",

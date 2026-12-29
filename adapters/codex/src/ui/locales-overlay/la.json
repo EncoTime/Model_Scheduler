@@ -5,7 +5,7 @@
   "updaterSummary": "Editio et renovatio",
   "updaterApply": "Quaere renovationes",
   "updaterManualHint": "Hanc iussionem in terminali exsequere ad renovandum:",
-  "timeoutHint": "CLI fluentes (Codex / Antigravity / Claude / OpenCode / DeepSeek Harness) hoc tempore otii utuntur et dum respondunt prorogantur (usque ad 2× ad consilium / 3× ad exsecutionem, summum 1800 s).",
+  "timeoutHint": "• Tempus otii: CLI fluens tempus sine exitu numerat et dum operatur extendit\n• Limes: usque ad 2× pro consilio, 3× pro exsecutione (max 1800s)",
   "triggerModeKeywordsHint": "Model Scheduler tantum incipit cum nuntius tuus phrasim infra activam continet; sermones cotidiani in cursu proprio Codex manent.",
   "errBuiltinProviderProtected": "Canalis insitus Codex deleri non potest",
   "errAgyBuiltinSingle": "Codex iam insitus est nec iterum addi potest",

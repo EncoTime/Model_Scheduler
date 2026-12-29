@@ -5,7 +5,7 @@
   "updaterSummary": "Version & Update Check",
   "updaterApply": "Check Updates",
   "updaterManualHint": "Run this command in your terminal to update:",
-  "timeoutHint": "Streaming CLIs (OpenCode / Antigravity / Claude / Codex / DeepSeek Harness) use this as an idle timeout and extend while active (up to 2× for planning / 3× for implementation, capped at 1800s).",
+  "timeoutHint": "• Idle timer: Streaming CLIs count idle time without output and extend while active\n• Auto cap: Up to 2× for Plan, 3× for Implement (max 1800s)",
   "triggerModeKeywordsHint": "Only uses Model Scheduler when your message includes an enabled trigger phrase below; regular chats stay on OpenCode's native flow.",
   "errBuiltinProviderProtected": "Built-in OpenCode Go provider cannot be deleted",
   "errAgyBuiltinSingle": "OpenCode Go is already built in and cannot be added again",
