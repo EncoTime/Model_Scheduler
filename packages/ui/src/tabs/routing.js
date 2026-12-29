@@ -593,6 +593,7 @@ export function createRoutingTab(ctx) {
     normalizeUiConcurrency,
     openExternalUrl,
     panelRoot,
+    platformProfile,
     populateAddSlotDatalist,
     providerDisplayName,
     render,
@@ -1256,12 +1257,14 @@ export function createRoutingTab(ctx) {
     }
 
     const topCardsHtml = routingExt?.renderTopCards ? routingExt.renderTopCards(extCtx) : '';
+    const isAgyHost = (platformProfile?.builtinProviderId || 'agy') === 'agy';
     const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
     const agyQuotaCard = showAgyQuotaCard ? `
       <section class="card">
         <div class="card-header">
           <div class="card-title-row">
             <h2 class="card-title">${esc(tr('agyQuotaTitle'))}</h2>
+            ${renderInfoTip({ id: 'agy-quota', title: tr('agyQuotaTitle'), text: tr('agyChannelInfoHint') })}
             ${creditOverageActive ? `<span class="badge badge-info">${esc(tr('agyCreditOverageActiveBadge'))}</span>` : ''}
             ${quotaTime ? `<span class="muted">${esc(quotaTime)}</span>` : ''}
           </div>
@@ -1712,17 +1715,15 @@ export function createRoutingTab(ctx) {
       </section>`
       : '';
 
+    const orderedQuotaCards = isAgyHost
+      ? `${agyQuotaCard}\n      ${opencodeQuotaCard}\n      ${providerQuotaCard}\n      ${colabQuotaCard}`
+      : `${opencodeQuotaCard}\n      ${providerQuotaCard}\n      ${agyQuotaCard}\n      ${colabQuotaCard}`;
+
     return `
       ${renderRunningLockBanner()}
       ${topCardsHtml}
 
-      ${agyQuotaCard}
-
-      ${opencodeQuotaCard}
-
-      ${providerQuotaCard}
-
-      ${colabQuotaCard}
+      ${orderedQuotaCards}
 
       ${beforeQueuesHtml}
 

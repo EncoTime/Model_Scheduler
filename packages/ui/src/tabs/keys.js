@@ -88,6 +88,7 @@ export function createKeysTab(ctx) {
                   <div class="slot-title">
                     <span>${esc(p.name)}</span>
                     <span class="badge ${installed ? 'badge-ok' : 'badge-warn'}">${esc(installed ? tr('readyInstalled') : tr('notInstalled'))}</span>
+                    ${p.cli === 'agy' ? renderInfoTip({ id: `keys-agy-info-${p.id}`, title: p.name, text: tr('agyChannelInfoHint') }) : ''}
                     ${extraBadges}
                   </div>
                   ${metaText ? `<div class="slot-meta">${esc(metaText)}</div>` : ''}

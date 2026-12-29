@@ -469,9 +469,11 @@ test('ModelSchedulerHostService exposes Layer 1 index, Layer 2 preset expansion,
   }
 });
 
-test('READMEs and multi-level GUIDE docs contain valid copy-paste JSON presets and zero internal jargon or local paths', async () => {
+test('READMEs, GUIDE docs, and standalone TEMPLATES docs contain valid presets, anchors, Codex budget fit, and zero jargon or local paths', async () => {
+  const { existsSync } = await import('node:fs');
   const guideFiles = ['docs/GUIDE.zh-CN.md', 'docs/GUIDE.md'];
-  const docFiles = ['README.zh-CN.md', 'README.md', ...guideFiles];
+  const templateFiles = ['docs/TEMPLATES.zh-CN.md', 'docs/TEMPLATES.md'];
+  const docFiles = ['README.zh-CN.md', 'README.md', ...guideFiles, ...templateFiles];
   const forbiddenPatterns = [
     /\bPreToolUse\b/u,
     /\bSessionStart\b/u,
@@ -495,23 +497,88 @@ test('READMEs and multi-level GUIDE docs contain valid copy-paste JSON presets a
     /\bapi\.fan\b/iu,
   ];
 
+  // GitHub GFM heading slugger (handles ASCII, Unicode/CJK, punctuation removal, and duplicate suffixes)
+  const extractHeadingSlugs = (markdown) => {
+    const slugs = new Set();
+    const counts = new Map();
+    const lines = String(markdown).split(/\r?\n/u);
+    let inFence = false;
+    for (const line of lines) {
+      if (/^```/u.test(line.trim())) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const m = /^#{1,6}\s+(.+?)\s*$/u.exec(line);
+      if (!m) continue;
+      const heading = m[1]
+        .replace(/<[^>]+>/gu, '')
+        .replace(/`([^`]+)`/gu, '$1')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s-]/gu, '')
+        .trim()
+        .replace(/\s/gu, '-');
+      if (!heading) continue;
+      const n = counts.get(heading) || 0;
+      counts.set(heading, n + 1);
+      slugs.add(n === 0 ? heading : `${heading}-${n}`);
+    }
+    return slugs;
+  };
+
+  const docContents = new Map();
+  const docSlugs = new Map();
   for (const rel of docFiles) {
     const content = await readFile(join(rootDir, rel), 'utf8');
+    docContents.set(rel, content);
+    docSlugs.set(rel, extractHeadingSlugs(content));
     for (const re of forbiddenPatterns) {
       assert.equal(re.test(content), false, `${rel} must not contain forbidden term matching ${re}`);
     }
   }
 
-  for (const rel of guideFiles) {
-    const content = await readFile(join(rootDir, rel), 'utf8');
+  for (const rel of [...guideFiles, ...templateFiles]) {
+    const content = docContents.get(rel);
     assert.match(content, /^## /mu, `${rel} must use level-2 headings`);
     assert.match(content, /^### /mu, `${rel} must use level-3 headings`);
     assert.match(content, /^#### /mu, `${rel} must use level-4 headings`);
+  }
 
+  // Verify every internal #anchor and relative .md link resolves to an existing file and heading slug
+  for (const rel of docFiles) {
+    const content = docContents.get(rel);
+    const mdLinks = [...content.matchAll(/\]\(([^)]+)\)/gu)].map((m) => m[1].trim());
+    const htmlLinks = [...content.matchAll(/href="([^"]+)"/gu)].map((m) => m[1].trim());
+    for (const rawTarget of [...mdLinks, ...htmlLinks]) {
+      if (!rawTarget || /^(?:https?:|mailto:)/iu.test(rawTarget)) continue;
+      const [pathPart, hashPart] = rawTarget.split('#');
+      if (!pathPart) {
+        if (hashPart) {
+          assert.ok(docSlugs.get(rel).has(hashPart), `${rel}: broken internal anchor #${hashPart}`);
+        }
+        continue;
+      }
+      if (!/\.md$/iu.test(pathPart)) continue;
+      const absTarget = resolve(dirname(join(rootDir, rel)), pathPart);
+      assert.ok(existsSync(absTarget), `${rel}: broken relative link ${rawTarget}`);
+      if (hashPart) {
+        const targetRel = absTarget.slice(rootDir.length + 1).replace(/\\/gu, '/');
+        const targetSlugs = docSlugs.has(targetRel)
+          ? docSlugs.get(targetRel)
+          : extractHeadingSlugs(await readFile(absTarget, 'utf8'));
+        assert.ok(targetSlugs.has(hashPart), `${rel}: broken heading anchor ${rawTarget}`);
+      }
+    }
+  }
+
+  for (const rel of templateFiles) {
+    const content = docContents.get(rel);
     const blocks = [...content.matchAll(/```json\r?\n([\s\S]*?)```/gu)].map((m) => m[1].trim());
-    let validatedScenario = 0;
-    let validatedColab = 0;
+    let starterPack = null;
+    const singlePresets = [];
+    let colabPresets = null;
     let validatedStage = 0;
+
     for (const raw of blocks) {
       let parsed;
       try {
@@ -521,28 +588,77 @@ test('READMEs and multi-level GUIDE docs contain valid copy-paste JSON presets a
       }
       if (parsed?.format === 'model-scheduler-scenario-presets-v1') {
         const res = parseScenarioPresetsImportJson(raw, { mode: 'replace', existing: [] });
-        assert.ok(res.totalCount >= 4, `${rel} scenario preset pack should contain >=4 presets`);
         validateScenarioPresetsList(res.presets);
-        validatedScenario++;
+        for (const p of res.presets) {
+          assert.equal(
+            p.compatibility.requiresPlanFileTools,
+            false,
+            `${rel}: preset "${p.id}" must keep requiresPlanFileTools=false for green out-of-the-box HTTP compatibility`,
+          );
+        }
+        if (res.totalCount === 6) {
+          assert.equal(starterPack, null, `${rel} must contain exactly one 6-preset starter pack`);
+          starterPack = res.presets;
+        } else if (res.totalCount === 1) {
+          singlePresets.push(raw);
+        } else {
+          assert.fail(`${rel}: unexpected scenario preset block count ${res.totalCount}`);
+        }
       } else if (parsed?.format === 'model-scheduler-stage-prompts-v1') {
         const res = parseStagePromptsImportJson(raw, { mode: 'replace' });
         assert.ok(res.updatedCount >= 1);
         validatedStage++;
       } else if (parsed?.format === 'model-scheduler-colab-presets-v1') {
-        const tmp = await mkdtemp(join(tmpdir(), 'ms-guide-colab-'));
+        const tmp = await mkdtemp(join(tmpdir(), 'ms-tpl-colab-'));
         try {
           const store = new SchedulerStore(tmp);
           await store.init();
           const res = await store.importColabPresets(raw, { mode: 'replace' });
           assert.equal(res.addedCount, 4, `${rel} Colab preset pack should import 4 presets`);
-          validatedColab++;
+          colabPresets = parsed.presets;
         } finally {
           await rm(tmp, { recursive: true, force: true });
         }
       }
     }
-    assert.equal(validatedScenario, 1, `${rel} must include 1 valid scenario presets JSON`);
-    assert.equal(validatedColab, 1, `${rel} must include 1 valid Colab presets JSON`);
+
+    assert.ok(starterPack && starterPack.length === 6, `${rel} must include the 6-preset Core Starter Pack`);
+    assert.equal(singlePresets.length, 10, `${rel} must include all 10 standalone single-preset JSON blocks`);
     assert.equal(validatedStage, 1, `${rel} must include 1 valid stage prompts JSON`);
+    assert.ok(colabPresets && colabPresets.length === 4, `${rel} must include 1 valid 4-tier Colab presets JSON`);
+
+    // Verify merging all 10 standalone presets into the 6-preset starter pack yields 10 conflict-free presets
+    let merged = [...starterPack];
+    for (const rawSingle of singlePresets) {
+      const mRes = parseScenarioPresetsImportJson(rawSingle, { mode: 'merge', existing: merged });
+      merged = mRes.presets;
+    }
+    assert.equal(merged.length, 10, `${rel}: merging all 10 standalone presets must yield exactly 10 unique presets`);
+    validateScenarioPresetsList(merged);
+
+    // Verify all 6 starter presets fit inside Codex SessionStart budget (2850 chars) with zero truncation
+    const hookCtx = buildSessionHookContext({
+      triggerMode: 'global',
+      triggers: [],
+      routing: {
+        scenarioPresets: starterPack,
+        stagePrompts: {
+          overall: { enabled: false, text: '' },
+          plan: { enabled: false, text: '' },
+          implement: { enabled: false, text: '' },
+        },
+      },
+      colabMonitor: {
+        enabled: true,
+        presets: colabPresets,
+      },
+    });
+    assert.ok(hookCtx.length <= 2850, `${rel}: Codex SessionStart hook context exceeded 2850 chars (${hookCtx.length})`);
+    const idxMatch = /<scenario_presets_index_[a-f0-9]+>\n([\s\S]*?)\n<\/scenario_presets_index_[a-f0-9]+>/u.exec(hookCtx);
+    assert.ok(idxMatch, `${rel}: expected scenario presets index XML block in Codex SessionStart hook context`);
+    assert.equal(idxMatch[1].includes('\n...'), false, `${rel}: starter pack index must NOT truncate in Codex hook context`);
+    for (const p of starterPack) {
+      assert.ok(idxMatch[1].includes(`id="${p.id}"`), `${rel}: starter preset "${p.id}" missing from Codex hook index`);
+    }
   }
 });

@@ -410,6 +410,7 @@ export function createProvidersTab(ctx) {
             <span class="badge ${current.kind === 'subscription' ? 'badge-info' : 'badge-ok'}">
               ${esc(current.kind === 'subscription' ? tr('badgeSubCli') : tr('badgePaygCli'))}
             </span>
+            ${current.cli === 'agy' ? renderInfoTip({ id: `prov-agy-info-${current.id}`, title: current.name, text: tr('agyChannelInfoHint') }) : ''}
             ${
               isPackyRestricted
                 ? `<span class="badge badge-warn">${esc(tr('packyStrictCliBadge'))}</span>

@@ -792,5 +792,6 @@
   "errScenarioMaxPresets": "シナリオプリセットは最大 12 件までです",
   "errScenarioDuplicateId": "同じ ID のプリセットがすでに存在します",
   "runPresetBadge": "プリセット: {name}",
-  "runPresetFallbackBadge": "自動フォールバック"
+  "runPresetFallbackBadge": "自動フォールバック",
+  "agyChannelInfoHint": "Antigravity チャネルはローカルの公式 agy CLI のログイン状態とサブスクリプション枠を使用し、公式 CLI 経由でのみ実行されます（ここでは API キーを入力できません）。Google AI Studio の Gemini API キー（Google AI Pro / Ultra の月間クレジットを含む）を使う場合は、「チャネルとモデル」で + を押し、「Gemini (Google AI Studio)」を追加してください。"
 }

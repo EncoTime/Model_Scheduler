@@ -1,6 +1,6 @@
 {
   "name": "model-scheduler",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "Model Scheduler — unified multi-model orchestrator for Google Antigravity, DeepSeek Harness, OpenCode, OpenAI Codex, and Pi Coding Agent with dynamic CLI/HTTP runners, quota-aware failover, custom triggers, and a multilingual visual console.",
   "license": "Apache-2.0",
   "author": "CoffeeOwl <CoffeeOwl@encotime.com>",

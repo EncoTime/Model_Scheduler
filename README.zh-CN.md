@@ -13,7 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="./docs/GUIDE.zh-CN.md"><strong>📖 功能与配置指引（全界面详解 · 标注截图 · 一键导入配置实例）</strong></a>
+  <a href="./docs/GUIDE.zh-CN.md"><strong>📖 功能与配置指引</strong></a>
+  &nbsp;·&nbsp;
+  <a href="./docs/TEMPLATES.zh-CN.md"><strong>🧩 预设与配置模板库</strong></a>
   &nbsp;·&nbsp;
   <a href="#安装">安装</a>
   &nbsp;·&nbsp;
@@ -54,7 +56,7 @@
    - **说口令或自动识别意图**：设置如 `debug`、`游戏开发`、`插件开发` 等关键词与适用说明，对话命中后只加载对应的那一套要求，其余预设不会占用注意力或额度。
    - **模型不符也会自动兜底**：每套预设可按需勾选偏好的模式或模型；如果导入的预设里写了你本机没配的模型，或者某个模型临时限流，运行时会自动平滑回退到你现有的全局队列继续完成任务，不会报错卡住。
    - **AI 帮你生成与一键校准**：点 **复制 AI 模板** 就能让 AI 根据你当前真实配置的模型生成可直接导入的配置；以后换代升级模型了，点 **AI 校准** 即可一键翻新。
-   - **想开箱即用？** 前往 [功能与配置指引 · 通用场景预设四件套](./docs/GUIDE.zh-CN.md#31-通用场景预设四件套最大化兼容任意模型配置) 一键复制导入即可体验。
+   - **想开箱即用？** 前往 [预设与配置模板库 · 6 套核心通用主包](./docs/TEMPLATES.zh-CN.md#21-一键导入6-套核心通用主包推荐) 一键复制导入即可体验。
 
 <p align="center">
   <img src="./docs/images/console-scenario-presets-zh.png" alt="场景预设与阶段提示词 — 多套预设按需加载与自动兼容检查" width="100%" />
@@ -163,10 +165,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.3.0.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.3.1.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.3.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.3.1.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -186,7 +188,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.1.tgz
 ```
 
 ### OpenCode
@@ -223,7 +225,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.3.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.3.1.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ### Pi Coding Agent
 
@@ -249,7 +251,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.3.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.3.1.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
 
 ## 快速上手
 
@@ -258,7 +260,7 @@ Windows（PowerShell）：
 3. 需要多模型协同开发时，在消息里带上 **`Model Scheduler`** 即可：
    > `用 Model Scheduler 开发：为当前项目增加 --version 参数并补齐单元测试`
 4. 如果不想每次都打触发词，可在「触发词」页签开启 **全局接管**——后续实质性编程任务会自动调度，简单问答和纯文档修改仍保持默认单模型。
-5. 想逐个按钮了解详细用法，或一键复制 **场景预设四件套 / MiniMax H3 四档生图视频配置** 直接导入体验，请查看完整图文教程：[📖 功能与配置指引](./docs/GUIDE.zh-CN.md)。
+5. 想逐个按钮了解详细用法，请看 [📖 功能与配置指引](./docs/GUIDE.zh-CN.md)；想一键复制 **6 套研发场景预设 / 专项扩展 / MiniMax H3 四档生图视频配置** 直接导入，请前往 [🧩 预设与配置模板库](./docs/TEMPLATES.zh-CN.md)。
 
 ## 隐私与合规
 

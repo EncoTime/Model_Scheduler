@@ -51,11 +51,12 @@
   "workflowBadgeOn": "Workflow On",
   "workflowBadgeOff": "Failover Only",
   "stageDirect": "Failover Queue",
-  "directQueueHint": "Uses the first model in order and automatically switches to the next if rate-limited, out of quota, or unavailable. Note: Due to official compliance boundaries, Antigravity is only available when Detail Planning & Implementation is enabled and is not shown in the direct failover queue.",
+  "directQueueHint": "Uses the first model in order and automatically switches to the next if rate-limited, out of quota, or unavailable. Note: Due to official compliance boundaries, Antigravity is only available when Detail Planning & Implementation is enabled and is not shown in the direct failover queue. To use a Google AI Studio API key (including monthly Google AI Pro / Ultra credits) in direct mode, open Channels & Models, click +, and add \"Gemini (Google AI Studio)\".",
   "directAgyUnsupportedBadge": "CLI-only, unsupported in Direct mode",
   "toastWorkflowEnabled": "Detail Planning & Implementation workflow enabled",
   "toastWorkflowDisabled": "Planning & Implementation disabled; Failover only",
   "triggersWorkflowDisabledNotice": "Detail Planning & Implementation is currently off, so trigger rules are inactive. Re-enable it to resume.",
   "gotoRouting": "Go to Routing →",
-  "errCustomCannotBindDsh": "Custom providers cannot bind the built-in DeepSeek Harness CLI"
+  "errCustomCannotBindDsh": "Custom providers cannot bind the built-in DeepSeek Harness CLI",
+  "agyChannelInfoHint": "The Antigravity channel uses your local official agy CLI sign-in and subscription quota and runs strictly through the official CLI (API key input is not supported here). Due to official compliance boundaries, it only runs as a sub-task when Detail Planning & Implementation is enabled and does not appear in the direct failover queue. To use a Google AI Studio Gemini API key (including monthly Google AI Pro / Ultra credits, supported in both direct and workflow modes), open Channels & Models, click +, and add \"Gemini (Google AI Studio)\"."
 }

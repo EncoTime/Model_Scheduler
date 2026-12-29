@@ -925,6 +925,8 @@ test('packaged plugin manifest and Overview README are pure English without dead
   assert.equal(readme.includes('./docs/images/'), false, 'packaged README must not have dead local ./docs/images/ link');
   assert.equal(readme.includes('./docs/GUIDE.md'), false, 'packaged README must not have dead local ./docs/GUIDE.md link');
   assert.equal(readme.includes('GUIDE.zh-CN.md'), false, 'packaged README must not have dead local GUIDE.zh-CN.md link');
+  assert.equal(readme.includes('./docs/TEMPLATES.md'), false, 'packaged README must not have dead local ./docs/TEMPLATES.md link');
+  assert.equal(readme.includes('TEMPLATES.zh-CN.md'), false, 'packaged README must not have dead local TEMPLATES.zh-CN.md link');
   assert.equal(existsSync(join(rootDir, 'dist', 'plugin', 'README.zh-CN.md')), false);
   assert.equal(existsSync(join(rootDir, 'dist', 'plugin', 'docs')), false);
 });

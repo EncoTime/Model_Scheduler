@@ -65,7 +65,7 @@ export const PROVIDER_TEMPLATES = deepFreeze([
   },
   {
     id: 'gemini',
-    name: 'Gemini',
+    name: 'Gemini (Google AI Studio)',
     group: 'G',
     kind: 'payg',
     cli: 'auto',
@@ -75,7 +75,7 @@ export const PROVIDER_TEMPLATES = deepFreeze([
       gemini: 'https://generativelanguage.googleapis.com',
     },
     wireApi: 'chat',
-    keywords: ['google', 'gemini'],
+    keywords: ['google', 'gemini', 'ai studio', 'aistudio', 'ultra'],
   },
   {
     id: 'huggingface',

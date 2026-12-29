@@ -792,5 +792,6 @@
   "errScenarioMaxPresets": "Поддерживается не более 12 пресетов",
   "errScenarioDuplicateId": "Пресет с таким ID уже существует",
   "runPresetBadge": "Пресет: {name}",
-  "runPresetFallbackBadge": "Автооткат"
+  "runPresetFallbackBadge": "Автооткат",
+  "agyChannelInfoHint": "Канал Antigravity использует локальный вход и квоту официального agy CLI и работает только через официальный CLI (ввод API-ключа здесь не поддерживается). Чтобы использовать ключ Gemini API из Google AI Studio (включая ежемесячные кредиты Google AI Pro / Ultra), откройте «Каналы и модели», нажмите + и добавьте «Gemini (Google AI Studio)»."
 }

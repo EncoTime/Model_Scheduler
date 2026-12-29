@@ -51,11 +51,12 @@
   "workflowBadgeOn": "Modus Collaborativus",
   "workflowBadgeOff": "Subsidium Tantum",
   "stageDirect": "Ordo Subsidii",
-  "directQueueHint": "Primum exemplar ordine vocat et ad proximum automatice transit si limitatum aut non promptum est. Nota: propter regulas obsequii officiales, Antigravity tantum adest cum Consilium & Exsecutio activum est nec in serie recta apparet.",
+  "directQueueHint": "Primum exemplar ordine vocat et ad proximum automatice transit si limitatum aut non promptum est. Nota: propter regulas obsequii officiales, Antigravity tantum adest cum Consilium & Exsecutio activum est nec in serie recta apparet. Si clavi Google AI Studio API (inclusis creditis menstruis Google AI Pro / Ultra) in modo recto uti vis, aperi Canales et Exemplaria, preme +, et adde \"Gemini (Google AI Studio)\".",
   "directAgyUnsupportedBadge": "CLI tantum (non directum)",
   "toastWorkflowEnabled": "Cursus operis activatus est",
   "toastWorkflowDisabled": "Consilium et exsecutio exstincta; subsidium tantum activum",
   "triggersWorkflowDisabledNotice": "Consilium et Exsecutio exstincta sunt; incitamenta nunc quiescent.",
   "gotoRouting": "Ad Iter →",
-  "errCustomCannotBindDsh": "Canales proprii CLI insito DeepSeek Harness coniungi non possunt"
+  "errCustomCannotBindDsh": "Canales proprii CLI insito DeepSeek Harness coniungi non possunt",
+  "agyChannelInfoHint": "Canalis Antigravity statu inscriptionis et mensura subscripta officialis agy CLI localis utitur neque clavem API hic accipit; propter regulas obsequii officiales tantum ut sub-munus vocatur cum Consilium et Exsecutio activa sunt nec in serie recta apparet. Si clavi Gemini API ex Google AI Studio (inclusis creditis menstruis Google AI Pro / Ultra, tam in modo recto quam collaborativo apta) uti vis, aperi Canales et Exemplaria, preme +, et adde \"Gemini (Google AI Studio)\"."
 }

@@ -792,5 +792,6 @@
   "errScenarioMaxPresets": "Ad summum 12 praescripta licent",
   "errScenarioDuplicateId": "Praescriptum cum hoc ID iam exstat",
   "runPresetBadge": "Praescriptum: {name}",
-  "runPresetFallbackBadge": "Reditus adhibitus"
+  "runPresetFallbackBadge": "Reditus adhibitus",
+  "agyChannelInfoHint": "Canalis Antigravity statu inscriptionis et mensura subscripta officialis agy CLI localis utitur neque clavem API hic accipit. Si clavi Gemini API ex Google AI Studio (inclusis creditis menstruis Google AI Pro / Ultra) uti vis, aperi Canales et Exemplaria, preme +, et adde \"Gemini (Google AI Studio)\"."
 }

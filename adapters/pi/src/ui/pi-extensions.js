@@ -2,7 +2,7 @@
  * Pi Coding Agent platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.3.0';
+export const FALLBACK_VERSION = '3.3.1';
 
 export const PI_PLATFORM_PROFILE = Object.freeze({
   id: 'pi',
@@ -38,7 +38,8 @@ export function createPiExtensions(api) {
     routing: {
       isAgyQuotaVisible(data) {
         const agyProv = data?.config?.providers?.agy;
-        return Boolean(agyProv && agyProv.enabled !== false);
+        if (agyProv) return agyProv.enabled !== false;
+        return Boolean(data?.clis?.agy?.installed);
       },
     },
 

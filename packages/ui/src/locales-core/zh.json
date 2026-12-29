@@ -792,5 +792,6 @@
   "errScenarioMaxPresets": "最多支持 12 套场景预设",
   "errScenarioDuplicateId": "已存在相同 ID 的场景预设，请更换 ID",
   "runPresetBadge": "预设: {name}",
-  "runPresetFallbackBadge": "已自动降级"
+  "runPresetFallbackBadge": "已自动降级",
+  "agyChannelInfoHint": "Antigravity 渠道使用本机官方 agy CLI 登录态与订阅额度，仅支持官方 CLI 执行（不开放 API Key 输入）。如需使用 Google AI Studio 的 Gemini API Key（含 Google AI Pro / Ultra 月度赠金），请前往「渠道与模型」点击 + 添加「Gemini (Google AI Studio)」渠道。"
 }

@@ -53,6 +53,7 @@ test('no tab or extension nests renderInfoTip inside a <label> element', async (
     join(rootDir, 'adapters', 'dsh', 'src', 'client', 'dsh-extensions.js'),
     join(rootDir, 'adapters', 'opencode', 'src', 'ui', 'opencode-extensions.js'),
     join(rootDir, 'adapters', 'codex', 'src', 'ui', 'codex-extensions.js'),
+    join(rootDir, 'adapters', 'pi', 'src', 'ui', 'pi-extensions.js'),
   ];
 
   for (const filePath of [...tabFiles, ...extFiles]) {
@@ -73,5 +74,30 @@ test('providers tab shows quotaGroupOverride gray ! tip strictly inside current.
   assert.match(
     src,
     /current\.cli === 'agy'\s*\?\s*`<div class="field">[\s\S]*?<label for="\$\{domId\("prov-quota-group"\)\}">\$\{esc\(tr\('quotaGroupOverride'\)\)\}<\/label>[\s\S]*?renderInfoTip\(\{\s*id:\s*'prov-quota-group',\s*title:\s*tr\('quotaGroupOverride'\),\s*text:\s*tr\('quotaGroupHint'\)\s*\}\)/u,
+  );
+});
+
+test('Antigravity channel surfaces render gray ! info-tip and non-AGY hosts place AGY quota card above Colab', async () => {
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+  assert.match(routingSrc, /const isAgyHost = \(platformProfile\?\.builtinProviderId \|\| 'agy'\) === 'agy';/u);
+  assert.match(
+    routingSrc,
+    /renderInfoTip\(\{\s*id:\s*'agy-quota',\s*title:\s*tr\('agyQuotaTitle'\),\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)/u,
+  );
+  assert.match(
+    routingSrc,
+    /const orderedQuotaCards = isAgyHost\s*\?\s*`\$\{agyQuotaCard\}\\n\s*\$\{opencodeQuotaCard\}\\n\s*\$\{providerQuotaCard\}\\n\s*\$\{colabQuotaCard\}`\s*:\s*`\$\{opencodeQuotaCard\}\\n\s*\$\{providerQuotaCard\}\\n\s*\$\{agyQuotaCard\}\\n\s*\$\{colabQuotaCard\}`;/u,
+  );
+
+  const providersSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'providers.js'), 'utf8');
+  assert.match(
+    providersSrc,
+    /current\.cli === 'agy'\s*\?\s*renderInfoTip\(\{\s*id:\s*`prov-agy-info-\$\{current\.id\}`,\s*title:\s*current\.name,\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)\s*:\s*''/u,
+  );
+
+  const keysSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'keys.js'), 'utf8');
+  assert.match(
+    keysSrc,
+    /p\.cli === 'agy'\s*\?\s*renderInfoTip\(\{\s*id:\s*`keys-agy-info-\$\{p\.id\}`,\s*title:\s*p\.name,\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)\s*:\s*''/u,
   );
 });

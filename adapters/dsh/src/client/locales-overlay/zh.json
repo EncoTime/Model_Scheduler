@@ -51,11 +51,12 @@
   "workflowBadgeOn": "多模型协同",
   "workflowBadgeOff": "仅故障转移",
   "stageDirect": "故障转移队列",
-  "directQueueHint": "按顺序优先调用首个模型，遇到限流、额度不足或不可用时自动切换下一个。注意：Antigravity 因官方合规限制仅支持在开启「细节规划与具体实施」时使用，直连故障转移队列不显示该渠道。",
+  "directQueueHint": "按顺序优先调用首个模型，遇到限流、额度不足或不可用时自动切换下一个。注意：Antigravity 因官方合规限制仅支持在开启「细节规划与具体实施」时使用，直连故障转移队列不显示该渠道。如需在直连模式使用 Google AI Studio API Key（含 Google AI Pro / Ultra 月度赠金），请前往「渠道与模型」点击 + 添加「Gemini (Google AI Studio)」。",
   "directAgyUnsupportedBadge": "CLI 专属，直连模式不支持",
   "toastWorkflowEnabled": "已开启细节规划与具体实施工作流",
   "toastWorkflowDisabled": "已关闭细节规划与具体实施，仅启用故障转移",
   "triggersWorkflowDisabledNotice": "当前已关闭「细节规划与具体实施」，触发词规则暂不生效。重新开启后将自动恢复。",
   "gotoRouting": "前往路由与额度 →",
-  "errCustomCannotBindDsh": "自定义渠道不可绑定内置 DeepSeek Harness CLI"
+  "errCustomCannotBindDsh": "自定义渠道不可绑定内置 DeepSeek Harness CLI",
+  "agyChannelInfoHint": "Antigravity 渠道使用本机官方 agy CLI 登录态与订阅额度，仅支持官方 CLI 执行（不开放 API Key 输入）；因官方合规限制，仅可在开启「细节规划与具体实施」时作为子任务调用，不会出现在直连故障转移队列中。如需使用 Google AI Studio 的 Gemini API Key（含 Google AI Pro / Ultra 月度赠金，直连与协同模式均可使用），请前往「渠道与模型」点击 + 添加「Gemini (Google AI Studio)」渠道。"
 }

@@ -1,7 +1,7 @@
 # Model Scheduler 功能与配置指引
 
 <p align="center">
-  <a href="../README.zh-CN.md">← 返回项目主页</a> · <strong>简体中文</strong> · <a href="./GUIDE.md">English</a>
+  <a href="../README.zh-CN.md">← 返回项目主页</a> · <strong>简体中文</strong> · <a href="./GUIDE.md">English</a> · <a href="./TEMPLATES.zh-CN.md">🧩 预设与配置模板库</a>
 </p>
 
 > 本指引面向所有使用者，用直观、无门槛的语言逐页说明 **Model Scheduler** 的界面布局、按钮作用、输入框格式以及开箱即用的 JSON 配置实例。无论你是刚安装好插件，还是想定制一套专属的多模型协同流程，都可以按下方目录快速查阅。
@@ -23,8 +23,8 @@
   - [2.7 配置备份（无密钥跨设备安全迁移）](#27-配置备份无密钥跨设备安全迁移)
   - [2.8 追踪与诊断（执行回放、日志与在线更新）](#28-追踪与诊断执行回放日志与在线更新)
   - [2.9 语言 / Language（界面语言与自动跟随）](#29-语言--language界面语言与自动跟随)
-- [三、开箱即用 JSON 配置实例库（一键复制直接导入）](#三开箱即用-json-配置实例库一键复制直接导入)
-  - [3.1 通用场景预设四件套（最大化兼容任意模型配置）](#31-通用场景预设四件套最大化兼容任意模型配置)
+- [三、开箱即用 JSON 配置实例库（模板库导航）](#三开箱即用-json-配置实例库模板库导航)
+  - [3.1 通用研发场景预设（6 套核心主包 + 4 套按需扩展）](#31-通用研发场景预设6-套核心主包--4-套按需扩展)
   - [3.2 Google Colab 四档生图与视频快捷配置组（MiniMax H3 L1–L4）](#32-google-colab-四档生图与视频快捷配置组minimax-h3-l1l4)
   - [3.3 默认通用阶段提示词轻量实例](#33-默认通用阶段提示词轻量实例)
 - [四、导入导出、AI 辅助定制与快速体验实操教程](#四导入导出ai-辅助定制与快速体验实操教程)
@@ -44,8 +44,8 @@
 
 1. **打开控制台**：在 Antigravity 桌面端左侧栏进入 **Plugins → Model Scheduler**（或在 DeepSeek Harness 左侧导航栏 / 会话右侧栏打开，或 OpenCode 中输入 `/ms`），也可以直接在聊天里说 `打开 Model Scheduler 控制台`。
 2. **接入 1–2 个渠道与密钥**：前往 **「渠道与模型」** 添加你的常用服务商，再去 **「密钥管理」** 填入 API Key（添加后会自动帮你查询余额并拉取可用模型）；如果你已安装并登录官方编程 CLI（如 Antigravity、Codex、OpenCode、DeepSeek），可以直接复用内置额度，无需重复填写密钥。
-3. **排好两个队列并一键导入预设**：回到 **「路由与额度」** 调整「细节规划」和「具体实施」的模型顺序，然后直接复制本指引 [第三章的通用场景预设 JSON](#31-通用场景预设四件套最大化兼容任意模型配置) 导入体验。
-4. **发一句话验证效果**：在聊天中输入 `用 Model Scheduler 排查一下这个项目的报错原因并修复`，观察它如何自动匹配「Debug 排障」场景并分步骤完成任务。
+3. **排好两个队列并一键导入预设**：回到 **「路由与额度」** 调整「细节规划」和「具体实施」的模型顺序，然后直接打开 [预设与配置模板库 · 6 套核心通用主包](./TEMPLATES.zh-CN.md#21-一键导入6-套核心通用主包推荐) 复制导入体验。
+4. **发一句话验证效果**：在聊天中输入 `用 Model Scheduler 排查报错：看看这个项目为什么启动失败并修复`，观察它如何自动匹配「系统排障与根因修复」场景并分步骤完成任务。
 
 ### 1.2 顶部全局状态栏与通用交互控件
 
@@ -379,308 +379,48 @@
 
 ---
 
-## 三、开箱即用 JSON 配置实例库（一键复制直接导入）
+## 三、开箱即用 JSON 配置实例库（模板库导航）
 
-> 下方所有实例都已通过插件真实导入校验器验证，**不含任何密钥或私人信息**，复制整段 JSON 直接粘贴即可导入体验。
+> 为了保持本指引清爽易查，所有完整可复制的 JSON 模板已统一独立维护在 **[🧩 Model Scheduler 开箱即用预设与配置模板库](./TEMPLATES.zh-CN.md)**。点击下方对应链接即可直达该模板小节复制导入——全部经过真实导入校验器测试，**零密钥、零模型绑定、开箱即用**。
 
-### 3.1 通用场景预设四件套（最大化兼容任意模型配置）
+### 3.1 通用研发场景预设（6 套核心主包 + 4 套按需扩展）
 
-#### 3.1.1 四套预设适用场景与免改兼容说明
+#### 3.1.1 核心通用主包（推荐一键导入）
 
-| 预设名称 | 触发方式 | 触发关键词（可直接这样说） | 默认路由偏好 | 为什么最大化兼容？ |
-| :--- | :--- | :--- | :--- | :--- |
-| **Debug 排障** | 关键词+意图 | `debug`, `排查报错`, `修复bug` | 规划继承全局 / 实施顺序稳妥 | 不绑定特定厂商或模型 ID，无论你配了哪家服务商都能直接开箱生效，不会出现模型不符提醒。 |
-| **游戏功能开发** | 关键词+意图 | `游戏开发`, `玩法设计`, `游戏功能` | 继承全局 | 后续如果你想让某款强推理模型优先参与设计，只需点「编辑」勾选即可。 |
-| **插件功能开发** | 关键词+意图 | `插件开发`, `扩展功能`, `开发插件` | 继承全局 | 强调兼容性、边界校验与多语言同步，适合各类桌面/编辑器/浏览器插件开发。 |
-| **代码重构与优化** | 关键词+意图 | `重构代码`, `性能优化`, `清理架构` | 继承全局 | 强调保持外部行为不变、分步验证与前后对比。 |
+一键复制 **[2.1 6 套核心通用主包](./TEMPLATES.zh-CN.md#21-一键导入6-套核心通用主包推荐)**（预留 6 个自定义槽位，跨平台无截断），或点按单套直达链接以「合并」模式按需添加：
 
-#### 3.1.2 完整可导入 JSON
+| 顺序 | 预设名称 | 触发关键词 | 单套复制直达 |
+| :--- | :--- | :--- | :--- |
+| `#1` | 安全、条款合规与风控审计 | `合规审查` / `风控审计` / `防封号检查` | [前往复制 →](./TEMPLATES.zh-CN.md#221-安全条款合规与风控审计) |
+| `#2` | 代码深审与沙盒收敛修复 | `代码深审` / `迭代修复` / `收敛清查` | [前往复制 →](./TEMPLATES.zh-CN.md#222-代码深审与沙盒收敛修复) |
+| `#3` | 系统排障与根因修复 | `debug` / `排查报错` / `根因修复` | [前往复制 →](./TEMPLATES.zh-CN.md#223-系统排障与根因修复) |
+| `#4` | 安全重构与性能优化 | `安全重构` / `性能优化` / `清理架构` | [前往复制 →](./TEMPLATES.zh-CN.md#224-安全重构与性能优化) |
+| `#5` | 新功能设计与稳健开发 | `新功能开发` / `功能立项` / `特性设计` | [前往复制 →](./TEMPLATES.zh-CN.md#225-新功能设计与稳健开发) |
+| `#6` | 界面文案、多语言与文档同步 | `界面文案优化` / `多语言本地化` / `同步说明文档` | [前往复制 →](./TEMPLATES.zh-CN.md#226-界面文案多语言与文档同步) |
 
-导入位置：**「路由与额度」 → 展开「场景预设与阶段提示词」 → 「导入 JSON」**
+#### 3.1.2 专项领域扩展包（合并模式随用随加）
 
-```json
-{
-  "format": "model-scheduler-scenario-presets-v1",
-  "presets": [
-    {
-      "id": "debug-bugfix",
-      "name": "Debug 排障",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["debug", "排查报错", "修复bug"],
-      "whenToUse": "定位并修复报错、异常崩溃、回归缺陷或偶现问题",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "serial",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- 先收集复现步骤、完整报错信息与相关日志，整理关键背景后再进入细节规划。\n- 涉及第三方库或接口行为时，先查阅官方文档核实已知变更与限制。"
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- 按可能性列出根因假设、验证路径、最小修复位置与潜在回归风险。\n- 未能直接核实的细节统一标注 [UNVERIFIED]，严禁凭空猜测。"
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- 先确认问题边界，再做最小改动修复，避免顺手重构无关代码。\n- 完成后运行针对性验证或测试，如实汇报执行命令与输出结果。"
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "game-feature-dev",
-      "name": "游戏功能开发",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["游戏开发", "玩法设计", "游戏功能"],
-      "whenToUse": "开发游戏玩法、战斗数值、关卡交互、状态机或画面反馈功能",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- 先明确核心玩法循环、操作手感、性能预算与当前引擎版本限制。\n- 确认涉及的资源目录、配置表或场景结构后再进入细节规划。"
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- 拆解状态流转、数据结构、输入响应、资源清理及边界碰撞处理。\n- 标出可能影响帧率或存档兼容性的关键风险点。"
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- 避免在每帧高频循环中反复创建临时对象，保持逻辑与表现层清晰解耦。\n- 完成后验证核心交互链路与边界数值，汇报实测结果。"
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "plugin-ext-dev",
-      "name": "插件功能开发",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["插件开发", "扩展功能", "开发插件"],
-      "whenToUse": "开发或维护桌面插件、编辑器扩展、配置导入导出与多语言界面",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- 先查阅目标平台的官方扩展规范与权限要求，确认界面与兼容性约束。\n- 明确配置是否需要迁移、多语言文案范围及测试验证方式。"
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- 逐项列出配置校验、空态/错误态提示、多语言词条与跨平台兼容边界。\n- 确保新功能不影响现有配置安全与打包流程。"
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- 同步补齐相关文案与针对性测试，不引入多余依赖或写死本机路径。\n- 完成后执行构建与校验，汇报具体改动文件和通过情况。"
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "arch-refactor",
-      "name": "代码重构与优化",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["重构代码", "性能优化", "清理架构"],
-      "whenToUse": "在不改变外部功能的前提下优化代码结构、拆分模块或提升运行性能",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- 先明确本次重构目标与不能改变的对外行为边界，尽量分阶段小步推进。\n- 若涉及性能优化，先收集当前基准耗时或瓶颈证据。"
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- 列出影响调用方范围、模块拆分边界、可回滚的实施顺序与回归校验项。\n- 拒绝与当前目标无关的风格大改。"
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- 保持现有对外接口与行为一致，按步骤拆分修改并运行相关测试对比前后结果。\n- 明确汇报精简或提速的实际测量数据。"
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    }
-  ]
-}
-```
+| 专项场景 | 触发关键词 | 单套复制直达 |
+| :--- | :--- | :--- |
+| 边界测试与防回归加固 | `补齐测试` / `边界用例` / `回归加固` | [前往复制 →](./TEMPLATES.zh-CN.md#231-边界测试与防回归加固) |
+| 接口契约与数据平滑迁移 | `接口升级` / `数据迁移` / `兼容旧配置` | [前往复制 →](./TEMPLATES.zh-CN.md#232-接口契约与数据平滑迁移) |
+| 跨平台插件与扩展开发 | `插件开发` / `扩展模块` / `开发插件` | [前往复制 →](./TEMPLATES.zh-CN.md#233-跨平台插件与扩展开发) |
+| 游戏系统与实时交互开发 | `游戏开发` / `玩法设计` / `实时交互系统` | [前往复制 →](./TEMPLATES.zh-CN.md#234-游戏系统与实时交互开发) |
 
 ### 3.2 Google Colab 四档生图与视频快捷配置组（MiniMax H3 L1–L4）
 
-#### 3.2.1 四档硬件分工与触发口令表
+| 档位 | 配置组名称 | 触发口令 | 首选显卡 → 自动退级链 |
+| :--- | :--- | :--- | :--- |
+| **L1** | MiniMax H3 图片快出（L1 草稿） | `用h3快速生图` / `跑h3草稿图` | `L4` → `T4 High-RAM` → `T4` |
+| **L2** | MiniMax H3 图片精修（L2 高清） | `用h3高清生图` / `跑h3精修图` | `A100` → `G4` → `L4` |
+| **L3** | MiniMax H3 视频预览（L3 分镜） | `用h3视频预览` / `跑h3分镜视频` | `A100 High-RAM` → `A100` → `G4` |
+| **L4** | MiniMax H3 视频成片（L4 旗舰） | `用h3高清视频` / `跑h3成片视频` | `H100` → `A100 High-RAM` → `A100` → `L4` |
 
-| 档位 | 配置组名称 | 触发口令 | 首选显卡 | 高峰自动退级顺序 | 适用场景 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **L1** | MiniMax H3 图片快出（L1 草稿） | `用h3快速生图` / `跑h3草稿图` | `L4` | `T4 High-RAM` → `T4` | 快速出草稿、试提示词与构图，省积分。 |
-| **L2** | MiniMax H3 图片精修（L2 高清） | `用h3高清生图` / `跑h3精修图` | `A100` | `G4` → `L4` | 高分辨率精修出图与细节增强。 |
-| **L3** | MiniMax H3 视频预览（L3 分镜） | `用h3视频预览` / `跑h3分镜视频` | `A100 High-RAM` | `A100` → `G4` | 低成本验证镜头运动与分镜节奏。 |
-| **L4** | MiniMax H3 视频成片（L4 旗舰） | `用h3高清视频` / `跑h3成片视频` | `H100` | `A100 High-RAM` → `A100` → `L4` | 旗舰画质最终视频成片渲染，自动直传云盘。 |
-
-#### 3.2.2 完整可导入 JSON
-
-导入位置：**「Colab」 → 「快捷配置组」 → 「导入 JSON」**（需先在「CLI 环境」开启 Colab 页签）
-
-```json
-{
-  "format": "model-scheduler-colab-presets-v1",
-  "presets": [
-    {
-      "id": "preset-h3-img-draft",
-      "name": "MiniMax H3 图片快出（L1 草稿）",
-      "enabled": true,
-      "keywords": ["用h3快速生图", "跑h3草稿图", "use minimax-h3 img-draft"],
-      "accelerator": "L4",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "T4", "highMem": true },
-        { "accelerator": "T4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-img-draft",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-img-draft",
-      "taskPrompt": "用于快速出草稿看构图，输出保存至 /content/outputs/，每轮完成后自动上传至 Google Drive。"
-    },
-    {
-      "id": "preset-h3-img-pro",
-      "name": "MiniMax H3 图片精修（L2 高清）",
-      "enabled": true,
-      "keywords": ["用h3高清生图", "跑h3精修图", "use minimax-h3 img-pro"],
-      "accelerator": "A100",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "G4", "highMem": false },
-        { "accelerator": "L4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-img-pro",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-img-pro",
-      "taskPrompt": "用于高清图片精修输出，输出保存至 /content/outputs/，每轮完成后自动上传至 Google Drive。"
-    },
-    {
-      "id": "preset-h3-vid-preview",
-      "name": "MiniMax H3 视频预览（L3 分镜）",
-      "enabled": true,
-      "keywords": ["用h3视频预览", "跑h3分镜视频", "use minimax-h3 vid-preview"],
-      "accelerator": "A100",
-      "highMem": true,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "A100", "highMem": false },
-        { "accelerator": "G4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-vid-preview",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-vid-preview",
-      "taskPrompt": "用于视频分镜快速预览，输出保存至 /content/outputs/，每轮完成后自动上传至 Google Drive。"
-    },
-    {
-      "id": "preset-h3-vid-master",
-      "name": "MiniMax H3 视频成片（L4 旗舰）",
-      "enabled": true,
-      "keywords": ["用h3高清视频", "跑h3成片视频", "use minimax-h3 vid-master"],
-      "accelerator": "H100",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "A100", "highMem": true },
-        { "accelerator": "A100", "highMem": false },
-        { "accelerator": "L4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-vid-master",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-vid-master",
-      "taskPrompt": "用于旗舰级高清视频成片渲染，输出保存至 /content/outputs/，每轮完成后自动上传至 Google Drive。"
-    }
-  ]
-}
-```
+→ [前往模板库复制 Colab 四档快捷配置组 JSON](./TEMPLATES.zh-CN.md#42-完整可导入-json)
 
 ### 3.3 默认通用阶段提示词轻量实例
 
-#### 3.3.1 适用时机说明
-
-如果你希望**即便没有命中任何场景预设**，日常编程任务也能保持简洁可靠的协作规范，可以展开「场景预设与阶段提示词」底部的 **「默认通用提示词（无场景预设命中时生效）」**，导入以下轻量保底配置（平时不用时可随时关闭）：
-
-#### 3.3.2 完整可导入 JSON
-
-```json
-{
-  "format": "model-scheduler-stage-prompts-v1",
-  "stagePrompts": {
-    "overall": {
-      "enabled": true,
-      "text": "- 涉及第三方库或外部接口时，先查阅官方文档并核实版本约束。\n- 明确本次目标文件范围与可验证的验收标准后再进入细节规划。"
-    },
-    "plan": {
-      "enabled": false,
-      "text": ""
-    },
-    "implement": {
-      "enabled": true,
-      "text": "- 严格按细节规划逐点实施，不漏掉错误处理与边界条件。\n- 完成后运行针对性验证并附上实际执行结果与通过情况。"
-    }
-  }
-}
-```
+如果你不想维护多套场景预设，只希望给日常任务加一条极轻量的通用保底要求，可直接前往 [模板库复制默认通用阶段提示词 JSON](./TEMPLATES.zh-CN.md#32-完整可导入-json)（已导入场景预设主包时建议保持默认通用提示词关闭，避免重复叠加）。
 
 ---
 
@@ -690,7 +430,7 @@
 
 #### 4.1.1 一键导入实例（合并模式 vs 替换模式）
 
-1. 在上方 [第三章](#三开箱即用-json-配置实例库一键复制直接导入) 复制任意一个 JSON 代码块。
+1. 在 [预设与配置模板库](./TEMPLATES.zh-CN.md) 复制任意一个 JSON 代码块。
 2. 进入控制台对应模块（**路由与额度 → 场景预设与阶段提示词**，或 **Colab → 快捷配置组**），点击 **「导入 JSON」**。
 3. 在模式下拉框中按需选择：
    - **合并（推荐）**：只新增或更新 JSON 中包含的同 ID 预设，保留你已有的其他预设不动。
@@ -723,19 +463,19 @@
 
 #### 4.3.1 三条开箱即测对话示例
 
-导入 [第三章](#三开箱即用-json-配置实例库一键复制直接导入) 实例后，直接发送以下任意一句话即可快速体验（若你开启了「全局接管」，可省略前面的 `用 Model Scheduler`）：
+导入 [模板库](./TEMPLATES.zh-CN.md) 实例后，直接发送以下任意一句话即可快速体验（若你开启了「全局接管」，可省略前面的 `用 Model Scheduler`）：
 
-- **测试 Debug 排障预设**：
-  > `用 Model Scheduler 排查一下这个项目启动报错的原因，给出最小修复方案并验证测试`
-- **测试游戏功能开发预设**：
-  > `用 Model Scheduler 做游戏功能开发：给角色增加带冷却时间和无敌帧的冲刺技能`
+- **测试系统排障与根因修复预设**：
+  > `用 Model Scheduler 排查报错：这个项目启动失败的原因是什么，给出最小修复方案并验证测试`
+- **测试代码深审与沙盒收敛修复预设**：
+  > `用 Model Scheduler 对近期改动做一次代码深审，按分级在沙盒实测复现后修复并验证`
 - **测试 Google Colab L1 生图草稿预设**（需已开启 Colab 并登录）：
   > `用h3快速生图：画一张赛博朋克风格的雨夜咖啡馆概念草图`
 
 #### 4.3.2 在回复提示与「追踪与诊断」中确认命中状态
 
 - 命中预设后，AI 会在回复中简短告知当前已应用哪一套场景预设（未命中的其他预设正文不会被加载，节省额度也不干扰注意力）。
-- 打开控制台 **「追踪与诊断」** 页签，在对应的执行卡片上即可看到 **`预设: Debug 排障`** 标签；如果预设指定的首选模型当时不可用而自动切回了全局队列，还会同步标出 **`已自动降级`**，鼠标悬停即可查看原因。
+- 打开控制台 **「追踪与诊断」** 页签，在对应的执行卡片上即可看到 **`预设: 系统排障与根因修复`** 标签；如果预设指定的首选模型当时不可用而自动切回了全局队列，还会同步标出 **`已自动降级`**，鼠标悬停即可查看原因。
 
 ---
 

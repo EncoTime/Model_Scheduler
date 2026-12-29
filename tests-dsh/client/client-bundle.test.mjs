@@ -129,11 +129,12 @@ test('built lib/client.js conforms to DSH lazy-CJS ModuleLoader contract and reg
   for (const d of disposers) d();
 });
 
-test('DSH extensions align Antigravity quota visibility with workflow mode and explain direct queue exclusion', async () => {
+test('DSH extensions show Antigravity quota card when configured and explain AI Studio key setup', async () => {
   const ext = createDshExtensions({ uiState: {}, tr: (k) => k });
-  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: {}, routing: { workflowEnabled: true } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: false } }, config: { providers: {}, routing: { workflowEnabled: true } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: {}, routing: { workflowEnabled: false } } }), true);
   assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: false } }, routing: { workflowEnabled: true } } }), false);
-  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: false } } }), false);
+  assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: false } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: false } } }), true);
   assert.equal(ext.routing.isAgyQuotaVisible({ clis: { agy: { installed: true } }, config: { providers: { agy: { enabled: true } }, routing: { workflowEnabled: true } } }), true);
 
   const sampleProviders = [{ id: 'dsh', cli: 'dsh' }, { id: 'agy', cli: 'agy' }, { id: 'deepseek', cli: 'auto' }];
@@ -148,6 +149,10 @@ test('DSH extensions align Antigravity quota visibility with workflow mode and e
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
     const dict = JSON.parse(await readFile(join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay', `${lang}.json`), 'utf8'));
-    assert.match(ext.routing.getSerialStageHint('direct', (k) => dict[k] || ''), /Antigravity/u, `${lang} directQueueHint must explain Antigravity exclusion`);
+    const directHint = ext.routing.getSerialStageHint('direct', (k) => dict[k] || '');
+    assert.match(directHint, /Antigravity/u, `${lang} directQueueHint must explain Antigravity exclusion`);
+    assert.match(directHint, /Gemini \(Google AI Studio\)/u, `${lang} directQueueHint must guide users to Gemini (Google AI Studio)`);
+    assert.match(dict.agyChannelInfoHint || '', /Antigravity/u, `${lang} agyChannelInfoHint must explain Antigravity boundaries`);
+    assert.match(dict.agyChannelInfoHint || '', /Gemini \(Google AI Studio\)/u, `${lang} agyChannelInfoHint must guide users to Gemini (Google AI Studio)`);
   }
 });

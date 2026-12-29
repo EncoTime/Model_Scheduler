@@ -481,6 +481,9 @@ test('provider templates and PackyCode helpers expose gemini wire protocol and p
   });
 
   const geminiTpl = findProviderTemplate('gemini');
+  assert.equal(geminiTpl.name, 'Gemini (Google AI Studio)');
+  assert.ok(geminiTpl.keywords.includes('ai studio'));
+  assert.ok(geminiTpl.keywords.includes('aistudio'));
   assert.equal(geminiTpl.defaultBaseUrl, GEMINI_OPENAI_BASE);
   assert.equal(geminiTpl.wireApi, 'chat');
   assert.deepEqual(geminiTpl.wireBaseUrls, {

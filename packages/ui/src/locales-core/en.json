@@ -792,5 +792,6 @@
   "errScenarioMaxPresets": "At most 12 scenario presets are supported",
   "errScenarioDuplicateId": "A scenario preset with that ID already exists",
   "runPresetBadge": "Preset: {name}",
-  "runPresetFallbackBadge": "Fallback used"
+  "runPresetFallbackBadge": "Fallback used",
+  "agyChannelInfoHint": "The Antigravity channel uses your local official agy CLI sign-in and subscription quota and runs strictly through the official CLI (API key input is not supported here). To use a Google AI Studio Gemini API key (including monthly Google AI Pro / Ultra credits), open Channels & Models, click +, and add \"Gemini (Google AI Studio)\"."
 }

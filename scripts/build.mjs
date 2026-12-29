@@ -251,6 +251,14 @@ async function copyPluginAssets() {
       /\]\(\.\/docs\/GUIDE\.md((?:#[^)]*)?)\)/gu,
       '](https://github.com/EncoTime/Model_Scheduler/blob/main/docs/GUIDE.md$1)',
     )
+    .replace(
+      /href="\.\/docs\/TEMPLATES\.md((?:#[^"]*)?)"/gu,
+      'href="https://github.com/EncoTime/Model_Scheduler/blob/main/docs/TEMPLATES.md$1"',
+    )
+    .replace(
+      /\]\(\.\/docs\/TEMPLATES\.md((?:#[^)]*)?)\)/gu,
+      '](https://github.com/EncoTime/Model_Scheduler/blob/main/docs/TEMPLATES.md$1)',
+    )
     .replace(/\n{3,}/gu, '\n\n');
   await writeFile(join(distPluginDir, 'README.md'), pluginReadme, 'utf8');
   await cp(join(rootDir, 'LICENSE'), join(distPluginDir, 'LICENSE'), { force: true });

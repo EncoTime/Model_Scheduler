@@ -51,11 +51,12 @@
   "workflowBadgeOn": "連携モード",
   "workflowBadgeOff": "フェイルオーバーのみ",
   "stageDirect": "フェイルオーバーキュー",
-  "directQueueHint": "先頭のモデルから順に呼び出し、制限・残量不足・利用不可の際は自動で次へ切り替えます。注：公式規約上の制限により、Antigravity は「詳細計画と具体実装」を有効にした場合のみ利用でき、直接フェイルオーバーキューには表示されません。",
+  "directQueueHint": "先頭のモデルから順に呼び出し、制限・残量不足・利用不可の際は自動で次へ切り替えます。注：公式規約上の制限により、Antigravity は「詳細計画と具体実装」を有効にした場合のみ利用でき、直接フェイルオーバーキューには表示されません。ダイレクトモードで Google AI Studio の API キー（Google AI Pro / Ultra の月間クレジットを含む）を使う場合は、「チャネルとモデル」で + を押し、「Gemini (Google AI Studio)」を追加してください。",
   "directAgyUnsupportedBadge": "CLI 専用（ダイレクト非対応）",
   "toastWorkflowEnabled": "詳細設計と具体実装ワークフローを有効にしました",
   "toastWorkflowDisabled": "詳細設計と具体実装をオフにし、フェイルオーバーのみ有効にしました",
   "triggersWorkflowDisabledNotice": "「詳細設計と具体実装」がオフのため、トリガー設定は現在無効です。再び有効にすると再開されます。",
   "gotoRouting": "ルーティングへ →",
-  "errCustomCannotBindDsh": "カスタムチャネルには組み込み DeepSeek Harness CLI を紐づけできません"
+  "errCustomCannotBindDsh": "カスタムチャネルには組み込み DeepSeek Harness CLI を紐づけできません",
+  "agyChannelInfoHint": "Antigravity チャネルはローカルの公式 agy CLI のログイン状態とサブスクリプション枠を使用し、公式 CLI 経由でのみ実行されます（ここでは API キーを入力できません）。公式規約上の制限により、「詳細設計と具体実装」が有効なときのみサブタスクとして利用でき、直接フェイルオーバーキューには表示されません。Google AI Studio の Gemini API キー（Google AI Pro / Ultra の月間クレジットを含み、ダイレクト・連携の両モード対応）を使う場合は、「チャネルとモデル」で + を押し、「Gemini (Google AI Studio)」を追加してください。"
 }

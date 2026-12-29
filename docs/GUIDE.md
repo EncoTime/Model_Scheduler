@@ -1,7 +1,7 @@
 # Model Scheduler Feature & Configuration Guide
 
 <p align="center">
-  <a href="../README.md">← Back to README</a> · <a href="./GUIDE.zh-CN.md">简体中文</a> · <strong>English</strong>
+  <a href="../README.md">← Back to README</a> · <a href="./GUIDE.zh-CN.md">简体中文</a> · <strong>English</strong> · <a href="./TEMPLATES.md">🧩 Preset &amp; Template Library</a>
 </p>
 
 > This guide walks you through every tab, button, input field, and ready-to-import JSON preset in **Model Scheduler** using plain, user-friendly language. Whether you just installed the plugin or want to craft tailored workflows for different tasks, use the table of contents below to jump right in.
@@ -23,8 +23,8 @@
   - [2.7 Backup (Secret-Free Config Migration)](#27-backup-secret-free-config-migration)
   - [2.8 Traces & Diagnostics (History, Logs & Updates)](#28-traces--diagnostics-history-logs--updates)
   - [2.9 Language](#29-language)
-- [3. Ready-to-Import JSON Preset Library](#3-ready-to-import-json-preset-library)
-  - [3.1 Four Universal Scenario Presets (Works With Any Model Setup)](#31-four-universal-scenario-presets-works-with-any-model-setup)
+- [3. Ready-to-Import JSON Preset Library (Links)](#3-ready-to-import-json-preset-library-links)
+  - [3.1 Engineering Scenario Presets (6-Preset Starter Pack + 4 Extensions)](#31-engineering-scenario-presets-6-preset-starter-pack--4-extensions)
   - [3.2 Google Colab 4-Tier Image & Video Presets (MiniMax H3 L1–L4)](#32-google-colab-4-tier-image--video-presets-minimax-h3-l1l4)
   - [3.3 Lightweight Default General Prompts](#33-lightweight-default-general-prompts)
 - [4. Import, Export, AI-Assisted Customization & Live Testing](#4-import-export-ai-assisted-customization--live-testing)
@@ -44,8 +44,8 @@
 
 1. **Open the console**: Go to **Plugins → Model Scheduler** in the Antigravity desktop sidebar (or the left sidebar / right companion tab in DeepSeek Harness, or type `/ms` in OpenCode). You can also simply say `Open Model Scheduler console` in chat.
 2. **Connect 1–2 providers**: Add your preferred provider in **Providers & Models**, then add an API key in **API Keys** (balances and available models refresh automatically). If you already use an official coding CLI (Antigravity, Codex, OpenCode, DeepSeek), your built-in quota works immediately without extra keys.
-3. **Arrange your queues & import presets**: Order your **Detail Planning** and **Implementation** queues in **Routing & Quotas**, then copy the ready-to-import [Universal Scenario Presets JSON](#31-four-universal-scenario-presets-works-with-any-model-setup) from Section 3.
-4. **Try one prompt**: Say `Use Model Scheduler to diagnose and fix the failing error in this project` and watch it match **Debug & Bugfix** automatically.
+3. **Arrange your queues & import presets**: Order your **Detail Planning** and **Implementation** queues in **Routing & Quotas**, then copy the ready-to-import [6-Preset Core Starter Pack](./TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library.
+4. **Try one prompt**: Say `Use Model Scheduler to diagnose error: find why this project fails to start and fix it` and watch it match **Systematic Debug** automatically.
 
 ### 1.2 Top Status Bar & Common Controls
 
@@ -358,308 +358,48 @@ Switch manually anytime between **简体中文, English, 日本語, 한국어, �
 
 ---
 
-## 3. Ready-to-Import JSON Preset Library
+## 3. Ready-to-Import JSON Preset Library (Links)
 
-> Every JSON snippet below is validated against the plugin's real importer and contains **zero keys or personal information**. Copy a whole block and paste it straight into **Import JSON**.
+> To keep this UI guide focused and easy to scan, all copy-paste JSON blocks live in the standalone **[🧩 Preset & Template Library](./TEMPLATES.md)**. Every block is verified against the real import validators with **zero secrets, zero model lock-in, and out-of-the-box compatibility**.
 
-### 3.1 Four Universal Scenario Presets (Works With Any Model Setup)
+### 3.1 Engineering Scenario Presets (6-Preset Starter Pack + 4 Extensions)
 
-#### 3.1.1 Why These Work Out of the Box on Every Setup
+#### 3.1.1 Core Starter Pack (Recommended One-Click Import)
 
-| Preset | Match Mode | Trigger Keywords | Routing Override | Universal Compatibility |
-| :--- | :--- | :--- | :--- | :--- |
-| **Debug & Bugfix** | KW + Intent | `debug`, `bugfix`, `root cause` | Inherit / Serial | Leaves preferred models blank so it never triggers mismatch warnings on any setup. |
-| **Game Feature Dev** | KW + Intent | `game dev`, `gameplay`, `game feature` | Inherit | You can optionally check preferred models anytime under **Edit**. |
-| **Plugin & Extension Dev** | KW + Intent | `plugin dev`, `build extension`, `plugin feature` | Inherit | Covers compatibility, error states, tests, and localization checks. |
-| **Refactor & Performance** | KW + Intent | `refactor code`, `optimize perf`, `clean architecture` | Inherit | Preserves external behavior with measurable before/after checks. |
+Copy the **[2.1 6-Preset Core Starter Pack](./TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended)** (leaves 6 custom slots free and avoids host-budget truncation), or jump to any standalone single preset for **Merge** import:
 
-#### 3.1.2 Copy-Paste JSON
+| Order | Preset Name | Trigger Keywords | Direct Link |
+| :--- | :--- | :--- | :--- |
+| `#1` | Security & ToS Audit | `compliance` / `tos audit` / `security audit` | [Copy JSON →](./TEMPLATES.md#221-security--tos-audit) |
+| `#2` | Deep Code Audit | `deep audit` / `convergent fix` | [Copy JSON →](./TEMPLATES.md#222-deep-code-audit) |
+| `#3` | Systematic Debug | `debug` / `diagnose` / `root cause` | [Copy JSON →](./TEMPLATES.md#223-systematic-debug) |
+| `#4` | Safe Refactor & Perf | `refactor` / `perf tuning` | [Copy JSON →](./TEMPLATES.md#224-safe-refactor--perf) |
+| `#5` | Feature Design & Dev | `new feature` / `feature design` | [Copy JSON →](./TEMPLATES.md#225-feature-design--dev) |
+| `#6` | UI Copy, i18n & Docs | `ui copy` / `localize` / `sync docs` | [Copy JSON →](./TEMPLATES.md#226-ui-copy-i18n--docs) |
 
-Import path: **Routing & Quotas → Scenario Presets & Stage Prompts → Import JSON**
+#### 3.1.2 Specialized Extension Packs (Merge On Demand)
 
-```json
-{
-  "format": "model-scheduler-scenario-presets-v1",
-  "presets": [
-    {
-      "id": "debug-bugfix",
-      "name": "Debug & Bugfix",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["debug", "bugfix", "root cause"],
-      "whenToUse": "Diagnose and fix crashes, errors, failing tests, or regressions",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "serial",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- Gather exact reproduction steps, error messages, and key logs before planning.\n- Check official documentation for any relevant library or API constraints."
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- Rank root-cause hypotheses, verification steps, minimal fix sites, and regression risks.\n- Mark anything unverified as [UNVERIFIED] instead of guessing."
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- Confirm scope first and apply the smallest fix without touching unrelated code.\n- Run targeted checks/tests and report exact commands and outputs."
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "game-feature-dev",
-      "name": "Game Feature Dev",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["game dev", "gameplay", "game feature"],
-      "whenToUse": "Build gameplay loops, combat tuning, controls, state machines, or rendering feedback",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- Clarify the core loop, target feel, performance budget, and engine version constraints.\n- Confirm asset directories, config tables, or scene structure before planning."
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- Break down state flow, data structures, input handling, resource cleanup, and edge collisions.\n- Highlight frame-rate or save-compatibility risks."
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- Avoid unnecessary allocations inside per-frame update loops and keep logic decoupled from presentation.\n- Verify core gameplay interactions and report measured checks."
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "plugin-ext-dev",
-      "name": "Plugin & Extension Dev",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["plugin dev", "build extension", "plugin feature"],
-      "whenToUse": "Build or maintain desktop plugins, editor extensions, import/export flows, and localized UIs",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- Check official extension guidelines and permission boundaries first.\n- Clarify config migration needs, translation scope, and verification steps."
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- Cover input validation, empty/error states, translations, and cross-platform compatibility.\n- Ensure existing config safety and packaging checks remain intact."
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- Update related translations and targeted tests without adding unneeded dependencies or local paths.\n- Run build and checks, then summarize modified files and results."
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    },
-    {
-      "id": "arch-refactor",
-      "name": "Refactor & Performance",
-      "enabled": true,
-      "matchMode": "keyword_or_intent",
-      "keywords": ["refactor code", "optimize perf", "clean architecture"],
-      "whenToUse": "Restructure code, split modules, or improve performance without changing external behavior",
-      "routingOverride": {
-        "planMode": "inherit",
-        "implementMode": "inherit",
-        "preferredPlanModels": [],
-        "preferredImplementModels": [],
-        "mismatchPolicy": "fallback_to_global"
-      },
-      "stagePrompts": {
-        "overall": {
-          "enabled": true,
-          "text": "- Define the refactoring goal and unchanged public behavior boundaries upfront.\n- For performance work, capture baseline timings or bottleneck evidence first."
-        },
-        "plan": {
-          "enabled": true,
-          "text": "- List affected callers, module boundaries, reversible incremental steps, and regression checks.\n- Avoid unrelated style churn."
-        },
-        "implement": {
-          "enabled": true,
-          "text": "- Preserve public APIs and behavior, apply incremental edits, and run before/after tests.\n- Report concrete measured improvements or simplifications."
-        }
-      },
-      "compatibility": {
-        "requiresPlanFileTools": true,
-        "authoredModels": []
-      }
-    }
-  ]
-}
-```
+| Domain | Trigger Keywords | Direct Link |
+| :--- | :--- | :--- |
+| Boundary Test Hardening | `harden tests` / `edge case suite` / `regression coverage` | [Copy JSON →](./TEMPLATES.md#231-boundary-test-hardening) |
+| API & Safe Data Migration | `api migration` / `data migration` / `legacy config compat` | [Copy JSON →](./TEMPLATES.md#232-api--safe-data-migration) |
+| Cross-Platform Plugin Dev | `plugin dev` / `build extension` / `sdk adapter` | [Copy JSON →](./TEMPLATES.md#233-cross-platform-plugin-dev) |
+| Game & Real-Time Loop Dev | `game dev` / `gameplay loop` / `realtime simulation` | [Copy JSON →](./TEMPLATES.md#234-game--real-time-loop-dev) |
 
 ### 3.2 Google Colab 4-Tier Image & Video Presets (MiniMax H3 L1–L4)
 
-#### 3.2.1 Hardware Tiers & Trigger Phrases
+| Tier | Preset Name | Trigger Phrases | Preferred GPU → Fallback Chain |
+| :--- | :--- | :--- | :--- |
+| **L1** | MiniMax H3 Quick Image (L1 Draft) | `h3 quick image`, `h3 draft image` | `L4` → `T4 High-RAM` → `T4` |
+| **L2** | MiniMax H3 Image Polish (L2 HD) | `h3 hd image`, `h3 polish image` | `A100` → `G4` → `L4` |
+| **L3** | MiniMax H3 Video Preview (L3 Storyboard) | `h3 video preview`, `h3 storyboard video` | `A100 High-RAM` → `A100` → `G4` |
+| **L4** | MiniMax H3 Final Video (L4 Flagship) | `h3 hd video`, `h3 final video` | `H100` → `A100 High-RAM` → `A100` → `L4` |
 
-| Tier | Preset Name | Trigger Phrases | Preferred GPU | Auto-Fallback Chain | Best For |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **L1** | MiniMax H3 Quick Image (L1 Draft) | `h3 quick image`, `h3 draft image` | `L4` | `T4 High-RAM` → `T4` | Fast composition drafts while saving CU. |
-| **L2** | MiniMax H3 Image Polish (L2 HD) | `h3 hd image`, `h3 polish image` | `A100` | `G4` → `L4` | High-resolution image polishing. |
-| **L3** | MiniMax H3 Video Preview (L3 Storyboard) | `h3 video preview`, `h3 storyboard video` | `A100 High-RAM` | `A100` → `G4` | Quick motion & storyboard checks. |
-| **L4** | MiniMax H3 Final Video (L4 Flagship) | `h3 hd video`, `h3 final video` | `H100` | `A100 High-RAM` → `A100` → `L4` | Final flagship video renders saved directly to Drive. |
-
-#### 3.2.2 Copy-Paste JSON
-
-Import path: **Colab → Quick Presets → Import JSON** (enable Colab in **CLI Tools** first)
-
-```json
-{
-  "format": "model-scheduler-colab-presets-v1",
-  "presets": [
-    {
-      "id": "preset-h3-img-draft",
-      "name": "MiniMax H3 Quick Image (L1 Draft)",
-      "enabled": true,
-      "keywords": ["h3 quick image", "h3 draft image", "use minimax-h3 img-draft"],
-      "accelerator": "L4",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "T4", "highMem": true },
-        { "accelerator": "T4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-img-draft",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-img-draft",
-      "taskPrompt": "Use for quick composition drafts; save outputs to /content/outputs/ and upload to Google Drive after each round."
-    },
-    {
-      "id": "preset-h3-img-pro",
-      "name": "MiniMax H3 Image Polish (L2 HD)",
-      "enabled": true,
-      "keywords": ["h3 hd image", "h3 polish image", "use minimax-h3 img-pro"],
-      "accelerator": "A100",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "G4", "highMem": false },
-        { "accelerator": "L4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-img-pro",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-img-pro",
-      "taskPrompt": "Use for high-resolution image polishing; save outputs to /content/outputs/ and upload to Google Drive after each round."
-    },
-    {
-      "id": "preset-h3-vid-preview",
-      "name": "MiniMax H3 Video Preview (L3 Storyboard)",
-      "enabled": true,
-      "keywords": ["h3 video preview", "h3 storyboard video", "use minimax-h3 vid-preview"],
-      "accelerator": "A100",
-      "highMem": true,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "A100", "highMem": false },
-        { "accelerator": "G4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-vid-preview",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-vid-preview",
-      "taskPrompt": "Use for video storyboard previews; save outputs to /content/outputs/ and upload to Google Drive after each round."
-    },
-    {
-      "id": "preset-h3-vid-master",
-      "name": "MiniMax H3 Final Video (L4 Flagship)",
-      "enabled": true,
-      "keywords": ["h3 hd video", "h3 final video", "use minimax-h3 vid-master"],
-      "accelerator": "H100",
-      "highMem": false,
-      "autoFallback": true,
-      "fallbackChain": [
-        { "accelerator": "A100", "highMem": true },
-        { "accelerator": "A100", "highMem": false },
-        { "accelerator": "L4", "highMem": false }
-      ],
-      "fallbackPolicy": { "mode": "any", "maxAttempts": 2, "maxDurationSec": 60, "retryIntervalSec": 15 },
-      "lifecycle": "persistent",
-      "sessionName": "mm-h3-vid-master",
-      "confirmBeforeStart": true,
-      "confirmSavePathBeforeRun": true,
-      "autoSaveEveryRound": true,
-      "outputMode": "drive_resumable",
-      "driveFolderId": "",
-      "localOutputDir": "outputs/h3-vid-master",
-      "taskPrompt": "Use for flagship high-resolution final video renders; save outputs to /content/outputs/ and upload to Google Drive after each round."
-    }
-  ]
-}
-```
+→ [Open the Template Library to copy the 4-tier Colab JSON](./TEMPLATES.md#42-copy-paste-json)
 
 ### 3.3 Lightweight Default General Prompts
 
-#### 3.3.1 When to Use This
-
-If you want a clean baseline **only when no scenario preset matches**, expand **Default General Prompts** at the bottom of the Scenario Presets drawer and import:
-
-#### 3.3.2 Copy-Paste JSON
-
-```json
-{
-  "format": "model-scheduler-stage-prompts-v1",
-  "stagePrompts": {
-    "overall": {
-      "enabled": true,
-      "text": "- Verify official documentation and version constraints for third-party libraries or APIs.\n- Define clear target files and measurable acceptance criteria before detail planning."
-    },
-    "plan": {
-      "enabled": false,
-      "text": ""
-    },
-    "implement": {
-      "enabled": true,
-      "text": "- Implement every item from the specification without skipping error handling or edge cases.\n- Run targeted checks and report exact results before finishing."
-    }
-  }
-}
-```
+Prefer a single lightweight fallback instead of multiple scenario presets? Copy the [Default General Prompts JSON](./TEMPLATES.md#32-copy-paste-json) (leave it turned **OFF** if you imported the 6-preset starter pack to avoid double stacking).
 
 ---
 
@@ -669,7 +409,7 @@ If you want a clean baseline **only when no scenario preset matches**, expand **
 
 #### 4.1.1 One-Click Import (Merge vs. Replace)
 
-1. Copy any JSON block from [Section 3](#3-ready-to-import-json-preset-library).
+1. Copy any JSON block from the [Preset & Template Library](./TEMPLATES.md).
 2. Open **Routing & Quotas → Scenario Presets & Stage Prompts → Import JSON** (or **Colab → Quick Presets → Import JSON**).
 3. Choose **Merge (recommended)** to update matching IDs while keeping other presets, or **Replace** to swap the entire list.
 4. Paste the JSON (or pick a `.json` file) and click **Confirm Import**. Duplicate or overlapping keywords across presets are caught automatically.
@@ -700,10 +440,10 @@ Whenever you swap models or import someone else's preset, you may see **Calibrat
 
 (If **Global Takeover** is enabled, you can omit `Use Model Scheduler`.)
 
-- **Debug & Bugfix**:
+- **Systematic Debug**:
   > `Use Model Scheduler to debug why this project fails on startup, propose a minimal fix, and verify tests.`
-- **Game Feature Dev**:
-  > `Use Model Scheduler for game dev: add a dash ability with cooldown and brief invincibility frames.`
+- **Deep Code Audit**:
+  > `Use Model Scheduler to run a deep audit on recent changes, reproduce confirmed defects in a sandbox, and fix them.`
 - **Colab L1 Quick Draft** (when Colab is enabled and signed in):
   > `Use h3 quick image to generate a rainy cyberpunk cafe concept draft.`
 

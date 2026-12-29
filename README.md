@@ -13,7 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="./docs/GUIDE.md"><strong>📖 Feature &amp; Configuration Guide (Full UI Walkthrough · Annotated Screenshots · Copy-Paste Presets)</strong></a>
+  <a href="./docs/GUIDE.md"><strong>📖 Feature &amp; Configuration Guide</strong></a>
+  &nbsp;·&nbsp;
+  <a href="./docs/TEMPLATES.md"><strong>🧩 Preset &amp; Template Library</strong></a>
   &nbsp;·&nbsp;
   <a href="#installation">Installation</a>
   &nbsp;·&nbsp;
@@ -54,7 +56,7 @@ Open the first tab, **Routing & Quotas**, and follow the entire multi-model work
    - **Keyword or Intent Matching**: Define triggers like `debug`, `game dev`, or `plugin dev` with a short description. Each task loads **only the single preset that matches**, keeping unrelated rules out of the way.
    - **Smooth Automatic Fallback**: Optionally attach preferred modes or models to a preset. If an imported preset lists a model you haven't set up—or one hits a limit—Model Scheduler automatically falls back to your active global queue without failing.
    - **AI-Assisted Setup & Calibration**: Click **Copy AI Template** to have AI build ready-to-import presets for your exact active models; later, when you switch models, click **AI Calibrate** to adapt any preset in one step.
-   - **Want ready-made examples?** Copy the [Universal Scenario Presets Pack](./docs/GUIDE.md#31-four-universal-scenario-presets-works-with-any-model-setup) from the guide and import in seconds.
+   - **Want ready-made examples?** Copy the [6-Preset Core Starter Pack](./docs/TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library and import in seconds.
 
 <p align="center">
   <img src="./docs/images/console-scenario-presets-en.png" alt="Scenario Presets & Stage Prompts — Isolated On-Demand Presets & Compatibility Checks" width="100%" />
@@ -166,10 +168,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.3.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.3.1.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.3.0.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.3.1.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -189,7 +191,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.0.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.3.1.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -228,7 +230,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.3.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.3.1.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 ### For Pi Coding Agent
 
@@ -254,7 +256,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-Alternatively, download `pi-model-scheduler-3.3.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+Alternatively, download `pi-model-scheduler-3.3.1.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
 
 <!-- GITHUB-ONLY-END -->
 ## Quick Start
@@ -264,7 +266,7 @@ Alternatively, download `pi-model-scheduler-3.3.0.tgz` from [GitHub Releases](ht
 3. Mention **`Model Scheduler`** whenever you want multi-model scheduling:
    > `Use Model Scheduler to add a --version flag and unit tests to this project`
 4. Prefer automatic routing? Turn on **Global Takeover** in the **Triggers** tab—simple Q&A and plain documentation edits still stay on your default model.
-5. Want a button-by-button walkthrough or ready-to-import **Scenario Presets / MiniMax H3 4-Tier Colab Presets**? Read the full [📖 Feature & Configuration Guide](./docs/GUIDE.md).
+5. For a button-by-button walkthrough, read the [📖 Feature & Configuration Guide](./docs/GUIDE.md). For copy-paste **6-Preset Core Starter Pack / Specialized Extensions / MiniMax H3 4-Tier Colab Presets**, open the [🧩 Preset & Template Library](./docs/TEMPLATES.md).
 
 ## Privacy & Compliance
 
