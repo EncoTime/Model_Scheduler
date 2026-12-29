@@ -5,6 +5,26 @@ import {
   normalizeStagePrompts,
   parseStagePromptsImportJson,
 } from '#core/shared/stage-prompts-format.mjs';
+import {
+  MAX_SCENARIO_KEYWORDS,
+  MAX_SCENARIO_KEYWORD_CHARS,
+  MAX_SCENARIO_NAME_CHARS,
+  MAX_SCENARIO_PREFERRED_MODELS,
+  MAX_SCENARIO_PRESETS,
+  MAX_SCENARIO_WHEN_CHARS,
+  SCENARIO_PRESETS_EXPORT_FORMAT,
+  createEmptyScenarioPreset,
+  evaluateScenarioPresetCompatibility,
+  exportScenarioPresetsPayload,
+  findScenarioPresetKeywordConflict,
+  formatPreferredModelLabel,
+  formatScenarioKeywordConflictError,
+  hasScenarioRoutingOverride,
+  normalizeRoutingOverride,
+  normalizeScenarioPresets,
+  parseScenarioPresetsImportJson,
+  validateStrictScenarioPresetInput,
+} from '#core/shared/scenario-presets-format.mjs';
 
 export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {}, routingContext = null) {
   const cur = normalizeStagePrompts(currentStagePrompts);
@@ -271,6 +291,258 @@ export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {
     '[Example JSON]',
     '```json',
     exampleJson,
+    '```',
+  ].join('\n');
+}
+
+function formatScenarioSlotsSnapshot(slots, isZh) {
+  const list = Array.isArray(slots) ? slots : [];
+  if (list.length === 0) return isZh ? '  （暂无启用节点）' : '  (no enabled slots)';
+  return list
+    .map((s, idx) => {
+      const meta = [];
+      if (s.model || s.effectiveModel) meta.push(s.model || s.effectiveModel);
+      if (s.tokenGroup) meta.push(`group=${s.tokenGroup}`);
+      if (s.effort) meta.push(`effort=${s.effort}`);
+      if (s.runner && s.runner !== 'auto') meta.push(`runner=${s.runner}`);
+      if (s.isHttpOnly) meta.push(isZh ? '纯 HTTP（无本地文件工具）' : 'HTTP-only (no local file tools)');
+      return `  - #${idx + 1} ${s.providerId || s.providerName}${meta.length > 0 ? ` [${meta.join(', ')}]` : ''}`;
+    })
+    .join('\n');
+}
+
+function collectScenarioActiveModels(rc) {
+  const out = [];
+  const seen = new Set();
+  for (const s of [...(Array.isArray(rc?.planSlots) ? rc.planSlots : []), ...(Array.isArray(rc?.implementSlots) ? rc.implementSlots : [])]) {
+    const m = String(s?.effectiveModel ?? s?.model ?? '').trim();
+    if (!m) continue;
+    const lower = m.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(m);
+  }
+  return out;
+}
+
+export function buildScenarioPresetsAiTemplate(lang = 'en', existingPresets = [], routingContext = null) {
+  const isZh = lang === 'zh';
+  const existing = normalizeScenarioPresets(existingPresets, []);
+  const rc = routingContext && typeof routingContext === 'object' ? routingContext : null;
+  const activeModels = collectScenarioActiveModels(rc);
+  const existingLines = existing.map((p) => {
+    const kws = p.keywords.join(', ');
+    return `- id="${p.id}" | name="${p.name}" | mode=${p.matchMode} | keywords=[${kws}]`;
+  });
+  const exampleJson = JSON.stringify(
+    {
+      format: SCENARIO_PRESETS_EXPORT_FORMAT,
+      presets: [
+        {
+          id: 'debug-fix',
+          name: isZh ? 'Debug 排障' : 'Debug & Bugfix',
+          enabled: true,
+          matchMode: 'keyword_or_intent',
+          keywords: isZh ? ['debug', '排查报错', '修复bug'] : ['debug', 'bugfix', 'root cause'],
+          whenToUse: isZh
+            ? '定位并修复报错、异常崩溃、回归缺陷或偶现问题'
+            : 'Diagnose and fix crashes, regressions, failing tests, or runtime errors',
+          routingOverride: {
+            planMode: 'inherit',
+            implementMode: 'serial',
+            preferredPlanModels: [],
+            preferredImplementModels: [],
+            mismatchPolicy: 'fallback_to_global',
+          },
+          stagePrompts: {
+            overall: {
+              enabled: true,
+              text: isZh
+                ? '- 先收集完整复现步骤、报错栈与相关日志写入 contextSummary。\n- 涉及第三方库问题先查阅官方文档核实已知变更。'
+                : '- Gather exact reproduction steps, stack trace, and logs into contextSummary.\n- Verify library behavior against official docs when relevant.',
+            },
+            plan: {
+              enabled: true,
+              text: isZh
+                ? '- 只输出根因假设、验证路径、最小修复位置与回归风险。\n- 未能核实之处标记 [UNVERIFIED]。'
+                : '- Output root-cause hypotheses, verification steps, minimal fix sites, and regression risks.\n- Mark unverified claims [UNVERIFIED].',
+            },
+            implement: {
+              enabled: true,
+              text: isZh
+                ? '- 先补最小复现测试或针对性校验，再做最小改动修复并回报实测命令与输出。'
+                : '- Add minimal repro check if practical, apply the smallest fix, and report exact test commands and outputs.',
+            },
+          },
+          compatibility: {
+            requiresPlanFileTools: true,
+            authoredModels: activeModels,
+          },
+        },
+      ],
+    },
+    null,
+    2,
+  );
+
+  if (isZh) {
+    return [
+      '请根据我的需求，设计并生成可直接导入 Model Scheduler「路由与额度 → 场景预设与阶段提示词 → 导入 JSON」的多套场景预设 JSON。',
+      '',
+      '【我的场景需求】',
+      '（例如：1. Debug 排障；2. 游戏功能开发；3. 插件开发；请写出你想约束的流程、规范或路由偏好）',
+      '',
+      '【当前已有预设（新增时请避开以下 id 与相互包含的关键词）】',
+      ...(existingLines.length > 0 ? existingLines : ['（暂无）']),
+      ...(rc
+        ? [
+            '',
+            '【当前路由模式与已启用模型队列快照】',
+            `- 阶段 2（细节规划）：${rc.planMode || 'serial'}`,
+            formatScenarioSlotsSnapshot(rc.planSlots, true),
+            `- 阶段 3（具体实施）：${rc.implementMode || 'serial'}`,
+            formatScenarioSlotsSnapshot(rc.implementSlots, true),
+            ...(activeModels.length > 0
+              ? [`- 请即时联网检索当前模型（${activeModels.join(', ')}）的最新官方提示词指南与已知避坑点；若无法联网请明确标注 [未联网核实]，且不要在 prompt 正文内写死具体模型名，以保证故障转移安全。`]
+              : []),
+          ]
+        : []),
+      '',
+      '【架构与合规硬边界】',
+      '1. 按需渐进披露：系统常驻仅加载轻量目录索引（id/name/matchMode/keywords/whenToUse），命中后才加载该预设的三阶段正文；单次任务最多激活 1 套预设。',
+      '2. 阶段能力限制：',
+      '   - overall（阶段 1 主模型）：可联网查官方文档、用 MCP 与只读搜索；',
+      '   - plan（阶段 2 细节规划）：严格只读无网沙箱（纯 HTTP 节点甚至没有本地文件工具），严禁要求阶段 2 联网/改文件/跑写命令；',
+      '   - implement（阶段 3 具体实施）：仅改目标文件并自测，严禁擅自提交 git 或升版本号。',
+      '3. 触发防冲突规则：',
+      '   - 同一预设内关键词可重叠，不同预设间严禁重复或互为子串（不区分大小写，避免误触发）；',
+      '   - matchMode 支持 keyword_or_intent（关键词或主模型语义识别，推荐）或 keyword_only（仅关键词触发）；',
+      '   - 关键词触发模式下仅在主触发词激活工作流后才会匹配场景预设。',
+      '4. 模型偏好（软绑定 + 自动降级）：',
+      '   - routingOverride 默认全部设为 inherit / 空数组（跟随全局最稳妥）；',
+      '   - 若某场景确实需要指定模式或优先模型，填写后若用户当前未配置或模型不可用，运行时会自动平滑回退全局队列，绝不报错阻断；',
+      '   - compatibility.authoredModels 请记录本次参考的当前模型 ID，便于未来换代时自动提示校准。',
+      '5. 字段限制：',
+      `   - format 固定为 "${SCENARIO_PRESETS_EXPORT_FORMAT}"，最多 ${MAX_SCENARIO_PRESETS} 套预设；`,
+      `   - id 仅允许 ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$；name <= ${MAX_SCENARIO_NAME_CHARS} 字；whenToUse <= ${MAX_SCENARIO_WHEN_CHARS} 字；`,
+      `   - keywords 最多 ${MAX_SCENARIO_KEYWORDS} 个，每个 <= ${MAX_SCENARIO_KEYWORD_CHARS} 字；`,
+      `   - stagePrompts 每阶段 <= ${MAX_STAGE_PROMPT_CHARS} 字（推荐 200–500 字精炼可执行条目）；`,
+      `   - preferredPlanModels / preferredImplementModels 最多 ${MAX_SCENARIO_PREFERRED_MODELS} 项，每项 {"providerId", "model", "tokenGroup"?}；`,
+      '   - 严禁包含任何 API Key、Token、密码或本机绝对路径/用户名。',
+      '',
+      '【请按两步输出】',
+      '第一步：简要说明每套预设的边界审查（如有需从阶段 2 移至阶段 1 的联网需求或过短关键词风险，请指出并注明模型指南是否已联网核实）。',
+      '第二步：只输出一个可直接导入的 ```json 代码块。',
+      '',
+      '【示例 JSON】',
+      '```json',
+      exampleJson,
+      '```',
+    ].join('\n');
+  }
+
+  return [
+    'Design and output an importable JSON block for Model Scheduler -> Routing & Quotas -> Scenario Presets & Stage Prompts -> Import JSON.',
+    '',
+    '[My Scenario Requirements]',
+    '(e.g., 1. Debug & bugfix; 2. Game feature dev; 3. Plugin dev — list desired constraints and optional routing preferences.)',
+    '',
+    '[Existing Presets (avoid colliding with these IDs or overlapping keywords across presets)]',
+    ...(existingLines.length > 0 ? existingLines : ['(none yet)']),
+    ...(rc
+      ? [
+          '',
+          '[Current Routing Modes & Active Model Queues]',
+          `- Stage 2 (Detail Planning): ${rc.planMode || 'serial'}`,
+          formatScenarioSlotsSnapshot(rc.planSlots, false),
+          `- Stage 3 (Implementation): ${rc.implementMode || 'serial'}`,
+          formatScenarioSlotsSnapshot(rc.implementSlots, false),
+          ...(activeModels.length > 0
+            ? [`- Search online in real time for the latest official prompting guides and caveats for (${activeModels.join(', ')}); if offline, mark [UNVERIFIED - offline]. Never hardcode model names inside prompt text so failover stays safe.`]
+            : []),
+        ]
+      : []),
+    '',
+    '[Architecture & Compliance Rules]',
+    '1. Progressive disclosure: only the lightweight catalog index stays resident; full prompts load on demand for at most ONE matched preset per task.',
+    '2. Stage boundaries: overall (online docs/MCP/read-only), plan (strictly read-only offline; HTTP-only slots have no local file tools), implement (scoped edits & tests; no unrequested git commit/version bump).',
+    '3. Keywords: no duplicate or substring-overlapping keywords across different presets (case-insensitive). matchMode is "keyword_or_intent" or "keyword_only".',
+    '4. Soft routing overrides: default planMode/implementMode="inherit" and empty preferred arrays; unavailable preferred models automatically fall back to the global queue.',
+    `5. Limits: format="${SCENARIO_PRESETS_EXPORT_FORMAT}", max ${MAX_SCENARIO_PRESETS} presets, name <= ${MAX_SCENARIO_NAME_CHARS}, whenToUse <= ${MAX_SCENARIO_WHEN_CHARS}, max ${MAX_SCENARIO_KEYWORDS} keywords (<= ${MAX_SCENARIO_KEYWORD_CHARS}), each stage prompt <= ${MAX_STAGE_PROMPT_CHARS} chars, max ${MAX_SCENARIO_PREFERRED_MODELS} preferred models per stage. ZERO secrets or local absolute paths.`,
+    '',
+    '[Output Format]',
+    'Step 1: Briefly audit boundaries, keyword risks, and live model-guide checks.',
+    'Step 2: Output ONLY ONE valid ```json code block.',
+    '',
+    '[Example JSON]',
+    '```json',
+    exampleJson,
+    '```',
+  ].join('\n');
+}
+
+export function buildScenarioPresetCalibrateAiTemplate(lang = 'en', preset, routingContext = null, compatReport = null) {
+  const isZh = lang === 'zh';
+  const rc = routingContext && typeof routingContext === 'object' ? routingContext : null;
+  const activeModels = collectScenarioActiveModels(rc);
+  const reasons = Array.isArray(compatReport?.reasons) ? compatReport.reasons : [];
+  const presetPayload = JSON.stringify({ format: SCENARIO_PRESETS_EXPORT_FORMAT, presets: [preset] }, null, 2);
+
+  if (isZh) {
+    return [
+      '请根据我当前真实的模型队列与路由模式，校准下面这套 Model Scheduler 场景预设（保留原 `id` 以便合并导入覆盖更新）。',
+      '',
+      '【当前检测到的兼容性差异】',
+      ...(reasons.length > 0 ? reasons.map((r) => `- ${r}`) : ['- 需按当前活跃模型重新校验提示词效果']),
+      ...(rc
+        ? [
+            '',
+            '【当前路由模式与已启用模型队列】',
+            `- 阶段 2（细节规划）：${rc.planMode || 'serial'}`,
+            formatScenarioSlotsSnapshot(rc.planSlots, true),
+            `- 阶段 3（具体实施）：${rc.implementMode || 'serial'}`,
+            formatScenarioSlotsSnapshot(rc.implementSlots, true),
+          ]
+        : []),
+      '',
+      '【校准要求】',
+      `1. 请即时联网检索当前活跃模型（${activeModels.join(', ') || '见上方队列'}）的最新官方提示词指南与已知避坑点（若无法联网请标注 [未联网核实]）。`,
+      '2. 保留原 `id`，更新 `compatibility.authoredModels` 为上方当前模型列表；如阶段 2 含纯 HTTP 节点，确保阶段 1 提醒写入关键代码上下文且阶段 2 不假设有读文件工具。',
+      '3. 对不可用的 preferredPlanModels / preferredImplementModels，清空或替换为当前实际存在的节点；严禁在提示词正文内写死具体模型名。',
+      '4. 遵守阶段只读/无网/安全边界，只输出一个可直接合并导入的 ```json 代码块（含原 id）。',
+      '',
+      '【待校准预设 JSON】',
+      '```json',
+      presetPayload,
+      '```',
+    ].join('\n');
+  }
+
+  return [
+    'Calibrate this Model Scheduler scenario preset to match my current active model queues and routing modes (keep the EXACT same `id` so Merge import updates it in place).',
+    '',
+    '[Detected Compatibility Issues]',
+    ...(reasons.length > 0 ? reasons.map((r) => `- ${r}`) : ['- Re-verify prompt fit against current active models']),
+    ...(rc
+      ? [
+          '',
+          '[Current Routing Modes & Active Queues]',
+          `- Stage 2 (Detail Planning): ${rc.planMode || 'serial'}`,
+          formatScenarioSlotsSnapshot(rc.planSlots, false),
+          `- Stage 3 (Implementation): ${rc.implementMode || 'serial'}`,
+          formatScenarioSlotsSnapshot(rc.implementSlots, false),
+        ]
+      : []),
+    '',
+    '[Calibration Rules]',
+    `1. Search online in real time for the latest official prompting guides for (${activeModels.join(', ') || 'current models listed above'}); mark [UNVERIFIED - offline] if web access is unavailable.`,
+    '2. Keep the exact `id`, update `compatibility.authoredModels`, and account for any HTTP-only Stage 2 slot (embed code snippets in Stage 1 contextSummary; never assume file tools in Stage 2).',
+    '3. Clear or remap any unavailable preferredPlanModels / preferredImplementModels; never hardcode model names inside prompt text.',
+    '4. Output Step 1 (brief notes) and Step 2 (ONLY ONE valid ```json block).',
+    '',
+    '[Preset JSON to Calibrate]',
+    '```json',
+    presetPayload,
     '```',
   ].join('\n');
 }
@@ -1010,6 +1282,58 @@ export function createRoutingTab(ctx) {
     const savedStagePrompts = config.routing?.stagePrompts && typeof config.routing.stagePrompts === 'object'
       ? config.routing.stagePrompts
       : {};
+    const scenarioPresets = Array.isArray(config.routing?.scenarioPresets)
+      ? config.routing.scenarioPresets.filter((p) => p && typeof p === 'object')
+      : [];
+    const enabledScenarioCount = scenarioPresets.filter((p) => p.enabled !== false).length;
+    const buildUiRoutingContext = () => {
+      const providers = config.providers && typeof config.providers === 'object' ? config.providers : {};
+      const mapActive = (stage) => {
+        const list = Array.isArray(config.routing?.[stage]) ? config.routing[stage] : [];
+        const out = [];
+        for (const s of list) {
+          if (!s || typeof s !== 'object' || s.enabled === false) continue;
+          const p = Object.hasOwn(providers, s.providerId) ? providers[s.providerId] : null;
+          if (!p || p.enabled === false) continue;
+          const wire = String(p.wireApi || '').toLowerCase();
+          const runner = String(s.runner || 'auto').toLowerCase();
+          const cliKey = String(p.cli || '').toLowerCase();
+          const cliInfo = cliKey ? uiState.data?.clis?.[cliKey] : null;
+          const isCliMissing = Boolean(cliKey && cliInfo && cliInfo.installed === false);
+          const isPackyGeminiGroup =
+            isUnifiedPackyProviderUi(p) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '').trim());
+          const isHttpOnly =
+            stage === 'plan' &&
+            (runner === 'http' ||
+              (wire === 'gemini' && runner === 'auto') ||
+              (isPackyGeminiGroup && runner === 'auto') ||
+              (isCliMissing && runner === 'auto'));
+          const effectiveModel = String(s.model || p.defaultModel || '').trim();
+          out.push({
+            slotId: s.id,
+            providerId: s.providerId,
+            providerName: String(p.name || s.providerId),
+            model: String(s.model || '').trim(),
+            effectiveModel,
+            tokenGroup: String(s.tokenGroup || '').trim().toLowerCase(),
+            runner,
+            effort: p.cli === 'agy' ? '' : String(s.effort || '').trim(),
+            isHttpOnly,
+          });
+        }
+        return out;
+      };
+      return {
+        triggerMode: config.triggerMode === 'global' ? 'global' : 'keywords',
+        planMode: config.routing?.planMode || 'serial',
+        planConcurrency: config.routing?.planConcurrency ?? config.routing?.maxParallel ?? 2,
+        implementMode: config.routing?.implementMode || 'serial',
+        implementConcurrency: config.routing?.implementConcurrency ?? config.routing?.maxParallel ?? 2,
+        planSlots: mapActive('plan'),
+        implementSlots: mapActive('implement'),
+      };
+    };
+    const uiRoutingContext = buildUiRoutingContext();
     const getEffectiveStagePromptEntry = (key) => {
       const draftEntry = uiState.stagePromptsDraft?.[key];
       const savedEntry = savedStagePrompts[key];
@@ -1051,75 +1375,337 @@ export function createRoutingTab(ctx) {
           </div>
         </div>`;
     };
+    const renderScenarioStageEditor = (draft, key, titleKey, hintKey, placeholderKey) => {
+      const entry = draft?.stagePrompts?.[key] || { enabled: false, text: '' };
+      const titleText = tr(titleKey);
+      const isEmptyEnabled = Boolean(entry.enabled) && String(entry.text || '').trim().length === 0;
+      return `
+        <div class="stage-prompt-panel${entry.enabled ? ' is-active' : ''}" data-scenario-stage-panel="${key}">
+          <div class="stage-prompt-head">
+            <div class="stage-prompt-title-row">
+              <span>${esc(titleText)}</span>
+              ${renderInfoTip({ id: `scn-stage-${key}`, title: titleText, text: tr(hintKey) })}
+              <span class="badge badge-warn" data-scenario-stage-empty="${key}"${isEmptyEnabled ? '' : ' hidden'}>${esc(tr('stagePromptEmptyEnabledBadge'))}</span>
+            </div>
+            <label class="brew-switch-wrap">
+              <input type="checkbox" switch role="switch" data-scenario-stage-toggle="${key}" aria-label="${esc(titleText)}" ${entry.enabled ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+            </label>
+          </div>
+          <textarea class="stage-prompt-textarea" data-scenario-stage-text="${key}" rows="3" maxlength="${MAX_PROMPT_CHARS}" placeholder="${esc(tr(placeholderKey))}" aria-label="${esc(titleText)}"${configLocked ? ' disabled' : ''}>${esc(entry.text || '')}</textarea>
+          <div class="stage-prompt-foot">
+            <div class="stage-prompt-foot-actions">
+              <button type="button" class="btn btn-sm btn-ghost" data-scenario-stage-example="${key}"${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptInsertExample'))}</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-scenario-stage-clear="${key}"${configLocked || !entry.text ? ' disabled' : ''}>${esc(tr('stagePromptClear'))}</button>
+            </div>
+            <span class="stage-prompt-counter${(entry.text || '').length >= MAX_PROMPT_CHARS ? ' is-limit' : ''}" data-scenario-stage-count="${key}">${(entry.text || '').length} / ${MAX_PROMPT_CHARS}</span>
+          </div>
+        </div>`;
+    };
+    const renderPreferredModelChips = (stageKey, activeSlots, selectedList) => {
+      const selected = Array.isArray(selectedList) ? selectedList : [];
+      const keyOf = (item) =>
+        `${String(item?.providerId || '').trim().toLowerCase()}|${String(item?.model || item?.effectiveModel || '').trim().toLowerCase()}|${String(item?.tokenGroup || '').trim().toLowerCase()}`;
+      const selectedKeys = new Set(selected.map(keyOf));
+      const activeKeys = new Set(activeSlots.map(keyOf));
+      const activeChips = activeSlots.map((slot) => {
+        const k = keyOf(slot);
+        const checked = selectedKeys.has(k);
+        const label = `${slot.providerName}${slot.effectiveModel ? ` · ${slot.effectiveModel}` : ''}${slot.tokenGroup ? ` [${slot.tokenGroup}]` : ''}`;
+        return `<label class="scenario-pref-chip">
+          <input type="checkbox" data-scenario-pref-toggle="${stageKey}" data-pref-provider="${esc(slot.providerId)}" data-pref-model="${esc(slot.effectiveModel || '')}" data-pref-group="${esc(slot.tokenGroup || '')}" ${checked ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+          <span>${esc(label)}</span>
+        </label>`;
+      });
+      const missingChips = selected
+        .filter((item) => !activeKeys.has(keyOf(item)))
+        .map((item) => {
+          const label = `${item.providerId || ''}${item.model ? ` · ${item.model}` : ''}${item.tokenGroup ? ` [${item.tokenGroup}]` : ''}`.replace(/^ · /u, '');
+          return `<span class="scenario-pref-chip is-missing">
+            <span>${esc(label)}</span>
+            <button type="button" class="scenario-pref-chip-remove" data-scenario-pref-remove="${stageKey}" data-pref-provider="${esc(item.providerId || '')}" data-pref-model="${esc(item.model || '')}" data-pref-group="${esc(item.tokenGroup || '')}" aria-label="${esc(tr('remove'))}"${configLocked ? ' disabled' : ''}>×</button>
+          </span>`;
+        });
+      const emptyHint =
+        activeChips.length === 0 && missingChips.length === 0
+          ? `<span class="muted">${esc(tr('scenarioPrefModelsEmpty'))}</span>`
+          : '';
+      return `<div class="scenario-pref-chips">${activeChips.join('')}${missingChips.join('')}${emptyHint}</div>`;
+    };
+    const scenarioSummaryBadge =
+      enabledScenarioCount > 0
+        ? tr('scenarioPresetsActiveCount', { count: enabledScenarioCount })
+        : savedEnabledCount > 0
+          ? tr('scenarioPresetsDefaultActiveCount', { enabled: savedEnabledCount, total: 3 })
+          : tr('scenarioPresetsEmptyBadge');
+    const scenarioListHtml =
+      scenarioPresets.length === 0
+        ? `<div class="muted">${esc(tr('scenarioPresetsEmpty'))}</div>`
+        : `<div class="slot-list" data-scenario-list="1">${scenarioPresets
+            .map((p, idx) => {
+              const compat = evaluateScenarioPresetCompatibility(p, uiRoutingContext);
+              const activeStages = STAGE_PROMPT_KEYS.filter(
+                (k) => p.stagePrompts?.[k]?.enabled && String(p.stagePrompts[k]?.text || '').trim(),
+              );
+              const stageTag = activeStages
+                .map((k) => (k === 'overall' ? 'S1' : k === 'plan' ? 'S2' : 'S3'))
+                .join('·');
+              const compatBadge =
+                compat.status === 'warn'
+                  ? `<span class="badge badge-warn">${esc(tr('scenarioCompatWarnBadge'))}</span>${renderInfoTip({ id: `scn-compat-${p.id}`, title: tr('scenarioCompatTipTitle'), text: compat.reasons.join('\n') })}`
+                  : compat.status === 'info'
+                    ? `<span class="badge badge-info">${esc(tr('scenarioCompatInfoBadge'))}</span>${renderInfoTip({ id: `scn-compat-${p.id}`, title: tr('scenarioCompatTipTitle'), text: compat.reasons.join('\n') })}`
+                    : `<span class="badge badge-ok">${esc(compat.hasRoutingOverride ? tr('scenarioCompatOkOverrideBadge') : tr('scenarioCompatOkInheritBadge'))}</span>`;
+              const kwSummary = Array.isArray(p.keywords) && p.keywords.length > 0 ? p.keywords.join(', ') : '';
+              const metaLine = [kwSummary, p.whenToUse || ''].filter(Boolean).join(' · ') || '-';
+              return `
+                <div class="slot-row scenario-preset-row${uiState.scenarioPresetEditingId === p.id ? ' is-editing' : ''}" data-scenario-row="${idx}">
+                  <div class="slot-main">
+                    <button type="button" class="drag-handle" data-scenario-drag-idx="${idx}" aria-label="${esc(tr('dragHint'))}"${configLocked || scenarioPresets.length <= 1 ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>
+                    <div class="slot-info">
+                      <div class="slot-title">
+                        <span class="badge badge-muted mono">#${idx + 1}</span>
+                        <strong>${esc(p.name)}</strong>
+                        <span class="badge badge-muted">${esc(p.matchMode === 'keyword_only' ? tr('scenarioMatchKeywordOnlyShort') : tr('scenarioMatchHybridShort'))}</span>
+                        ${stageTag ? `<span class="badge badge-info mono">${esc(stageTag)}</span>` : ''}
+                        ${compatBadge}
+                      </div>
+                      <div class="slot-meta scenario-preset-meta" title="${esc(metaLine)}"><span>${esc(metaLine)}</span></div>
+                    </div>
+                  </div>
+                  <div class="slot-actions">
+                    <label class="brew-switch-wrap">
+                      <input type="checkbox" switch role="switch" data-scenario-toggle="${esc(p.id)}" ${p.enabled !== false ? 'checked' : ''}${configLocked || uiState.routingSaving ? ' disabled' : ''} />
+                    </label>
+                    <button type="button" class="btn btn-sm${compat.status === 'warn' ? ' btn-primary' : ''}" data-scenario-calibrate="${esc(p.id)}">${esc(tr('scenarioCalibrateBtn'))}</button>
+                    <button type="button" class="btn btn-sm" data-scenario-export-one="${esc(p.id)}">${esc(tr('colabPresetExportOneBtn'))}</button>
+                    <button type="button" class="btn btn-sm" data-scenario-edit="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetEditBtn'))}</button>
+                    <button type="button" class="btn btn-danger btn-sm" data-scenario-del="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('remove'))}</button>
+                  </div>
+                </div>`;
+            })
+            .join('')}</div>`;
+    const scnDraft = uiState.scenarioPresetDraft;
+    const scnShortKw =
+      scnDraft &&
+      String(scnDraft.keywordsText || '')
+        .split(/[,，\n]/u)
+        .map((s) => s.trim())
+        .some((s) => s.length > 0 && s.length <= 2);
+    const scnEditorTitle =
+      uiState.scenarioPresetEditingId && uiState.scenarioPresetEditingId !== '__new__'
+        ? tr('scenarioEditorTitleEdit', { name: scnDraft?.name || uiState.scenarioPresetEditingId })
+        : tr('scenarioEditorTitleNew');
+    const scnEditorHtml = scnDraft
+      ? `<div class="preset-editor mt-3">
+           <div class="editor-header">
+             <h3 class="editor-title">${esc(scnEditorTitle)}</h3>
+             <span class="badge badge-muted">${esc(scnDraft.matchMode === 'keyword_only' ? tr('scenarioMatchKeywordOnlyShort') : tr('scenarioMatchHybridShort'))}</span>
+           </div>
+           <div class="form-grid-3">
+             <div class="field">
+               <label for="${domId('scn-name')}">${esc(tr('scenarioNameLabel'))}</label>
+               <input type="text" ${idAttrs('scn-name')} value="${esc(scnDraft.name || '')}" placeholder="${esc(tr('scenarioNamePlaceholder'))}" maxlength="60"${configLocked ? ' disabled' : ''} />
+             </div>
+             <div class="field">
+               <label for="${domId('scn-id')}">${esc(tr('scenarioIdLabel'))}</label>
+               <input type="text" ${idAttrs('scn-id')} class="mono" value="${esc(scnDraft.id || '')}" placeholder="${esc(tr('scenarioIdPlaceholder'))}" maxlength="64"${configLocked ? ' disabled' : ''} />
+             </div>
+             <div class="field">
+               <label for="${domId('scn-match-mode')}">${esc(tr('scenarioMatchModeLabel'))}</label>
+               <select ${idAttrs('scn-match-mode')}${configLocked ? ' disabled' : ''}>
+                 <option value="keyword_or_intent" ${scnDraft.matchMode !== 'keyword_only' ? 'selected' : ''}>${esc(tr('scenarioMatchHybrid'))}</option>
+                 <option value="keyword_only" ${scnDraft.matchMode === 'keyword_only' ? 'selected' : ''}>${esc(tr('scenarioMatchKeywordOnly'))}</option>
+               </select>
+             </div>
+           </div>
+           <div class="form-grid-2 mt-2">
+             <div class="field">
+               <label for="${domId('scn-keywords')}">${esc(tr('scenarioKeywordsLabel'))}</label>
+               <input type="text" ${idAttrs('scn-keywords')} value="${esc(scnDraft.keywordsText || '')}" placeholder="${esc(tr('scenarioKeywordsPlaceholder'))}"${configLocked ? ' disabled' : ''} />
+             </div>
+             <div class="field">
+               <label for="${domId('scn-when')}">${esc(tr('scenarioWhenLabel'))}</label>
+               <input type="text" ${idAttrs('scn-when')} value="${esc(scnDraft.whenToUse || '')}" placeholder="${esc(tr('scenarioWhenPlaceholder'))}" maxlength="160"${configLocked ? ' disabled' : ''} />
+             </div>
+           </div>
+           ${scnShortKw ? `<div class="notice warn mt-2"><span>${esc(tr('scenarioShortKwWarn'))}</span></div>` : ''}
+           <div class="stage-prompts-stack mt-3">
+             ${renderScenarioStageEditor(scnDraft, 'overall', 'stagePromptOverallTitle', 'stagePromptOverallHint', 'stagePromptOverallPlaceholder')}
+             <div class="grid-2">
+               ${renderScenarioStageEditor(scnDraft, 'plan', 'stagePromptPlanTitle', 'stagePromptPlanHint', 'stagePromptPlanPlaceholder')}
+               ${renderScenarioStageEditor(scnDraft, 'implement', 'stagePromptImplementTitle', 'stagePromptImplementHint', 'stagePromptImplementPlaceholder')}
+             </div>
+           </div>
+           <details class="mt-3" data-details-id="scenario-routing-override">
+             <summary>${esc(tr('scenarioRoutingOverrideSummary'))}</summary>
+             <div class="form-grid-2 mt-2">
+               <div class="field">
+                 <label for="${domId('scn-plan-mode')}">${esc(tr('scenarioPlanModeLabel'))}</label>
+                 <select ${idAttrs('scn-plan-mode')}${configLocked ? ' disabled' : ''}>
+                   <option value="inherit" ${(scnDraft.routingOverride?.planMode || 'inherit') === 'inherit' ? 'selected' : ''}>${esc(tr('scenarioModeInherit'))}</option>
+                   <option value="serial" ${scnDraft.routingOverride?.planMode === 'serial' ? 'selected' : ''}>${esc(tr('routingModeSerial'))}</option>
+                   <option value="ensemble" ${scnDraft.routingOverride?.planMode === 'ensemble' ? 'selected' : ''}>${esc(tr('routingModeEnsemble'))}</option>
+                   <option value="race" ${scnDraft.routingOverride?.planMode === 'race' ? 'selected' : ''}>${esc(tr('routingModeRace'))}</option>
+                   <option value="parallel" ${scnDraft.routingOverride?.planMode === 'parallel' ? 'selected' : ''}>${esc(tr('routingModeParallel'))}</option>
+                 </select>
+               </div>
+               <div class="field">
+                 <label for="${domId('scn-impl-mode')}">${esc(tr('scenarioImplModeLabel'))}</label>
+                 <select ${idAttrs('scn-impl-mode')}${configLocked ? ' disabled' : ''}>
+                   <option value="inherit" ${(scnDraft.routingOverride?.implementMode || 'inherit') === 'inherit' ? 'selected' : ''}>${esc(tr('scenarioModeInherit'))}</option>
+                   <option value="serial" ${scnDraft.routingOverride?.implementMode === 'serial' ? 'selected' : ''}>${esc(tr('routingModeSerial'))}</option>
+                   <option value="parallel" ${scnDraft.routingOverride?.implementMode === 'parallel' ? 'selected' : ''}>${esc(tr('routingModeParallel'))}</option>
+                 </select>
+               </div>
+             </div>
+             <div class="field mt-2">
+               <label>${esc(tr('scenarioPrefPlanModelsLabel'))}</label>
+               ${renderPreferredModelChips('plan', uiRoutingContext.planSlots, scnDraft.routingOverride?.preferredPlanModels)}
+             </div>
+             <div class="field mt-2">
+               <label>${esc(tr('scenarioPrefImplModelsLabel'))}</label>
+               ${renderPreferredModelChips('implement', uiRoutingContext.implementSlots, scnDraft.routingOverride?.preferredImplementModels)}
+             </div>
+             <label class="brew-switch-wrap mt-2">
+               <input type="checkbox" ${idAttrs('scn-requires-file-tools')} ${scnDraft.compatibility?.requiresPlanFileTools ? 'checked' : ''}${configLocked ? ' disabled' : ''} />
+               <span>${esc(tr('scenarioRequiresFileToolsLabel'))}</span>
+             </label>
+             <div class="muted mt-2">${esc(tr('scenarioMismatchPolicyNote'))}</div>
+           </details>
+           <div class="editor-footer mt-3">
+             <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-cancel')}>${esc(tr('cancel'))}</button>
+             <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-scenario-save')}${configLocked ? ' disabled' : ''}>${esc(tr('scenarioSaveBtn'))}</button>
+           </div>
+         </div>`
+      : '';
     const stagePromptsCard = showStagePrompts
       ? `
       <section class="card">
         <details data-details-id="stage-prompts">
           <summary class="stage-prompts-summary">
-            <span>${esc(tr('stagePromptsSummary'))}</span>
-            <span class="badge ${savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}" data-stage-prompts-summary-badge>${esc(savedEnabledCount > 0 ? tr('stagePromptsActiveCount', { enabled: savedEnabledCount, total: 3 }) : tr('stagePromptsAllOff'))}</span>
+            <span>${esc(tr('scenarioPresetsTitle'))}</span>
+            <span class="badge ${enabledScenarioCount > 0 || savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}" data-stage-prompts-summary-badge>${esc(scenarioSummaryBadge)}</span>
           </summary>
           <div class="stage-prompts-toolbar">
             <div class="label-with-tip">
               <span class="muted">${esc(tr('infoTipLabel'))}</span>
-              ${renderInfoTip({ id: 'stage-prompts-global', title: tr('stagePromptsSummary'), text: tr('stagePromptsGlobalHint') })}
+              ${renderInfoTip({ id: 'scenario-presets-global', title: tr('scenarioPresetsTitle'), text: tr('scenarioPresetsGlobalHint') })}
             </div>
             <div class="slot-actions">
-              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-copy-ai-template')}>${esc(tr('stagePromptsCopyAiTemplateBtn'))}</button>
-              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export')}>${esc(tr('stagePromptsExportBtn'))}</button>
-              <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-toggle')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportBtn'))}</button>
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-copy-ai-template')}>${esc(tr('stagePromptsCopyAiTemplateBtn'))}</button>
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-export-all')}${scenarioPresets.length === 0 ? ' disabled' : ''}>${esc(tr('colabPresetExportAllBtn'))}</button>
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-import-toggle')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportBtn'))}</button>
+              <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-scenario-add')}${configLocked ? ' disabled' : ''}>${esc(tr('scenarioAddBtn'))}</button>
             </div>
           </div>
           ${
-            uiState.stagePromptsExportText
+            uiState.scenarioPresetExportText
               ? `<div class="quota-box stack-sm mb-3">
                    <div class="card-header">
-                     <strong>${esc(tr('stagePromptsExportTitle'))}</strong>
+                     <strong>${esc(tr('scenarioExportTitle'))}</strong>
                      <div class="slot-actions">
-                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-copy')}>${esc(tr('copy'))}</button>
-                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-download')}>${esc(tr('stagePromptsDownloadJsonBtn'))}</button>
-                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-close')}>${esc(tr('cancel'))}</button>
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-export-copy')}>${esc(tr('copy'))}</button>
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-export-download')}>${esc(tr('stagePromptsDownloadJsonBtn'))}</button>
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-export-close')}>${esc(tr('cancel'))}</button>
                      </div>
                    </div>
-                   <textarea ${idAttrs('stage-prompts-export-box')} class="mono" rows="8" readonly>${esc(uiState.stagePromptsExportText)}</textarea>
+                   <textarea ${idAttrs('scenario-export-box')} class="mono" rows="8" readonly>${esc(uiState.scenarioPresetExportText)}</textarea>
                  </div>`
               : ''
           }
           ${
-            uiState.stagePromptsImportOpen
+            uiState.scenarioPresetImportOpen
               ? `<div class="quota-box stack-sm mb-3">
                    <div class="card-header">
-                     <strong>${esc(tr('stagePromptsImportTitle'))}</strong>
+                     <strong>${esc(tr('scenarioImportTitle'))}</strong>
                      <div class="slot-actions">
                        <label class="btn btn-sm btn-file-label">
                          ${esc(tr('stagePromptsImportFileBtn'))}
-                         <input type="file" ${idAttrs('stage-prompts-import-file')} accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="file-input-hidden"${configLocked ? ' disabled' : ''} />
+                         <input type="file" ${idAttrs('scenario-import-file')} accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="file-input-hidden"${configLocked ? ' disabled' : ''} />
                        </label>
-                       <select class="select-auto" ${idAttrs('stage-prompts-import-mode')}${configLocked ? ' disabled' : ''}>
-                         <option value="merge" ${uiState.stagePromptsImportMode !== 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeMerge'))}</option>
-                         <option value="replace" ${uiState.stagePromptsImportMode === 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeReplace'))}</option>
+                       <select class="select-auto" ${idAttrs('scenario-import-mode')}${configLocked ? ' disabled' : ''}>
+                         <option value="merge" ${uiState.scenarioPresetImportMode !== 'replace' ? 'selected' : ''}>${esc(tr('scenarioImportModeMerge'))}</option>
+                         <option value="replace" ${uiState.scenarioPresetImportMode === 'replace' ? 'selected' : ''}>${esc(tr('scenarioImportModeReplace'))}</option>
                        </select>
                      </div>
                    </div>
-                   <textarea ${idAttrs('stage-prompts-import-box')} class="mono" rows="7" placeholder="${esc(tr('stagePromptsImportPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(uiState.stagePromptsImportText)}</textarea>
+                   <textarea ${idAttrs('scenario-import-box')} class="mono" rows="7" placeholder="${esc(tr('scenarioImportPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(uiState.scenarioPresetImportText)}</textarea>
                    <div class="editor-footer">
-                     <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-cancel')}>${esc(tr('cancel'))}</button>
-                     <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-stage-prompts-import-confirm')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportConfirmBtn'))}</button>
+                     <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-import-cancel')}>${esc(tr('cancel'))}</button>
+                     <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-scenario-import-confirm')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportConfirmBtn'))}</button>
                    </div>
                  </div>`
               : ''
           }
-          <div class="stage-prompts-stack">
-            ${renderStagePromptPanel('overall', 'stagePromptOverallTitle', 'stagePromptOverallHint', 'stagePromptOverallPlaceholder')}
-            <div class="grid-2">
-              ${renderStagePromptPanel('plan', 'stagePromptPlanTitle', 'stagePromptPlanHint', 'stagePromptPlanPlaceholder')}
-              ${renderStagePromptPanel('implement', 'stagePromptImplementTitle', 'stagePromptImplementHint', 'stagePromptImplementPlaceholder')}
+          ${scenarioListHtml}
+          ${scnEditorHtml}
+          <details class="mt-3 scenario-preset-default-details" data-details-id="stage-prompts-default">
+            <summary class="stage-prompts-summary">
+              <span>${esc(tr('scenarioDefaultPromptsSummary'))}</span>
+              <span class="badge ${savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}">${esc(savedEnabledCount > 0 ? tr('stagePromptsActiveCount', { enabled: savedEnabledCount, total: 3 }) : tr('stagePromptsAllOff'))}</span>
+            </summary>
+            <div class="stage-prompts-toolbar mt-2">
+              <div class="label-with-tip">
+                <span class="muted">${esc(tr('infoTipLabel'))}</span>
+                ${renderInfoTip({ id: 'stage-prompts-global', title: tr('stagePromptsSummary'), text: tr('stagePromptsGlobalHint') })}
+              </div>
+              <div class="slot-actions">
+                <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-copy-ai-template')}>${esc(tr('stagePromptsCopyAiTemplateBtn'))}</button>
+                <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export')}>${esc(tr('stagePromptsExportBtn'))}</button>
+                <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-toggle')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportBtn'))}</button>
+              </div>
             </div>
-          </div>
-          <div class="stage-prompts-actions mt-3">
-            <button type="button" class="btn btn-primary" ${idAttrs('btn-save-stage-prompts')}${uiState.routingSaving || configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
-            <span class="badge badge-warn" data-stage-prompts-dirty${isStagePromptsDirty ? '' : ' hidden'}>${esc(tr('stagePromptUnsaved'))}</span>
-          </div>
+            ${
+              uiState.stagePromptsExportText
+                ? `<div class="quota-box stack-sm mb-3">
+                     <div class="card-header">
+                       <strong>${esc(tr('stagePromptsExportTitle'))}</strong>
+                       <div class="slot-actions">
+                         <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-copy')}>${esc(tr('copy'))}</button>
+                         <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-download')}>${esc(tr('stagePromptsDownloadJsonBtn'))}</button>
+                         <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-export-close')}>${esc(tr('cancel'))}</button>
+                       </div>
+                     </div>
+                     <textarea ${idAttrs('stage-prompts-export-box')} class="mono" rows="8" readonly>${esc(uiState.stagePromptsExportText)}</textarea>
+                   </div>`
+                : ''
+            }
+            ${
+              uiState.stagePromptsImportOpen
+                ? `<div class="quota-box stack-sm mb-3">
+                     <div class="card-header">
+                       <strong>${esc(tr('stagePromptsImportTitle'))}</strong>
+                       <div class="slot-actions">
+                         <label class="btn btn-sm btn-file-label">
+                           ${esc(tr('stagePromptsImportFileBtn'))}
+                           <input type="file" ${idAttrs('stage-prompts-import-file')} accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="file-input-hidden"${configLocked ? ' disabled' : ''} />
+                         </label>
+                         <select class="select-auto" ${idAttrs('stage-prompts-import-mode')}${configLocked ? ' disabled' : ''}>
+                           <option value="merge" ${uiState.stagePromptsImportMode !== 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeMerge'))}</option>
+                           <option value="replace" ${uiState.stagePromptsImportMode === 'replace' ? 'selected' : ''}>${esc(tr('stagePromptsImportModeReplace'))}</option>
+                         </select>
+                       </div>
+                     </div>
+                     <textarea ${idAttrs('stage-prompts-import-box')} class="mono" rows="7" placeholder="${esc(tr('stagePromptsImportPlaceholder'))}"${configLocked ? ' disabled' : ''}>${esc(uiState.stagePromptsImportText)}</textarea>
+                     <div class="editor-footer">
+                       <button type="button" class="btn btn-sm" ${idAttrs('btn-stage-prompts-import-cancel')}>${esc(tr('cancel'))}</button>
+                       <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-stage-prompts-import-confirm')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportConfirmBtn'))}</button>
+                     </div>
+                   </div>`
+                : ''
+            }
+            <div class="stage-prompts-stack">
+              ${renderStagePromptPanel('overall', 'stagePromptOverallTitle', 'stagePromptOverallHint', 'stagePromptOverallPlaceholder')}
+              <div class="grid-2">
+                ${renderStagePromptPanel('plan', 'stagePromptPlanTitle', 'stagePromptPlanHint', 'stagePromptPlanPlaceholder')}
+                ${renderStagePromptPanel('implement', 'stagePromptImplementTitle', 'stagePromptImplementHint', 'stagePromptImplementPlaceholder')}
+              </div>
+            </div>
+            <div class="stage-prompts-actions mt-3">
+              <button type="button" class="btn btn-primary" ${idAttrs('btn-save-stage-prompts')}${uiState.routingSaving || configLocked ? ' disabled' : ''}>${esc(tr('save'))}</button>
+              <span class="badge badge-warn" data-stage-prompts-dirty${isStagePromptsDirty ? '' : ' hidden'}>${esc(tr('stagePromptUnsaved'))}</span>
+            </div>
+          </details>
         </details>
       </section>`
       : '';
@@ -2065,6 +2651,571 @@ export function createRoutingTab(ctx) {
       uiState.stagePromptsImportText = '';
       render({ preserveView: true });
     }
+  });
+
+  // ---- Scenario Presets Events ----
+  const getLiveRoutingContextForScenario = () => {
+    const cfg = uiState.data?.config || {};
+    const r = cfg.routing && typeof cfg.routing === 'object' ? cfg.routing : {};
+    const providers = cfg.providers && typeof cfg.providers === 'object' ? cfg.providers : {};
+    const mapActive = (stage) => {
+      const list = Array.isArray(r[stage]) ? r[stage] : [];
+      const out = [];
+      for (const s of list) {
+        if (!s || typeof s !== 'object' || s.enabled === false) continue;
+        const p = Object.hasOwn(providers, s.providerId) ? providers[s.providerId] : null;
+        if (!p || p.enabled === false) continue;
+        const wire = String(p.wireApi || '').toLowerCase();
+        const runner = String(s.runner || 'auto').toLowerCase();
+        const cliKey = String(p.cli || '').toLowerCase();
+        const cliInfo = cliKey ? uiState.data?.clis?.[cliKey] : null;
+        const isCliMissing = Boolean(cliKey && cliInfo && cliInfo.installed === false);
+        const isPackyGeminiGroup =
+          isUnifiedPackyProviderUi(p) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '').trim());
+        const isHttpOnly =
+          stage === 'plan' &&
+          (runner === 'http' ||
+            (wire === 'gemini' && runner === 'auto') ||
+            (isPackyGeminiGroup && runner === 'auto') ||
+            (isCliMissing && runner === 'auto'));
+        const effectiveModel = String(s.model || p.defaultModel || '').trim();
+        out.push({
+          providerId: s.providerId,
+          providerName: String(p.name || s.providerId),
+          model: String(s.model || '').trim(),
+          effectiveModel,
+          tokenGroup: String(s.tokenGroup || '').trim().toLowerCase(),
+          runner,
+          effort: p.cli === 'agy' ? '' : String(s.effort || '').trim(),
+          isHttpOnly,
+        });
+      }
+      return out;
+    };
+    return {
+      triggerMode: cfg.triggerMode === 'global' ? 'global' : 'keywords',
+      planMode: r.planMode || 'serial',
+      planConcurrency: r.planConcurrency ?? r.maxParallel ?? 2,
+      implementMode: r.implementMode || 'serial',
+      implementConcurrency: r.implementConcurrency ?? r.maxParallel ?? 2,
+      planSlots: mapActive('plan'),
+      implementSlots: mapActive('implement'),
+    };
+  };
+  const getSavedScenarioPresets = () =>
+    normalizeScenarioPresets(uiState.data?.config?.routing?.scenarioPresets, []);
+  const openScenarioDraft = (preset, editingId) => {
+    uiState.scenarioPresetEditingId = editingId;
+    uiState.scenarioPresetDraft = {
+      id: preset.id,
+      name: preset.name || '',
+      enabled: preset.enabled !== false,
+      matchMode: preset.matchMode === 'keyword_only' ? 'keyword_only' : 'keyword_or_intent',
+      keywordsText: Array.isArray(preset.keywords) ? preset.keywords.join(', ') : '',
+      whenToUse: preset.whenToUse || '',
+      routingOverride: normalizeRoutingOverride(preset.routingOverride),
+      stagePrompts: structuredClone(preset.stagePrompts || {}),
+      compatibility: structuredClone(preset.compatibility || { requiresPlanFileTools: false, authoredModels: [] }),
+    };
+    uiState.scenarioPresetExportText = '';
+    uiState.scenarioPresetImportOpen = false;
+    render({ preserveView: true });
+  };
+
+  byId('btn-scenario-add')?.addEventListener('click', () => {
+    if (isConfigLockedByActiveRun()) return;
+    openScenarioDraft(createEmptyScenarioPreset(), '__new__');
+  });
+
+  byId('btn-scenario-copy-ai-template')?.addEventListener('click', async () => {
+    const tpl = buildScenarioPresetsAiTemplate(
+      uiState.lang,
+      getSavedScenarioPresets(),
+      getLiveRoutingContextForScenario(),
+    );
+    const ok = await copyTextToClipboard(tpl);
+    showToast(ok ? tr('toastScenarioAiTemplateCopied') : selectCopyShortcutToast());
+  });
+
+  byId('btn-scenario-export-all')?.addEventListener('click', () => {
+    try {
+      const payload = exportScenarioPresetsPayload(getSavedScenarioPresets());
+      uiState.scenarioPresetExportText = JSON.stringify(payload, null, 2);
+      uiState.scenarioPresetImportOpen = false;
+      render({ preserveView: true });
+    } catch (err) {
+      showToast(err?.message || tr('actionFailed'));
+    }
+  });
+
+  byId('btn-scenario-export-copy')?.addEventListener('click', async () => {
+    if (!uiState.scenarioPresetExportText) return;
+    const ok = await copyTextToClipboard(uiState.scenarioPresetExportText);
+    if (ok) {
+      showToast(tr('toastCopied'));
+      return;
+    }
+    const box = byId('scenario-export-box');
+    if (box) {
+      box.focus?.();
+      box.select?.();
+    }
+    showToast(selectCopyShortcutToast());
+  });
+
+  byId('btn-scenario-export-download')?.addEventListener('click', async () => {
+    if (!uiState.scenarioPresetExportText) return;
+    try {
+      const hostRes = await hostBridge?.downloadFile?.({
+        fileName: 'scenario-presets.json',
+        mimeType: 'application/json;charset=utf-8',
+        text: uiState.scenarioPresetExportText,
+      });
+      if (hostRes) return;
+    } catch {
+      // fall through
+    }
+    try {
+      const blob = new Blob([uiState.scenarioPresetExportText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'scenario-presets.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      showToast(selectCopyShortcutToast());
+    }
+  });
+
+  byId('btn-scenario-export-close')?.addEventListener('click', () => {
+    uiState.scenarioPresetExportText = '';
+    render({ preserveView: true });
+  });
+
+  byId('btn-scenario-import-toggle')?.addEventListener('click', () => {
+    uiState.scenarioPresetImportOpen = !uiState.scenarioPresetImportOpen;
+    if (uiState.scenarioPresetImportOpen) uiState.scenarioPresetExportText = '';
+    render({ preserveView: true });
+  });
+
+  byId('btn-scenario-import-cancel')?.addEventListener('click', () => {
+    uiState.scenarioPresetImportOpen = false;
+    render({ preserveView: true });
+  });
+
+  byId('scenario-import-mode')?.addEventListener('change', (ev) => {
+    uiState.scenarioPresetImportMode = ev.currentTarget.value === 'replace' ? 'replace' : 'merge';
+  });
+
+  byId('scenario-import-box')?.addEventListener('input', (ev) => {
+    uiState.scenarioPresetImportText = ev.currentTarget.value;
+  });
+
+  byId('scenario-import-file')?.addEventListener('change', async (ev) => {
+    const inputEl = ev.currentTarget;
+    if (isConfigLockedByActiveRun()) {
+      if (inputEl) inputEl.value = '';
+      return;
+    }
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    try {
+      uiState.scenarioPresetImportText = await file.text();
+      render({ preserveView: true });
+    } catch {
+      showToast(tr('actionFailed'));
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
+  });
+
+  byId('btn-scenario-import-confirm')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const rawText = String(byId('scenario-import-box')?.value ?? uiState.scenarioPresetImportText ?? '').trim();
+    if (!rawText) {
+      showToast(tr('errScenarioImportInvalid'));
+      return;
+    }
+    const mode = byId('scenario-import-mode')?.value === 'replace' ? 'replace' : 'merge';
+    let parsed;
+    try {
+      parsed = parseScenarioPresetsImportJson(rawText, {
+        mode,
+        existing: getSavedScenarioPresets(),
+      });
+    } catch (err) {
+      const msg = String(err?.message || '').trim();
+      const translated = msg ? translateServerMessage(uiState.lang, msg) : '';
+      showToast(
+        translated && translated !== '配置参数错误' && msg !== '配置参数错误'
+          ? translated
+          : tr('errScenarioImportInvalid'),
+      );
+      return;
+    }
+    const ok = await saveRoutingLocked(
+      { routing: { scenarioPresets: parsed.presets } },
+      'toastScenarioImported',
+      btn,
+      { count: parsed.totalCount },
+    );
+    if (ok) {
+      uiState.scenarioPresetImportOpen = false;
+      uiState.scenarioPresetImportText = '';
+      uiState.scenarioPresetEditingId = null;
+      uiState.scenarioPresetDraft = null;
+      render({ preserveView: true });
+    }
+  });
+
+  panelRoot.querySelectorAll('[data-scenario-toggle]').forEach((chk) => {
+    chk.addEventListener('change', async () => {
+      const id = chk.dataset.scenarioToggle;
+      const list = getSavedScenarioPresets();
+      const target = list.find((p) => p.id === id);
+      if (!target) return;
+      const nextEnabled = Boolean(chk.checked);
+      target.enabled = nextEnabled;
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: list } }, 'toastScenarioSaved', chk);
+      if (!ok && chk.isConnected) chk.checked = !nextEnabled;
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-scenario-calibrate]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.scenarioCalibrate;
+      const preset = getSavedScenarioPresets().find((p) => p.id === id);
+      if (!preset) return;
+      const rc = getLiveRoutingContextForScenario();
+      const compat = evaluateScenarioPresetCompatibility(preset, rc);
+      const tpl = buildScenarioPresetCalibrateAiTemplate(uiState.lang, preset, rc, compat);
+      const ok = await copyTextToClipboard(tpl);
+      showToast(ok ? tr('toastScenarioCalibrateCopied') : selectCopyShortcutToast());
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-scenario-export-one]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.scenarioExportOne;
+      try {
+        const payload = exportScenarioPresetsPayload(getSavedScenarioPresets(), { presetId: id });
+        uiState.scenarioPresetExportText = JSON.stringify(payload, null, 2);
+        uiState.scenarioPresetImportOpen = false;
+        render({ preserveView: true });
+      } catch (err) {
+        showToast(err?.message || tr('actionFailed'));
+      }
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-scenario-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (isConfigLockedByActiveRun()) return;
+      const id = btn.dataset.scenarioEdit;
+      const preset = getSavedScenarioPresets().find((p) => p.id === id);
+      if (!preset) return;
+      openScenarioDraft(preset, id);
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-scenario-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (isConfigLockedByActiveRun()) return;
+      const id = btn.dataset.scenarioDel;
+      const next = getSavedScenarioPresets().filter((p) => p.id !== id);
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: next } }, 'toastScenarioDeleted', btn);
+      if (ok && uiState.scenarioPresetEditingId === id) {
+        uiState.scenarioPresetEditingId = null;
+        uiState.scenarioPresetDraft = null;
+      }
+    });
+  });
+
+  // Scenario draft editor bindings
+  const draft = uiState.scenarioPresetDraft;
+  if (draft) {
+    byId('scn-name')?.addEventListener('input', (ev) => { draft.name = ev.currentTarget.value; });
+    byId('scn-id')?.addEventListener('input', (ev) => { draft.id = ev.currentTarget.value; });
+    byId('scn-match-mode')?.addEventListener('change', (ev) => {
+      draft.matchMode = ev.currentTarget.value === 'keyword_only' ? 'keyword_only' : 'keyword_or_intent';
+    });
+    byId('scn-keywords')?.addEventListener('input', (ev) => { draft.keywordsText = ev.currentTarget.value; });
+    byId('scn-when')?.addEventListener('input', (ev) => { draft.whenToUse = ev.currentTarget.value; });
+    byId('scn-plan-mode')?.addEventListener('change', (ev) => {
+      draft.routingOverride = normalizeRoutingOverride({ ...draft.routingOverride, planMode: ev.currentTarget.value });
+    });
+    byId('scn-impl-mode')?.addEventListener('change', (ev) => {
+      draft.routingOverride = normalizeRoutingOverride({ ...draft.routingOverride, implementMode: ev.currentTarget.value });
+    });
+    byId('scn-requires-file-tools')?.addEventListener('change', (ev) => {
+      draft.compatibility = { ...(draft.compatibility || {}), requiresPlanFileTools: Boolean(ev.currentTarget.checked) };
+    });
+    const syncScenarioStageUi = (k) => {
+      const entry = draft.stagePrompts?.[k] || { enabled: false, text: '' };
+      const panel = panelRoot.querySelector(`[data-scenario-stage-panel="${k}"]`);
+      if (panel) panel.classList.toggle('is-active', Boolean(entry.enabled));
+      const emptyEl = panelRoot.querySelector(`[data-scenario-stage-empty="${k}"]`);
+      if (emptyEl) emptyEl.hidden = !(entry.enabled && String(entry.text || '').trim().length === 0);
+      const countEl = panelRoot.querySelector(`[data-scenario-stage-count="${k}"]`);
+      if (countEl) {
+        const len = String(entry.text || '').length;
+        countEl.textContent = `${len} / ${MAX_PROMPT_CHARS}`;
+        countEl.classList.toggle('is-limit', len >= MAX_PROMPT_CHARS);
+      }
+      const clearBtn = panelRoot.querySelector(`[data-scenario-stage-clear="${k}"]`);
+      if (clearBtn) clearBtn.disabled = isConfigLockedByActiveRun() || !entry.text;
+    };
+    panelRoot.querySelectorAll('[data-scenario-stage-toggle]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const k = chk.dataset.scenarioStageToggle;
+        if (!STAGE_PROMPT_KEYS.includes(k)) return;
+        draft.stagePrompts[k] = { ...(draft.stagePrompts[k] || { text: '' }), enabled: Boolean(chk.checked) };
+        syncScenarioStageUi(k);
+      });
+    });
+    panelRoot.querySelectorAll('[data-scenario-stage-text]').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        const k = ta.dataset.scenarioStageText;
+        if (!STAGE_PROMPT_KEYS.includes(k)) return;
+        draft.stagePrompts[k] = { ...(draft.stagePrompts[k] || { enabled: false }), text: ta.value };
+        syncScenarioStageUi(k);
+      });
+    });
+    panelRoot.querySelectorAll('[data-scenario-stage-example]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.scenarioStageExample;
+        if (!STAGE_PROMPT_KEYS.includes(k) || isConfigLockedByActiveRun()) return;
+        const example = tr(EXAMPLE_KEYS[k]);
+        draft.stagePrompts[k] = { ...(draft.stagePrompts[k] || { enabled: false }), text: example };
+        const ta = panelRoot.querySelector(`[data-scenario-stage-text="${k}"]`);
+        if (ta) {
+          ta.value = example;
+          ta.focus();
+        }
+        syncScenarioStageUi(k);
+      });
+    });
+    panelRoot.querySelectorAll('[data-scenario-stage-clear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.scenarioStageClear;
+        if (!STAGE_PROMPT_KEYS.includes(k) || isConfigLockedByActiveRun()) return;
+        draft.stagePrompts[k] = { ...(draft.stagePrompts[k] || { enabled: false }), text: '' };
+        const ta = panelRoot.querySelector(`[data-scenario-stage-text="${k}"]`);
+        if (ta) {
+          ta.value = '';
+          ta.focus();
+        }
+        syncScenarioStageUi(k);
+      });
+    });
+    const prefKeyOf = (item) =>
+      `${String(item?.providerId || '').trim().toLowerCase()}|${String(item?.model || '').trim().toLowerCase()}|${String(item?.tokenGroup || '').trim().toLowerCase()}`;
+    panelRoot.querySelectorAll('[data-scenario-pref-toggle]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const stg = chk.dataset.scenarioPrefToggle;
+        const field = stg === 'plan' ? 'preferredPlanModels' : 'preferredImplementModels';
+        const entry = {
+          providerId: chk.dataset.prefProvider || '',
+          model: chk.dataset.prefModel || '',
+          ...(chk.dataset.prefGroup ? { tokenGroup: chk.dataset.prefGroup } : {}),
+        };
+        const cur = Array.isArray(draft.routingOverride?.[field]) ? [...draft.routingOverride[field]] : [];
+        const key = prefKeyOf(entry);
+        const next = chk.checked
+          ? cur.some((x) => prefKeyOf(x) === key)
+            ? cur
+            : [...cur, entry].slice(0, MAX_SCENARIO_PREFERRED_MODELS)
+          : cur.filter((x) => prefKeyOf(x) !== key);
+        draft.routingOverride = normalizeRoutingOverride({ ...draft.routingOverride, [field]: next });
+      });
+    });
+    panelRoot.querySelectorAll('[data-scenario-pref-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const stg = btn.dataset.scenarioPrefRemove;
+        const field = stg === 'plan' ? 'preferredPlanModels' : 'preferredImplementModels';
+        const key = prefKeyOf({
+          providerId: btn.dataset.prefProvider || '',
+          model: btn.dataset.prefModel || '',
+          tokenGroup: btn.dataset.prefGroup || '',
+        });
+        const cur = Array.isArray(draft.routingOverride?.[field]) ? draft.routingOverride[field] : [];
+        draft.routingOverride = normalizeRoutingOverride({
+          ...draft.routingOverride,
+          [field]: cur.filter((x) => prefKeyOf(x) !== key),
+        });
+        render({ preserveView: true });
+      });
+    });
+    byId('btn-scenario-cancel')?.addEventListener('click', () => {
+      uiState.scenarioPresetEditingId = null;
+      uiState.scenarioPresetDraft = null;
+      render({ preserveView: true });
+    });
+    byId('btn-scenario-save')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const rc = getLiveRoutingContextForScenario();
+      const activeModels = collectScenarioActiveModels(rc);
+      const rawCandidate = {
+        id: String(byId('scn-id')?.value ?? draft.id ?? '').trim(),
+        name: String(byId('scn-name')?.value ?? draft.name ?? '').trim(),
+        enabled: draft.enabled !== false,
+        matchMode: draft.matchMode,
+        keywords: String(byId('scn-keywords')?.value ?? draft.keywordsText ?? '')
+          .split(/[,，\n]/u)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        whenToUse: String(byId('scn-when')?.value ?? draft.whenToUse ?? '').trim(),
+        routingOverride: normalizeRoutingOverride(draft.routingOverride),
+        stagePrompts: draft.stagePrompts,
+        compatibility: {
+          requiresPlanFileTools: Boolean(draft.compatibility?.requiresPlanFileTools),
+          authoredModels: activeModels,
+        },
+      };
+      let validated;
+      try {
+        validated = validateStrictScenarioPresetInput(rawCandidate, { requireId: false });
+      } catch (err) {
+        showToast(translateServerMessage(uiState.lang, err?.message || '') || err?.message || tr('actionFailed'));
+        return;
+      }
+      const existingList = getSavedScenarioPresets();
+      const editId = uiState.scenarioPresetEditingId;
+      let nextList;
+      if (editId && editId !== '__new__') {
+        const idx = existingList.findIndex((p) => p.id === editId);
+        if (idx >= 0) {
+          nextList = [...existingList];
+          nextList[idx] = validated;
+        } else {
+          nextList = [...existingList, validated];
+        }
+      } else {
+        if (existingList.length >= MAX_SCENARIO_PRESETS) {
+          showToast(tr('errScenarioMaxPresets'));
+          return;
+        }
+        if (existingList.some((p) => p.id === validated.id)) {
+          showToast(tr('errScenarioDuplicateId'));
+          return;
+        }
+        nextList = [...existingList, validated];
+      }
+      const conflict = findScenarioPresetKeywordConflict(nextList);
+      if (conflict) {
+        showToast(formatScenarioKeywordConflictError(conflict));
+        return;
+      }
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastScenarioSaved', btn);
+      if (ok) {
+        uiState.scenarioPresetEditingId = null;
+        uiState.scenarioPresetDraft = null;
+        render({ preserveView: true });
+      }
+    });
+  }
+
+  // Scenario preset drag & keyboard priority reorder
+  panelRoot.querySelectorAll('[data-scenario-drag-idx]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || uiState.dragging || uiState.routingSaving || isConfigLockedByActiveRun()) return;
+      const fromIdx = Number(handle.dataset.scenarioDragIdx);
+      const listEl = panelRoot.querySelector('[data-scenario-list="1"]');
+      if (!listEl) return;
+      const rowEls = [...listEl.querySelectorAll('[data-scenario-row]')];
+      if (rowEls.length <= 1 || !Number.isInteger(fromIdx) || fromIdx < 0 || fromIdx >= rowEls.length) return;
+      ev.preventDefault();
+      let captured = false;
+      try {
+        handle.setPointerCapture(ev.pointerId);
+        captured = Boolean(handle.hasPointerCapture?.(ev.pointerId));
+      } catch {
+        // fallback to window
+      }
+      const moveTarget = captured ? handle : window;
+      uiState.dragging = true;
+      const sourceRow = rowEls[fromIdx];
+      sourceRow?.classList.add('is-dragging');
+      const rowMids = rowEls.map((r) => {
+        const rect = r.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      });
+      let insertIdx = fromIdx;
+      const clearMarkers = () => rowEls.forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+      const onMove = (moveEv) => {
+        if (moveEv.pointerId !== ev.pointerId) return;
+        clearMarkers();
+        const y = moveEv.clientY;
+        let computed = rowEls.length - 1;
+        for (let i = 0; i < rowMids.length; i++) {
+          if (y < rowMids[i]) {
+            computed = i;
+            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
+            insertIdx = i > fromIdx ? i - 1 : i;
+            return;
+          }
+        }
+        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
+        insertIdx = computed;
+      };
+      let cleaned = false;
+      const cleanup = ({ flush = true } = {}) => {
+        if (cleaned) return;
+        cleaned = true;
+        clearActivePointerDragCleanup(abortDrag);
+        uiState.dragging = false;
+        clearMarkers();
+        sourceRow?.classList.remove('is-dragging');
+        moveTarget.removeEventListener('pointermove', onMove);
+        moveTarget.removeEventListener('pointerup', onUp);
+        moveTarget.removeEventListener('pointercancel', onCancel);
+        if (captured) handle.removeEventListener('lostpointercapture', onCancel);
+        try {
+          if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        if (flush) flushDeferredDragUpdates();
+      };
+      const abortDrag = () => cleanup({ flush: false });
+      setActivePointerDragCleanup(abortDrag);
+      const onCancel = (cancelEv) => {
+        if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
+        cleanup();
+      };
+      const onUp = async (upEv) => {
+        if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
+        const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < rowEls.length;
+        cleanup();
+        if (!didMove) return;
+        const nextList = getSavedScenarioPresets();
+        if (fromIdx >= nextList.length || insertIdx >= nextList.length) return;
+        const [moved] = nextList.splice(fromIdx, 1);
+        nextList.splice(insertIdx, 0, moved);
+        await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved');
+      };
+      moveTarget.addEventListener('pointermove', onMove);
+      moveTarget.addEventListener('pointerup', onUp);
+      moveTarget.addEventListener('pointercancel', onCancel);
+      if (captured) handle.addEventListener('lostpointercapture', onCancel);
+    });
+    handle.addEventListener('keydown', async (ev) => {
+      if (uiState.routingSaving || isConfigLockedByActiveRun() || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return;
+      const idx = Number(handle.dataset.scenarioDragIdx);
+      const nextList = getSavedScenarioPresets();
+      if (!Number.isInteger(idx) || idx < 0 || idx >= nextList.length) return;
+      const target = ev.key === 'ArrowUp' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= nextList.length) return;
+      ev.preventDefault();
+      [nextList[idx], nextList[target]] = [nextList[target], nextList[idx]];
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved');
+      if (ok) {
+        panelRoot.querySelector(`[data-scenario-drag-idx="${target}"]`)?.focus();
+      }
+    });
   });
 
   routingExt?.bindEvents?.(extCtx, { saveRoutingLocked });

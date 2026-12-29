@@ -25,6 +25,7 @@ import { dirname } from 'node:path';
 import { normalizeBaseUrl } from './catalog.mjs';
 import { fetchWithRetry, formatNetworkError, isRetryableHttpStatus } from './net-retry.mjs';
 import {
+  firstNonEmptyPackyGroups,
   getKeyEffectivePackyGroups,
   getPackyGroupCompliance,
   isPackyCodeProvider,
@@ -1130,7 +1131,7 @@ export async function queryPackyTokenUsage({
         ),
       ];
     }
-    const directGroups = normalizePackyGroupList(data.groups ?? data.group_list ?? data.group ?? data.token_group);
+    const directGroups = firstNonEmptyPackyGroups(data.groups, data.group_list, data.group, data.token_group);
     const directAutoGroups = normalizePackyGroupList(data.auto_groups);
     const directGroup = directGroups[0] || '';
 

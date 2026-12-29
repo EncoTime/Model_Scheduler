@@ -44,12 +44,14 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
         'Show sanitized Model Scheduler priority queues, enabled providers, trigger mode, active runs, and cached quota summary.',
       input: {
         type: 'object',
-        properties: {},
+        properties: {
+          presetId: { type: 'string', description: 'Optional scenario preset ID to load Stage 1 requirements and compatibility notes on demand.' },
+        },
         additionalProperties: false,
       },
       options: { namespace: 'model_scheduler', codemode: true },
-      execute: async () => {
-        const res = await service.getRoutingSummary();
+      execute: async (input = {}) => {
+        const res = await service.getRoutingSummary({ presetId: input?.presetId });
         return { content: String(res?.text || '') };
       },
     },
@@ -66,6 +68,7 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
           preferredProvider: { type: 'string', description: 'Optional one-shot provider id or display name override.' },
           sessionTitle: { type: 'string', description: 'Optional short human-readable topic title (<= 72 chars) for the trace console.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
+          presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
         },
         required: ['task', 'workspacePath'],
         additionalProperties: false,
@@ -104,6 +107,7 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
           preferredProvider: { type: 'string', description: 'Optional one-shot provider id or display name override.' },
           sessionTitle: { type: 'string', description: 'Optional short human-readable topic title (<= 72 chars) for the trace console.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
+          presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
         },
         required: ['task', 'spec', 'workspacePath'],
         additionalProperties: false,

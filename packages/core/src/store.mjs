@@ -50,6 +50,10 @@ import {
   validateStagePromptsPatch,
 } from './stage-prompts.mjs';
 import {
+  normalizeScenarioPresets,
+  validateScenarioPresetsList,
+} from './scenario-presets.mjs';
+import {
   createDefaultTriggers,
   DEFAULT_TRIGGER_ID,
   MAX_SKILL_DESCRIPTION_LENGTH,
@@ -1075,6 +1079,7 @@ function createDefaultConfig({
       planConcurrency: 2,
       implementConcurrency: 2,
       stagePrompts: createDefaultStagePrompts(),
+      scenarioPresets: [],
       plan: [
         {
           id: `plan-${BUILTIN_ID}-default`,
@@ -1343,6 +1348,11 @@ function deepMergeConfig(base, incoming) {
       out.routing.stagePrompts = normalizeStagePrompts(incoming.routing.stagePrompts, out.routing.stagePrompts);
     } else {
       out.routing.stagePrompts = normalizeStagePrompts(out.routing.stagePrompts);
+    }
+    if (incoming.routing.scenarioPresets !== undefined) {
+      out.routing.scenarioPresets = normalizeScenarioPresets(incoming.routing.scenarioPresets, []);
+    } else {
+      out.routing.scenarioPresets = normalizeScenarioPresets(out.routing.scenarioPresets, []);
     }
     if (routingExtension?.finalizeMerged) {
       routingExtension.finalizeMerged(out.routing, incoming.routing, out);
@@ -2339,6 +2349,9 @@ class SchedulerStore {
     if (cfg.routing.stagePrompts !== undefined) {
       validateStagePromptsPatch(cfg.routing.stagePrompts);
     }
+    if (cfg.routing.scenarioPresets !== undefined) {
+      validateScenarioPresetsList(cfg.routing.scenarioPresets);
+    }
     for (const stage of ['plan', 'implement', ...extraRoutingStages]) {
       if (stage !== 'plan' && stage !== 'implement' && cfg.routing[stage] === undefined) {
         continue;
@@ -3125,6 +3138,9 @@ class SchedulerStore {
       }
       if ('stagePrompts' in routingPatch && routingPatch.stagePrompts !== undefined) {
         validateStagePromptsPatch(routingPatch.stagePrompts);
+      }
+      if ('scenarioPresets' in routingPatch && routingPatch.scenarioPresets !== undefined) {
+        validateScenarioPresetsList(routingPatch.scenarioPresets);
       }
       if (routingExtension?.validatePatch) {
         routingExtension.validatePatch(routingPatch);

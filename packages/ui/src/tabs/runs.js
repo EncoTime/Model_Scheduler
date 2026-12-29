@@ -165,6 +165,8 @@ export function createRunsTab(ctx) {
                       <div class="slot-title">
                         <span class="badge badge-info">${esc(r.stage === 'plan' ? tr('stagePlan') : tr('stageImplement'))}</span>
                         ${modeBadgeHtml}
+                        ${r.presetName || r.presetId ? `<span class="badge badge-muted" title="${esc(r.presetId || '')}">${esc(tr('runPresetBadge', { name: r.presetName || r.presetId }))}</span>` : ''}
+                        ${r.presetFallbackApplied ? `<span class="badge badge-warn" title="${esc(Array.isArray(r.presetFallbackReasons) ? r.presetFallbackReasons.join(' | ') : '')}">${esc(tr('runPresetFallbackBadge'))}</span>` : ''}
                         ${stBadge}
                         ${r.hostSurface && r.hostSurface !== 'app' ? `<span class="badge badge-muted">${esc(String(r.hostSurface).toUpperCase())}</span>` : ''}
                         ${runVer ? `<span class="badge badge-muted mono">v${esc(runVer)}</span>` : ''}

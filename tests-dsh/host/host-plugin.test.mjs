@@ -167,7 +167,8 @@ test('host plugin mounts full web surface, enforces owner RPC, live llm models, 
     assert.equal(registeredTools.length, 5);
     assert.ok(registeredRpc.has(RPC_CHANNEL));
     assert.equal(registeredSkills.length, 1);
-    assert.equal(registeredSections.length, 3);
+    assert.equal(registeredSections.length, 4);
+    assert.ok(registeredSections.some((s) => s.name === 'model-scheduler:scenario-presets'));
     assert.ok(registeredSections.every((s) => s.interpolate === false));
 
     // Reject non-owner peer on RPC

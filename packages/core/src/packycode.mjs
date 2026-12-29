@@ -221,7 +221,18 @@ export function normalizePackyGroupList(raw) {
   if (Array.isArray(raw)) {
     items = raw;
   } else if (typeof raw === 'string') {
-    items = raw.split(',');
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        items = Array.isArray(parsed) ? parsed : trimmed.split(',');
+      } catch {
+        items = trimmed.split(',');
+      }
+    } else {
+      items = trimmed.split(',');
+    }
   } else {
     return [];
   }
@@ -242,6 +253,14 @@ export function normalizePackyGroupList(raw) {
     return out.filter((g) => g !== 'auto');
   }
   return out;
+}
+
+export function firstNonEmptyPackyGroups(...candidates) {
+  for (const cand of candidates) {
+    const list = normalizePackyGroupList(cand);
+    if (list.length > 0) return list;
+  }
+  return [];
 }
 
 export function getKeyEffectivePackyGroups(keyEntry) {
@@ -819,7 +838,10 @@ function normalizeModelLimitsList(raw) {
 function normalizeTokenListItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const maskedKey = String(raw.key ?? '').trim();
-  const rawGroups = normalizePackyGroupList(raw.groups ?? raw.group_list ?? raw.group);
+  const keyPrefix = String(raw.key_prefix ?? '').trim();
+  const keyHint = String(raw.key_hint ?? '').trim();
+  const groupMode = String(raw.group_mode ?? '').trim().toLowerCase();
+  const rawGroups = firstNonEmptyPackyGroups(raw.groups, raw.group_list, raw.group, raw.token_group);
   const autoGroups = normalizePackyGroupList(raw.auto_groups);
   const resolvedGroups =
     rawGroups.length === 1 && rawGroups[0] === 'auto' && autoGroups.length > 0
@@ -838,6 +860,9 @@ function normalizeTokenListItem(raw) {
     id: raw.id ?? null,
     name,
     maskedKey,
+    keyPrefix,
+    keyHint,
+    groupMode,
     group,
     groups: resolvedGroups,
     autoGroups,
@@ -1028,13 +1053,17 @@ export async function fetchPackyConsoleTokens({
       const dedupId =
         norm.id !== null && norm.id !== undefined && String(norm.id).trim() !== ''
           ? `id:${norm.id}`
-          : `key:${norm.maskedKey || ''}|${norm.name || ''}|${norm.group || ''}`;
+          : `key:${norm.maskedKey || ''}|${norm.keyHint || ''}|${norm.name || ''}|${norm.group || ''}`;
       if (seenKeys.has(dedupId)) continue;
       seenKeys.add(dedupId);
       collected.push(norm);
       addedOnPage++;
     }
 
+      if (page === 0 && rawItems.length === 0 && totalCount === null && reqIdx === 0) {
+        page = 1;
+        continue;
+      }
       if (rawItems.length < pageSize || addedOnPage === 0) break;
       if (totalCount !== null && collected.length >= totalCount) break;
       if (page === 0 && reportedPage === 1) {
@@ -1072,26 +1101,53 @@ function stripSkPrefix(val) {
  * Upstream New-API strips `sk-` before masking (`key[:4] + "**********" + key[-4:]`, or for <=8 chars
  * `key[:2] + "****" + key[-2:]`), so both stripped and unstripped forms are checked.
  */
-export function matchesMaskedPackyKey(rawApiKey, maskedKey) {
+export function matchesMaskedPackyKey(rawApiKey, maskedKey, { keyPrefix = '', keyHint = '' } = {}) {
   const raw = String(rawApiKey ?? '').trim();
+  if (!raw) return false;
   const masked = String(maskedKey ?? '').trim();
-  if (!raw || !masked) return false;
-  if (raw === masked) return true;
-
   const rawNoSk = stripSkPrefix(raw);
-  const maskedNoSk = stripSkPrefix(masked);
-  if (rawNoSk && maskedNoSk && rawNoSk === maskedNoSk) return true;
 
   const checkPattern = (candidate, pattern) => {
-    const m = /^([A-Za-z0-9_-]+)\*{2,}([A-Za-z0-9_-]+)$/u.exec(pattern);
+    const m = /^([A-Za-z0-9_-]+)(?:\*{2,}|\.{2,})([A-Za-z0-9_-]+)$/u.exec(pattern);
     if (!m) return false;
     const [, prefix, suffix] = m;
     if (candidate.length < prefix.length + suffix.length) return false;
     return candidate.startsWith(prefix) && candidate.endsWith(suffix);
   };
 
-  if (checkPattern(rawNoSk, maskedNoSk)) return true;
-  if (checkPattern(raw, masked)) return true;
+  if (masked) {
+    if (raw === masked) return true;
+    const maskedNoSk = stripSkPrefix(masked);
+    if (rawNoSk && maskedNoSk && rawNoSk === maskedNoSk) return true;
+    if (checkPattern(rawNoSk, maskedNoSk)) return true;
+    if (checkPattern(raw, masked)) return true;
+  }
+
+  const hint = String(keyHint ?? '').trim();
+  if (hint) {
+    const normPrefix = String(keyPrefix ?? '').trim();
+    const schemeMatch = /^([A-Za-z0-9]+)-/u.exec(raw);
+    if (normPrefix && schemeMatch && schemeMatch[1].toLowerCase() !== normPrefix.toLowerCase()) {
+      return false;
+    }
+    const rawBody =
+      normPrefix && raw.toLowerCase().startsWith(`${normPrefix.toLowerCase()}-`)
+        ? raw.slice(normPrefix.length + 1)
+        : rawNoSk;
+    if (raw === keyHint || raw === hint || rawBody === hint) return true;
+    if (checkPattern(rawBody, hint) || checkPattern(raw, hint)) return true;
+    if (
+      hint.length >= 4 &&
+      hint.length % 2 === 0 &&
+      /^[A-Za-z0-9_-]+$/u.test(hint)
+    ) {
+      const half = hint.length / 2;
+      if (rawBody.length >= hint.length && rawBody.startsWith(hint.slice(0, half)) && rawBody.endsWith(hint.slice(-half))) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 
@@ -1103,7 +1159,14 @@ export function matchPackyKeyInConsoleTokens(apiKey, consoleTokens = [], tokenUs
   if (!apiKey || !Array.isArray(consoleTokens) || consoleTokens.length === 0) {
     return { matched: false, ambiguous: false, token: null, group: '', groups: [], autoGroups: [], tokenName: '' };
   }
-  const matches = consoleTokens.filter((item) => item && matchesMaskedPackyKey(apiKey, item.maskedKey));
+  const matches = consoleTokens.filter(
+    (item) =>
+      item &&
+      matchesMaskedPackyKey(apiKey, item.maskedKey, {
+        keyPrefix: item.keyPrefix,
+        keyHint: item.keyHint,
+      }),
+  );
   if (matches.length === 0) {
     return { matched: false, ambiguous: false, token: null, group: '', groups: [], autoGroups: [], tokenName: '' };
   }

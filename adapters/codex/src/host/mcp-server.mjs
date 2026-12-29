@@ -83,8 +83,10 @@ export async function startCodexMcpServer() {
     'get_routing_summary',
     {
       description:
-        'Show sanitized Model Scheduler priority queues, enabled providers, trigger mode, active runs, and cached quota summary.',
-      inputSchema: {},
+        'Show sanitized Model Scheduler priority queues, enabled providers, scenario presets, trigger mode, active runs, and cached quota summary.',
+      inputSchema: {
+        presetId: z.string().optional().describe('Optional scenario preset ID to load Stage 1 requirements and compatibility notes on demand.'),
+      },
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -92,8 +94,8 @@ export async function startCodexMcpServer() {
         openWorldHint: false,
       },
     },
-    async () => {
-      const res = await service.getRoutingSummary();
+    async ({ presetId } = {}) => {
+      const res = await service.getRoutingSummary({ presetId });
       return {
         content: [{ type: 'text', text: res.text }],
         structuredContent: res.data,
@@ -113,6 +115,7 @@ export async function startCodexMcpServer() {
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
         sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
+        presetId: z.string().optional().describe('Optional matched scenario preset ID.'),
       },
       annotations: {
         readOnlyHint: true,
@@ -151,6 +154,7 @@ export async function startCodexMcpServer() {
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
         sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
+        presetId: z.string().optional().describe('Optional matched scenario preset ID.'),
       },
       annotations: {
         readOnlyHint: false,

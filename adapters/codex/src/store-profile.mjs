@@ -53,7 +53,7 @@ export const CODEX_STORE_PROFILE = {
   providerTemplates: CODEX_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-codex-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.1.0',
+  defaultPluginVersion: '3.2.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'codex-model-scheduler.zip',
   resolveHostDataSurface,

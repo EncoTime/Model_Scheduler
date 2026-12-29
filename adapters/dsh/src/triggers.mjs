@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { containsSecretFragment } from '#core/redactor.mjs';
 import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildScenarioPresetsIndexBlock } from '#core/scenario-presets.mjs';
 import { buildWorkflowSkillBody } from '#core/triggers-core.mjs';
 
 export const DEFAULT_TRIGGER_ID = 'builtin-default';
@@ -122,6 +123,16 @@ export function buildWorkflowSkillContent(config = {}) {
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
+  const scenarioBlock =
+    config?.routing?.workflowEnabled === false
+      ? ''
+      : buildScenarioPresetsIndexBlock(config, {
+          scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+          summaryToolName: 'get_routing_summary',
+          planToolName: 'run_detail_plan',
+          implToolName: 'run_code_implement',
+        });
+  if (scenarioBlock) lines.push('', scenarioBlock);
   const stage1Block =
     config?.routing?.workflowEnabled === false
       ? ''

@@ -7,7 +7,7 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.1.0';
+export const FALLBACK_VERSION = '3.2.0';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',

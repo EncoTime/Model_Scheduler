@@ -6,6 +6,7 @@
 import { isNodeInShellPath } from './cli-manager.mjs';
 import { redactSecrets, safeShortMessage } from './redactor.mjs';
 import { summarizeStagePrompts } from './stage-prompts.mjs';
+import { summarizeScenarioPresets } from './scenario-presets.mjs';
 
 export const DIAGNOSTICS_FORMAT = 'model-scheduler-diagnostics/1';
 
@@ -75,7 +76,7 @@ function redactLocalPaths(text) {
 }
 
 export function buildDiagnosticsReport({
-  pluginVersion = '3.1.0',
+  pluginVersion = '3.2.0',
   config,
   publicKeys,
   cliStates,
@@ -268,6 +269,7 @@ export function buildDiagnosticsReport({
       maxParallel: config?.routing?.maxParallel ?? 2,
     },
     stagePrompts: summarizeStagePrompts(config),
+    scenarioPresets: summarizeScenarioPresets(config),
     routingRunners: {
       plan: (Array.isArray(config?.routing?.plan) ? config.routing.plan : [])
         .filter((s) => s && typeof s === 'object')

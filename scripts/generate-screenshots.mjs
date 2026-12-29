@@ -1,5 +1,6 @@
 /**
- * Dev-only automated 2× Retina screenshot generator for Model_Scheduler GitHub READMEs.
+ * Dev-only automated 2× Retina screenshot generator for Model_Scheduler GitHub READMEs
+ * and bilingual Feature & Configuration Guides (`docs/GUIDE.md`, `docs/GUIDE.zh-CN.md`).
  * Uses Node built-in http/WebSocket + local Google Chrome headless CDP (zero extra deps).
  * Reads the built `dist/plugin/ui/app.html` and injects an in-memory MCP App postMessage host mock.
  */
@@ -37,9 +38,153 @@ function makeResetIso(offsetMs) {
   return new Date(Date.now() + offsetMs).toISOString();
 }
 
+function buildScenarioPresetsMock(lang) {
+  const isZh = lang === 'zh';
+  return [
+    {
+      id: 'debug-bugfix',
+      name: isZh ? 'Debug 排障' : 'Debug & Bugfix',
+      enabled: true,
+      matchMode: 'keyword_or_intent',
+      keywords: isZh ? ['debug', '排查报错', '修复bug'] : ['debug', 'bugfix', 'root cause'],
+      whenToUse: isZh
+        ? '定位并修复报错、崩溃、回归缺陷或偶现问题'
+        : 'Diagnose and fix crashes, regressions, or failing tests',
+      routingOverride: {
+        planMode: 'inherit',
+        implementMode: 'serial',
+        preferredPlanModels: [],
+        preferredImplementModels: [],
+        mismatchPolicy: 'fallback_to_global',
+      },
+      stagePrompts: {
+        overall: {
+          enabled: true,
+          text: isZh
+            ? '- 先整理复现步骤、完整报错信息与相关日志，再交给细节规划。\n- 涉及第三方依赖问题时，先核对官方文档说明。'
+            : '- Collect exact reproduction steps, error stack, and logs before planning.\n- Verify library behavior against official docs when relevant.',
+        },
+        plan: {
+          enabled: true,
+          text: isZh
+            ? '- 按优先级列出根因假设、验证方法、最小改动位置与回归风险。'
+            : '- List root-cause hypotheses, verification steps, minimal fix sites, and regression risks.',
+        },
+        implement: {
+          enabled: true,
+          text: isZh
+            ? '- 先确认问题边界，再做最小改动修复并运行针对性测试，汇报实测结果。'
+            : '- Confirm scope, apply the minimal fix, run targeted tests, and report exact outputs.',
+        },
+      },
+      compatibility: {
+        requiresPlanFileTools: true,
+        authoredModels: ['gemini-4-carbon', 'gpt-5.4', 'deepseek-chat'],
+      },
+    },
+    {
+      id: 'game-feature-dev',
+      name: isZh ? '游戏功能开发' : 'Game Feature Dev',
+      enabled: true,
+      matchMode: 'keyword_or_intent',
+      keywords: isZh ? ['游戏开发', '玩法设计', '游戏功能'] : ['game dev', 'gameplay', 'game feature'],
+      whenToUse: isZh
+        ? '开发游戏玩法、战斗数值、关卡交互或渲染体验功能'
+        : 'Build gameplay systems, physics, controls, UI feedback, or rendering features',
+      routingOverride: {
+        planMode: 'ensemble',
+        implementMode: 'inherit',
+        preferredPlanModels: [{ providerId: 'agy', model: 'gemini-4-carbon' }],
+        preferredImplementModels: [],
+        mismatchPolicy: 'fallback_to_global',
+      },
+      stagePrompts: {
+        overall: {
+          enabled: true,
+          text: isZh
+            ? '- 先明确核心玩法循环、性能预算、帧率目标及引擎版本约束。'
+            : '- Clarify core loop, frame-rate/performance budget, and engine version constraints.',
+        },
+        plan: {
+          enabled: true,
+          text: isZh
+            ? '- 拆解状态机、数据结构、输入响应、资源释放与边界碰撞情况。'
+            : '- Break down state flow, data structures, input latency, cleanup, and edge collisions.',
+        },
+        implement: {
+          enabled: true,
+          text: isZh
+            ? '- 避免在高频刷新循环里频繁分配临时对象，完成后补充关键逻辑校验。'
+            : '- Avoid unnecessary allocations inside hot update loops and verify key gameplay checks.',
+        },
+      },
+      compatibility: {
+        requiresPlanFileTools: true,
+        authoredModels: ['gemini-4-carbon', 'gpt-5.4', 'deepseek-chat'],
+      },
+    },
+    {
+      id: 'plugin-ext-dev',
+      name: isZh ? '插件功能开发' : 'Plugin & Extension Dev',
+      enabled: true,
+      matchMode: 'keyword_only',
+      keywords: isZh ? ['插件开发', '扩展功能', '开发插件'] : ['plugin dev', 'build extension', 'plugin feature'],
+      whenToUse: isZh
+        ? '开发或维护跨平台插件、工具栏扩展、配置导入导出与多语言界面'
+        : 'Build or maintain plugins, UI panels, import/export flows, and localization',
+      routingOverride: {
+        planMode: 'inherit',
+        implementMode: 'inherit',
+        preferredPlanModels: [],
+        preferredImplementModels: [],
+        mismatchPolicy: 'fallback_to_global',
+      },
+      stagePrompts: {
+        overall: {
+          enabled: true,
+          text: isZh
+            ? '- 先核对对应平台的官方扩展规范与权限边界，确保兼容性和安全性。'
+            : '- Check official extension guidelines and permission boundaries first.',
+        },
+        plan: {
+          enabled: true,
+          text: isZh
+            ? '- 逐项列明配置兼容、多语言文案、空态/错误态与边界校验。'
+            : '- Cover config compatibility, translations, empty/error states, and edge checks.',
+        },
+        implement: {
+          enabled: true,
+          text: isZh
+            ? '- 同步更新相关测试与多语言词典，确认打包校验通过。'
+            : '- Update related tests and translations, and verify packaging checks pass.',
+        },
+      },
+      compatibility: {
+        requiresPlanFileTools: true,
+        authoredModels: ['gemini-4-carbon', 'gpt-5.4', 'deepseek-chat'],
+      },
+    },
+  ];
+}
+
 function buildMockPayload(lang, version) {
   const isZh = lang === 'zh';
   const nowIso = new Date().toISOString();
+  const sampleModels = [
+    'gpt-5.4',
+    'gpt-5.4-mini',
+    'gpt-5.3-codex',
+    'deepseek-chat',
+    'deepseek-reasoner',
+    'glm-5',
+    'glm-5-turbo',
+    'minimax-m2.5',
+    'minimax-m2.5-highspeed',
+    'kimi-k2.5',
+    'qwen3-coder-plus',
+    'gemini-4-carbon',
+  ];
+  const scenarioPresets = buildScenarioPresetsMock(lang);
   return {
     state: {
       ok: true,
@@ -50,9 +195,60 @@ function buildMockPayload(lang, version) {
         providers: {
           agy: { id: 'agy', name: 'Antigravity', builtin: true, kind: 'subscription', cli: 'agy', enabled: true, defaultModel: '' },
           opencode: { id: 'opencode', name: 'OpenCode Go', kind: 'subscription', cli: 'opencode', enabled: true, defaultModel: '' },
-          openai: { id: 'openai', name: 'OpenAI', kind: 'payg', cli: 'codex', enabled: true, wireApi: 'responses', defaultModel: '' },
-          deepseek: { id: 'deepseek', name: 'DeepSeek', kind: 'payg', cli: 'auto', enabled: true, wireApi: 'chat', defaultModel: '' },
-          kimi: { id: 'kimi', name: 'Kimi Coding', kind: 'payg', cli: 'auto', enabled: true, wireApi: 'anthropic', defaultModel: '' },
+          openai: {
+            id: 'openai',
+            name: 'OpenAI',
+            kind: 'payg',
+            cli: 'codex',
+            enabled: true,
+            wireApi: 'responses',
+            defaultBaseUrl: 'https://api.openai.com/v1',
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModel: 'gpt-5.4',
+            timeoutSec: 300,
+            planSandbox: 'read-only',
+            implementSandbox: 'workspace-write',
+            rotationMode: 'ordered',
+            fetchedModels: sampleModels,
+            selectedModels: sampleModels.slice(0, 9),
+            modelsFetchedAt: nowIso,
+          },
+          deepseek: {
+            id: 'deepseek',
+            name: 'DeepSeek',
+            kind: 'payg',
+            cli: 'auto',
+            enabled: true,
+            wireApi: 'chat',
+            defaultBaseUrl: 'https://api.deepseek.com/v1',
+            baseUrl: 'https://api.deepseek.com/v1',
+            defaultModel: 'deepseek-chat',
+            timeoutSec: 300,
+            planSandbox: 'read-only',
+            implementSandbox: 'workspace-write',
+            rotationMode: 'ordered',
+            fetchedModels: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v3.2', 'deepseek-v3.2-exp', 'deepseek-r1', 'deepseek-coder'],
+            selectedModels: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v3.2', 'deepseek-r1'],
+            modelsFetchedAt: nowIso,
+          },
+          kimi: {
+            id: 'kimi',
+            name: 'Kimi Coding',
+            kind: 'payg',
+            cli: 'auto',
+            enabled: true,
+            wireApi: 'anthropic',
+            defaultBaseUrl: 'https://api.moonshot.cn/anthropic',
+            baseUrl: 'https://api.moonshot.cn/anthropic',
+            defaultModel: 'kimi-k2.5',
+            timeoutSec: 300,
+            planSandbox: 'read-only',
+            implementSandbox: 'workspace-write',
+            rotationMode: 'ordered',
+            fetchedModels: ['kimi-k2.5'],
+            selectedModels: ['kimi-k2.5'],
+            modelsFetchedAt: nowIso,
+          },
         },
         routing: {
           planMode: 'ensemble',
@@ -60,6 +256,12 @@ function buildMockPayload(lang, version) {
           maxParallel: 2,
           planConcurrency: 2,
           implementConcurrency: 2,
+          scenarioPresets,
+          stagePrompts: {
+            overall: { enabled: false, text: '' },
+            plan: { enabled: false, text: '' },
+            implement: { enabled: false, text: '' },
+          },
           plan: [
             { id: 'p1', providerId: 'agy', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon', enabled: true, effort: '' },
             { id: 'p2', providerId: 'openai', model: 'gpt-5.4', label: 'GPT-5.4 Planner', enabled: true, effort: 'high' },
@@ -73,9 +275,11 @@ function buildMockPayload(lang, version) {
         },
         failover: {
           agyReservePercent: 5,
+          agyUsageCacheSec: 120,
           rateLimitCooldownSec: 60,
-          authFailCooldownSec: 1800,
-          maxRetriesPerSlot: 1,
+          networkCooldownSec: 30,
+          maxProviderSwitches: 5,
+          maxKeyRetriesPerProvider: 3,
         },
         colabMonitor: {
           enabled: true,
@@ -106,6 +310,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'T4', highMem: true },
                     { accelerator: 'T4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: '用于快速出草稿看构图，完成后自动上传至 Google Drive。',
                 },
                 {
@@ -128,6 +333,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'G4', highMem: false },
                     { accelerator: 'L4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: '用于高清图片精修输出，完成后自动上传至 Google Drive。',
                 },
                 {
@@ -150,6 +356,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'A100', highMem: false },
                     { accelerator: 'G4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: '用于视频分镜快速预览，完成后自动上传至 Google Drive。',
                 },
                 {
@@ -173,6 +380,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'A100', highMem: false },
                     { accelerator: 'L4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: '用于旗舰级高清视频成片渲染，完成后自动上传至 Google Drive。',
                 },
               ]
@@ -197,6 +405,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'T4', highMem: true },
                     { accelerator: 'T4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: 'Use for quick composition drafts and automatically save outputs to Google Drive.',
                 },
                 {
@@ -219,6 +428,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'G4', highMem: false },
                     { accelerator: 'L4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: 'Use for high-resolution image polishing and automatically save outputs to Google Drive.',
                 },
                 {
@@ -241,6 +451,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'A100', highMem: false },
                     { accelerator: 'G4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: 'Use for video storyboard previews and automatically save outputs to Google Drive.',
                 },
                 {
@@ -264,6 +475,7 @@ function buildMockPayload(lang, version) {
                     { accelerator: 'A100', highMem: false },
                     { accelerator: 'L4', highMem: false },
                   ],
+                  fallbackPolicy: { mode: 'any', maxAttempts: 2, maxDurationSec: 60, retryIntervalSec: 15 },
                   taskPrompt: 'Use for flagship high-resolution final video renders and automatically save outputs to Google Drive.',
                 },
               ],
@@ -272,22 +484,29 @@ function buildMockPayload(lang, version) {
         preferHomebrew: true,
         logging: { enabled: true, level: 'info', retentionHours: 72 },
         triggerMode: 'keywords',
-        triggers: [{ id: 'builtin-default', phrase: 'Model Scheduler', enabled: true, builtin: true }],
+        orchestratorYield: { keywords: true, global: true },
+        triggers: [
+          { id: 'builtin-default', phrase: 'Model Scheduler', enabled: true, builtin: true },
+          { id: 'trg-demo-1', phrase: isZh ? '使用ms' : 'use ms', enabled: true, builtin: false },
+        ],
       },
       keys: {
         openai: [{ id: 'k-oai-1', label: 'Primary', masked: 'sk-***demo', enabled: true, status: 'healthy', successCount: 28, failCount: 0, lastLatencyMs: 412 }],
-        deepseek: [{ id: 'k-ds-1', label: 'Primary', masked: 'sk-***demo', enabled: true, status: 'healthy', successCount: 41, failCount: 0, lastLatencyMs: 285 }],
+        deepseek: [
+          { id: 'k-ds-1', label: isZh ? '主力密钥' : 'Primary Key', masked: 'sk-***demo1', enabled: true, status: 'healthy', successCount: 41, failCount: 0, lastLatencyMs: 285 },
+          { id: 'k-ds-2', label: isZh ? '备用密钥' : 'Backup Key', masked: 'sk-***demo2', enabled: true, status: 'healthy', successCount: 12, failCount: 0, lastLatencyMs: 310 },
+        ],
         kimi: [{ id: 'k-km-1', label: 'Primary', masked: 'sk-***demo', enabled: true, status: 'healthy', successCount: 16, failCount: 0, lastLatencyMs: 360 }],
         opencode: [{ id: 'k-oc-1', label: 'Go Key', masked: 'oc-***demo', enabled: true, status: 'healthy', successCount: 19, failCount: 0, lastLatencyMs: 340 }],
       },
       balanceAuth: {},
       clis: {
-        agy: { id: 'agy', installed: true, inPath: true, version: '1.6.5', checkedAt: nowIso },
-        codex: { id: 'codex', installed: true, inPath: true, version: '0.42.0', checkedAt: nowIso },
-        claude: { id: 'claude', installed: true, inPath: true, version: '1.2.0', checkedAt: nowIso },
-        opencode: { id: 'opencode', installed: true, inPath: true, version: '0.8.0', checkedAt: nowIso },
-        dsh: { id: 'dsh', installed: true, inPath: true, version: '0.4.0-rc.1', checkedAt: nowIso },
-        colab: { id: 'colab', installed: true, inPath: true, optional: true, version: '0.5.0', checkedAt: nowIso },
+        agy: { id: 'agy', name: 'Antigravity CLI', installed: true, inPath: true, canAutoInstall: false, version: '1.6.5', displayPath: 'agy (v1.6.5)', checkedAt: nowIso },
+        codex: { id: 'codex', name: 'Codex CLI', installed: true, inPath: true, canAutoInstall: true, version: '0.42.0', latestVersion: '0.43.0', updateAvailable: true, upgradable: true, displayPath: 'codex (v0.42.0)', checkedAt: nowIso },
+        claude: { id: 'claude', name: 'Claude Code CLI', installed: true, inPath: true, canAutoInstall: true, version: '1.2.0', displayPath: 'claude (v1.2.0)', checkedAt: nowIso },
+        opencode: { id: 'opencode', name: 'OpenCode CLI', installed: true, inPath: true, canAutoInstall: true, version: '0.8.0', displayPath: 'opencode (v0.8.0)', checkedAt: nowIso },
+        dsh: { id: 'dsh', name: 'DeepSeek Harness CLI', installed: true, inPath: true, canAutoInstall: true, version: '0.4.0-rc.1', displayPath: 'dsh (v0.4.0-rc.1)', checkedAt: nowIso },
+        colab: { id: 'colab', name: 'Google Colab CLI', installed: true, inPath: true, optional: true, canAutoInstall: true, version: '0.5.0', displayPath: 'colab (v0.5.0)', checkedAt: nowIso },
       },
       homebrewAvailable: true,
       agyQuota: {
@@ -342,7 +561,11 @@ function buildMockPayload(lang, version) {
           providerId: 'deepseek',
           name: 'DeepSeek',
           checkedAt: nowIso,
-          summary: { currency: 'USD', remaining: 18.4, used: 6.6, total: 25.0, remainingPercent: 74 },
+          summary: { currency: 'CNY', remaining: 133.5, used: 16.5, total: 150.0, remainingPercent: 89 },
+          keys: {
+            'k-ds-1': { ok: true, currency: 'CNY', remaining: 133.5 },
+            'k-ds-2': { ok: true, currency: 'CNY', remaining: 68.0 },
+          },
         },
         kimi: {
           ok: true,
@@ -355,7 +578,55 @@ function buildMockPayload(lang, version) {
       cooldowns: {},
       activeRun: null,
       activeRuns: [],
-      runs: [],
+      runs: [
+        {
+          id: 'run-demo-02',
+          conversationId: 'conv-demo-8f2a',
+          sessionTitle: isZh ? '排查并修复登录超时重试 Bug' : 'Fix login timeout retry bug',
+          taskTitle: isZh ? '按最小改动修复超时重试并补齐测试' : 'Apply minimal timeout retry fix with tests',
+          workspaceName: 'demo-app',
+          stage: 'implement',
+          mode: 'serial',
+          status: 'succeeded',
+          pluginVersion: version,
+          presetId: 'debug-bugfix',
+          presetName: isZh ? 'Debug 排障' : 'Debug & Bugfix',
+          startedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+          completedAt: new Date(Date.now() - 2 * 60_000 - 18_000).toISOString(),
+          durationMs: 42_000,
+          winnerProviderId: 'openai',
+          winnerModel: 'gpt-5.4',
+          changedFiles: ['src/auth/retry.js', 'tests/retry.test.js'],
+          usage: { input_tokens: 4820, output_tokens: 1640 },
+          attempts: [
+            { providerId: 'deepseek', model: 'deepseek-chat', runner: 'auto', outcome: 'failed', failureKind: 'rate_limited', durationMs: 1400, error: '429 Too Many Requests' },
+            { providerId: 'openai', model: 'gpt-5.4', runner: 'codex', outcome: 'succeeded', durationMs: 40_600 },
+          ],
+        },
+        {
+          id: 'run-demo-01',
+          conversationId: 'conv-demo-8f2a',
+          sessionTitle: isZh ? '排查并修复登录超时重试 Bug' : 'Fix login timeout retry bug',
+          taskTitle: isZh ? '排查登录超时后重复提交的根因' : 'Diagnose duplicate submit on login timeout',
+          workspaceName: 'demo-app',
+          stage: 'plan',
+          mode: 'ensemble',
+          status: 'succeeded',
+          pluginVersion: version,
+          presetId: 'debug-bugfix',
+          presetName: isZh ? 'Debug 排障' : 'Debug & Bugfix',
+          startedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          completedAt: new Date(Date.now() - 4 * 60_000 - 30_000).toISOString(),
+          durationMs: 30_000,
+          winnerProviderId: 'agy',
+          winnerModel: 'gemini-4-carbon',
+          usage: { input_tokens: 3250, output_tokens: 1180 },
+          attempts: [
+            { providerId: 'agy', model: 'gemini-4-carbon', runner: 'agy', outcome: 'succeeded', durationMs: 28_000 },
+            { providerId: 'openai', model: 'gpt-5.4', runner: 'codex', outcome: 'succeeded', durationMs: 30_000 },
+          ],
+        },
+      ],
       updaterStatus: {
         installChannel: { managed: false, mode: 'local', source: 'local' },
         lastCheck: { status: 'up_to_date', hasUpdate: false, latestVersion: version, currentVersion: version },
@@ -363,8 +634,17 @@ function buildMockPayload(lang, version) {
         effectiveRepo: 'EncoTime/Model_Scheduler',
       },
       maxTriggerCount: 20,
-      providerTemplates: [],
-      wireApiOptions: [],
+      providerTemplates: [
+        { id: 'openai', name: 'OpenAI', group: 'International', defaultBaseUrl: 'https://api.openai.com/v1', wireApi: 'responses' },
+        { id: 'deepseek', name: 'DeepSeek', group: 'Domestic', defaultBaseUrl: 'https://api.deepseek.com/v1', wireApi: 'chat' },
+        { id: 'kimi', name: 'Kimi Coding', group: 'Domestic', defaultBaseUrl: 'https://api.moonshot.cn/anthropic', wireApi: 'anthropic' },
+      ],
+      wireApiOptions: [
+        { id: 'chat', label: 'Chat Completions' },
+        { id: 'responses', label: 'Responses API' },
+        { id: 'anthropic', label: 'Anthropic Messages' },
+        { id: 'gemini', label: 'Gemini Native' },
+      ],
     },
     colabOverview: {
       ok: true,
@@ -507,8 +787,9 @@ function buildHostMockScript(mocksJson) {
       else if (name === 'app_refresh_agy_quota') data = { agyQuota: mock.state.agyQuota };
       else if (name === 'app_refresh_opencode_quota') data = { opencodeQuota: mock.state.opencodeQuota };
       else if (name === 'app_refresh_provider_quotas') data = { providerQuotas: mock.state.providerQuotas };
-      else if (name === 'app_get_runs') data = { activeRun: null, activeRuns: [], runs: [], cooldowns: {} };
+      else if (name === 'app_get_runs') data = { activeRun: null, activeRuns: [], runs: mock.state.runs || [], cooldowns: {} };
       else if (name === 'app_cli_detect') data = { clis: mock.state.clis };
+      else if (name === 'app_get_packy_catalog') data = mock.state.packyCatalog;
       else if (name === 'app_get_quotas') data = { agyQuota: mock.state.agyQuota, opencodeQuota: mock.state.opencodeQuota, colabQuota: mock.state.colabQuota, providerQuotas: mock.state.providerQuotas };
       respond({
         jsonrpc: '2.0',
@@ -526,7 +807,6 @@ function buildHostMockScript(mocksJson) {
     }
   };
 
-  // Intercept messages sent from the app to window.parent (same-window in standalone harness).
   window.addEventListener('message', (ev) => {
     if (ev.data && ev.data.jsonrpc === '2.0' && ev.data.method) {
       handleRpc(ev.data);
@@ -538,7 +818,244 @@ function buildHostMockScript(mocksJson) {
 </script>`;
 }
 
-async function capturePage(cdp, url, view, outPath, width = 1180) {
+const SAMPLE_IMPORT_JSON = JSON.stringify(
+  {
+    format: 'model-scheduler-scenario-presets-v1',
+    presets: [
+      {
+        id: 'debug-bugfix',
+        name: 'Debug Fix',
+        enabled: true,
+        matchMode: 'keyword_or_intent',
+        keywords: ['debug', 'bugfix'],
+        whenToUse: 'Diagnose and fix crashes or regressions',
+        routingOverride: { planMode: 'inherit', implementMode: 'inherit' },
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+async function applyViewSetup(cdp, view, lang) {
+  const isZh = lang === 'zh';
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(650);
+
+  const runExpr = async (expression) => cdp.send('Runtime.evaluate', { expression });
+
+  if (view === 'scenario-presets' || view === 'scenario-import') {
+    await runExpr(`(() => {
+      const d = document.querySelector('details[data-details-id="stage-prompts"]');
+      if (d) d.open = true;
+    })()`);
+    await wait(120);
+    if (view === 'scenario-import') {
+      await runExpr(`(() => {
+        document.querySelector('[data-id="btn-scenario-import-toggle"]')?.click();
+      })()`);
+      await wait(160);
+      const sampleJsonLit = JSON.stringify(SAMPLE_IMPORT_JSON);
+      await runExpr(`(() => {
+        const ta = document.querySelector('[data-id="scenario-import-box"]');
+        if (ta) {
+          ta.value = ${sampleJsonLit};
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      })()`);
+      await wait(100);
+    }
+  } else if (view === 'routing-annotated') {
+    await runExpr(`(() => {
+      const fp = document.querySelector('details[data-details-id="failover-params"]');
+      if (fp) fp.open = true;
+    })()`);
+    await wait(120);
+  } else if (view === 'providers' || view === 'providers-annotated') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="providers"]')?.click();
+    })()`);
+    await wait(350);
+    await runExpr(`(() => {
+      const dsBtn = document.querySelector('[data-select-provider="deepseek"]');
+      const oaiBtn = document.querySelector('[data-select-provider="openai"]');
+      (dsBtn || oaiBtn)?.click();
+    })()`);
+    await wait(250);
+  } else if (view === 'keys') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="keys"]')?.click();
+    })()`);
+    await wait(350);
+    await runExpr(`(() => {
+      document.querySelector('[data-select-key-pool="deepseek"]')?.click();
+    })()`);
+    await wait(220);
+  } else if (view === 'clis') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="clis"]')?.click();
+    })()`);
+    await wait(350);
+  } else if (view === 'colab' || view === 'colab-presets') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="colab"]')?.click();
+    })()`);
+    await wait(450);
+    if (view === 'colab-presets') {
+      await runExpr(`(() => {
+        document.querySelector('[data-colab-subtab="presets"]')?.click();
+        setTimeout(() => {
+          document.querySelector('[data-colab-preset-edit="preset-h3-vid-master"]')?.click();
+        }, 80);
+      })()`);
+      await wait(450);
+    }
+  } else if (view === 'triggers') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="triggers"]')?.click();
+    })()`);
+    await wait(350);
+  } else if (view === 'runs') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="runs"]')?.click();
+    })()`);
+    await wait(350);
+    await runExpr(`(() => {
+      const up = document.querySelector('details[data-details-id="updater-panel"]');
+      if (up) up.open = true;
+    })()`);
+    await wait(150);
+  }
+
+  void isZh;
+}
+
+async function injectAnnotationsSvg(cdp, annotations = [], width = 1180) {
+  if (!Array.isArray(annotations) || annotations.length === 0) return;
+  const specJson = JSON.stringify(annotations);
+  const res = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      document.getElementById('__ms-doc-annotations')?.remove();
+      const specs = ${specJson};
+      const missing = [];
+      const docW = Math.max(document.documentElement.scrollWidth, ${width});
+      const shell = document.querySelector('.shell');
+      const docH = Math.ceil(Math.max((shell ? shell.scrollHeight : document.body.scrollHeight) + 20, 700));
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.id = '__ms-doc-annotations';
+      svg.setAttribute('xmlns', NS);
+      svg.setAttribute('width', String(docW));
+      svg.setAttribute('height', String(docH));
+      svg.setAttribute('viewBox', '0 0 ' + docW + ' ' + docH);
+      svg.style.cssText = 'position:absolute;top:0;left:0;width:' + docW + 'px;height:' + docH + 'px;pointer-events:none;z-index:99999;overflow:visible;';
+
+      const defs = document.createElementNS(NS, 'defs');
+      const mk = document.createElementNS(NS, 'marker');
+      mk.setAttribute('id', 'ms-arrow-red');
+      mk.setAttribute('viewBox', '0 0 10 10');
+      mk.setAttribute('refX', '8');
+      mk.setAttribute('refY', '5');
+      mk.setAttribute('markerWidth', '7');
+      mk.setAttribute('markerHeight', '7');
+      mk.setAttribute('orient', 'auto-start-reverse');
+      const mkPath = document.createElementNS(NS, 'path');
+      mkPath.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+      mkPath.setAttribute('fill', '#ff3b30');
+      mk.appendChild(mkPath);
+      defs.appendChild(mk);
+      svg.appendChild(defs);
+
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const el = (tag, attrs) => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+
+      for (const spec of specs) {
+        const target = document.querySelector(spec.selector);
+        if (!target) {
+          missing.push({ num: spec.num, selector: spec.selector });
+          continue;
+        }
+        const r = target.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) {
+          missing.push({ num: spec.num, selector: spec.selector + ' (zero rect)' });
+          continue;
+        }
+        const pad = spec.pad ?? 5;
+        const x = clamp(r.left + window.scrollX - pad, 4, docW - 8);
+        const y = clamp(r.top + window.scrollY - pad, 4, docH - 8);
+        const w = clamp(r.width + pad * 2, 12, docW - x - 4);
+        const h = clamp(r.height + pad * 2, 12, docH - y - 4);
+
+        // White outer halo + crisp red highlight box
+        svg.appendChild(el('rect', { x, y, width: w, height: h, rx: 9, ry: 9, fill: 'none', stroke: '#ffffff', 'stroke-width': 6, opacity: 0.9 }));
+        svg.appendChild(el('rect', { x, y, width: w, height: h, rx: 9, ry: 9, fill: 'rgba(255,59,48,0.06)', stroke: '#ff3b30', 'stroke-width': 3.2 }));
+
+        const dist = spec.dist ?? 38;
+        const side = spec.side || 'left';
+        let bx = x - dist;
+        let by = y + h / 2;
+        let tx = x - 2;
+        let ty = y + h / 2;
+        if (side === 'right') {
+          bx = x + w + dist;
+          by = y + h / 2;
+          tx = x + w + 2;
+          ty = y + h / 2;
+        } else if (side === 'top') {
+          bx = x + w / 2 + (spec.dx || 0);
+          by = y - dist;
+          tx = x + w / 2 + (spec.dx || 0);
+          ty = y - 2;
+        } else if (side === 'bottom') {
+          bx = x + w / 2 + (spec.dx || 0);
+          by = y + h + dist;
+          tx = x + w / 2 + (spec.dx || 0);
+          ty = y + h + 2;
+        }
+        bx = clamp(bx + (side === 'left' || side === 'right' ? (spec.dx || 0) : 0), 20, docW - 20);
+        by = clamp(by + (side === 'left' || side === 'right' ? (spec.dy || 0) : 0), 20, docH - 20);
+
+        const len = Math.hypot(tx - bx, ty - by);
+        const startOffset = len > 20 ? 15 : 0;
+        const sx = len > 0 ? bx + ((tx - bx) / len) * startOffset : bx;
+        const sy = len > 0 ? by + ((ty - by) / len) * startOffset : by;
+
+        if (len > 18) {
+          svg.appendChild(el('line', { x1: sx, y1: sy, x2: tx, y2: ty, stroke: '#ffffff', 'stroke-width': 5.5, 'stroke-linecap': 'round', opacity: 0.9 }));
+          svg.appendChild(el('line', { x1: sx, y1: sy, x2: tx, y2: ty, stroke: '#ff3b30', 'stroke-width': 3, 'stroke-linecap': 'round', 'marker-end': 'url(#ms-arrow-red)' }));
+        }
+
+        svg.appendChild(el('circle', { cx: bx, cy: by, r: 14, fill: '#ff3b30', stroke: '#ffffff', 'stroke-width': 2.5 }));
+        const num = el('text', {
+          x: bx,
+          y: by + 5,
+          fill: '#ffffff',
+          'font-size': '14',
+          'font-weight': '700',
+          'text-anchor': 'middle',
+          'font-family': '-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif',
+        });
+        num.textContent = String(spec.num);
+        svg.appendChild(num);
+      }
+
+      document.body.style.position = 'relative';
+      document.body.appendChild(svg);
+      return missing;
+    })()`,
+    returnByValue: true,
+  });
+  const missing = res?.result?.value || [];
+  if (Array.isArray(missing) && missing.length > 0) {
+    throw new Error(`Annotation selector(s) failed to match: ${JSON.stringify(missing)}`);
+  }
+}
+
+async function capturePage(cdp, url, view, lang, outPath, { width = 1180, annotations = null } = {}) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width,
     height: 900,
@@ -546,34 +1063,14 @@ async function capturePage(cdp, url, view, outPath, width = 1180) {
     mobile: false,
   });
   await cdp.send('Page.navigate', { url });
-  await new Promise((r) => setTimeout(r, 650));
-
-  if (view === 'colab' || view === 'colab-presets') {
-    await cdp.send('Runtime.evaluate', {
-      expression: `(() => {
-        document.querySelector('[data-tab="colab"]')?.click();
-      })()`,
-    });
-    await new Promise((r) => setTimeout(r, 450));
-    if (view === 'colab-presets') {
-      await cdp.send('Runtime.evaluate', {
-        expression: `(() => {
-          document.querySelector('[data-colab-subtab="presets"]')?.click();
-          setTimeout(() => {
-            document.querySelector('[data-colab-preset-edit="preset-h3-vid-master"]')?.click();
-          }, 80);
-        })()`,
-      });
-      await new Promise((r) => setTimeout(r, 450));
-    }
-  }
+  await applyViewSetup(cdp, view, lang);
 
   const evalRes = await cdp.send('Runtime.evaluate', {
     expression: `(() => {
       document.documentElement.dataset.pinnedScroll = 'false';
       const shell = document.querySelector('.shell');
       const h = shell ? shell.scrollHeight : document.body.scrollHeight;
-      return Math.ceil(Math.max(h + 20, 700));
+      return Math.ceil(Math.max(h + 24, 700));
     })()`,
     returnByValue: true,
   });
@@ -587,10 +1084,72 @@ async function capturePage(cdp, url, view, outPath, width = 1180) {
   });
   await new Promise((r) => setTimeout(r, 180));
 
+  if (annotations) {
+    await injectAnnotationsSvg(cdp, annotations, width);
+    await new Promise((r) => setTimeout(r, 80));
+  }
+
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const buf = Buffer.from(shot.data, 'base64');
   await writeFile(outPath, buf);
   return { width: width * 2, height: height * 2, bytes: buf.byteLength };
+}
+
+function buildAnnotationSpecs() {
+  return {
+    routingOverview: [
+      { num: 1, selector: '.topbar-actions', side: 'bottom', dist: 28 },
+      { num: 2, selector: '.stage-mode-controls', side: 'top', dist: 28, dx: -16 },
+      { num: 3, selector: '[data-stage-list="plan"] .drag-handle', side: 'left', dist: 32, dx: 0 },
+      { num: 4, selector: 'details[data-details-id="stage-prompts"] > summary', side: 'top', dist: 28, dx: -80 },
+      { num: 5, selector: 'details[data-details-id="failover-params"] > summary', side: 'top', dist: 28, dx: 60 },
+    ],
+    scenarioPresets: [
+      { num: 1, selector: '[data-id="btn-scenario-copy-ai-template"]', side: 'top', dist: 26 },
+      { num: 2, selector: '[data-id="btn-scenario-import-toggle"]', side: 'top', dist: 26 },
+      { num: 3, selector: '[data-id="btn-scenario-add"]', side: 'top', dist: 26 },
+      { num: 4, selector: '[data-scenario-calibrate="game-feature-dev"]', side: 'left', dist: 32 },
+      { num: 5, selector: 'details[data-details-id="stage-prompts-default"] > summary', side: 'bottom', dist: 24, dx: -80 },
+    ],
+    scenarioImport: [
+      { num: 1, selector: '[data-id="scenario-import-mode"]', side: 'top', dist: 26 },
+      { num: 2, selector: '[data-id="scenario-import-box"]', side: 'top', dist: 26, dx: -120 },
+      { num: 3, selector: '[data-id="btn-scenario-import-confirm"]', side: 'left', dist: 36 },
+    ],
+    providersModels: [
+      { num: 1, selector: '[data-select-provider="deepseek"]', side: 'bottom', dist: 26 },
+      { num: 2, selector: '[data-goto-key-pool="deepseek"]', side: 'right', dist: 34 },
+      { num: 3, selector: '[data-id="btn-fetch-models"]', side: 'left', dist: 34 },
+      { num: 4, selector: '.model-picker-footer', side: 'bottom', dist: 24, dx: -140 },
+    ],
+    keys: [
+      { num: 1, selector: '[data-id="btn-add-key"]', side: 'top', dist: 28 },
+      { num: 2, selector: 'details[data-details-id="bulk-import-deepseek"]', side: 'left', dist: 30 },
+      { num: 3, selector: '[data-set-rotation="ordered"]', side: 'top', dist: 28 },
+      { num: 4, selector: '[data-key-row-id="k-ds-2"] .slot-actions', side: 'bottom', dist: 26 },
+    ],
+    clis: [
+      { num: 1, selector: '[data-id="btn-detect-all-clis"]', side: 'top', dist: 24 },
+      { num: 2, selector: '[data-cli-install="codex"]', side: 'left', dist: 34 },
+      { num: 3, selector: '[data-id="toggle-colab-monitor"]', side: 'bottom', dist: 24 },
+    ],
+    colabPresets: [
+      { num: 1, selector: '.subtab-pills', side: 'bottom', dist: 24 },
+      { num: 2, selector: '[data-id="btn-colab-preset-copy-ai-template"]', side: 'top', dist: 26 },
+      { num: 3, selector: '[data-id="btn-colab-preset-import-toggle"]', side: 'top', dist: 26 },
+      { num: 4, selector: '[data-id="colab-preset-auto-fallback"]', side: 'top', dist: 24 },
+    ],
+    triggers: [
+      { num: 1, selector: '.trigger-mode-switch', side: 'bottom', dist: 24, dx: -80 },
+      { num: 2, selector: '[data-id="toggle-yield-orchestrator"]', side: 'left', dist: 34 },
+      { num: 3, selector: '[data-id="btn-add-trigger"]', side: 'top', dist: 28 },
+    ],
+    runs: [
+      { num: 1, selector: '.runs-task-list', side: 'right', dist: 30 },
+      { num: 2, selector: '.trace-chain', side: 'right', dist: 30 },
+      { num: 3, selector: '[data-id="btn-gen-diag"]', side: 'left', dist: 34 },
+    ],
+  };
 }
 
 async function main() {
@@ -607,7 +1166,6 @@ async function main() {
     zh: buildMockPayload('zh', pkg.version),
   }).replace(/<\//gu, '<\\/');
 
-  // Strip any CSP meta only inside the ephemeral screenshot server HTML (never modifies dist/plugin).
   const html = rawHtml
     .replace(/<meta[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/giu, '')
     .replace('<head>', `<head>${buildHostMockScript(mocksJson)}<style>html[data-pinned-scroll="false"],html[data-pinned-scroll="false"] body{height:auto!important;overflow:visible!important}</style>`);
@@ -639,17 +1197,44 @@ async function main() {
     await pageCdp.send('Page.enable');
     await pageCdp.send('Runtime.enable');
 
+    const ann = buildAnnotationSpecs();
+
     const jobs = [
-      ['console-routing-en.png', 'routing', `${baseUrl}?view=routing&lang=en`],
-      ['console-routing-zh.png', 'routing', `${baseUrl}?view=routing&lang=zh`],
-      ['console-colab-en.png', 'colab', `${baseUrl}?view=colab&lang=en`],
-      ['console-colab-zh.png', 'colab', `${baseUrl}?view=colab&lang=zh`],
-      ['console-colab-presets-en.png', 'colab-presets', `${baseUrl}?view=colab-presets&lang=en`],
-      ['console-colab-presets-zh.png', 'colab-presets', `${baseUrl}?view=colab-presets&lang=zh`],
+      // Clean README screenshots
+      ['console-routing-en.png', 'routing', 'en', null],
+      ['console-routing-zh.png', 'routing', 'zh', null],
+      ['console-scenario-presets-en.png', 'scenario-presets', 'en', null],
+      ['console-scenario-presets-zh.png', 'scenario-presets', 'zh', null],
+      ['console-providers-en.png', 'providers', 'en', null],
+      ['console-providers-zh.png', 'providers', 'zh', null],
+      ['console-colab-en.png', 'colab', 'en', null],
+      ['console-colab-zh.png', 'colab', 'zh', null],
+      ['console-colab-presets-en.png', 'colab-presets', 'en', null],
+      ['console-colab-presets-zh.png', 'colab-presets', 'zh', null],
+      // Annotated Guide screenshots (red callout boxes + arrows + numbered badges)
+      ['guide-routing-overview-en.png', 'routing-annotated', 'en', ann.routingOverview],
+      ['guide-routing-overview-zh.png', 'routing-annotated', 'zh', ann.routingOverview],
+      ['guide-scenario-presets-en.png', 'scenario-presets', 'en', ann.scenarioPresets],
+      ['guide-scenario-presets-zh.png', 'scenario-presets', 'zh', ann.scenarioPresets],
+      ['guide-scenario-import-en.png', 'scenario-import', 'en', ann.scenarioImport],
+      ['guide-scenario-import-zh.png', 'scenario-import', 'zh', ann.scenarioImport],
+      ['guide-providers-models-en.png', 'providers-annotated', 'en', ann.providersModels],
+      ['guide-providers-models-zh.png', 'providers-annotated', 'zh', ann.providersModels],
+      ['guide-keys-en.png', 'keys', 'en', ann.keys],
+      ['guide-keys-zh.png', 'keys', 'zh', ann.keys],
+      ['guide-clis-en.png', 'clis', 'en', ann.clis],
+      ['guide-clis-zh.png', 'clis', 'zh', ann.clis],
+      ['guide-colab-presets-en.png', 'colab-presets', 'en', ann.colabPresets],
+      ['guide-colab-presets-zh.png', 'colab-presets', 'zh', ann.colabPresets],
+      ['guide-triggers-en.png', 'triggers', 'en', ann.triggers],
+      ['guide-triggers-zh.png', 'triggers', 'zh', ann.triggers],
+      ['guide-runs-backup-en.png', 'runs', 'en', ann.runs],
+      ['guide-runs-backup-zh.png', 'runs', 'zh', ann.runs],
     ];
 
-    for (const [file, view, url] of jobs) {
-      const info = await capturePage(pageCdp, url, view, join(outDir, file));
+    for (const [file, view, lang, annotations] of jobs) {
+      const url = `${baseUrl}?view=${encodeURIComponent(view)}&lang=${lang}`;
+      const info = await capturePage(pageCdp, url, view, lang, join(outDir, file), { annotations });
       console.log(`Captured ${file}: ${info.width}x${info.height} (${(info.bytes / 1024).toFixed(1)} KiB)`);
     }
 
@@ -678,6 +1263,12 @@ async function main() {
           maxParallel: 2,
           planConcurrency: 2,
           implementConcurrency: 2,
+          scenarioPresets: buildScenarioPresetsMock(lang),
+          stagePrompts: {
+            overall: { enabled: false, text: '' },
+            plan: { enabled: false, text: '' },
+            implement: { enabled: false, text: '' },
+          },
           plan: [
             { id: 'p1', providerId: 'dsh', model: 'deepseek-reasoner', label: 'DeepSeek Harness', enabled: true, effort: 'high' },
             { id: 'p2', providerId: 'openai', model: 'gpt-5.4', label: 'GPT-5.4 Planner', enabled: true, effort: 'high' },
@@ -785,7 +1376,7 @@ async function main() {
             else if (ep === 'app_refresh_opencode_quota') val = { opencodeQuota: mock.state.opencodeQuota };
             else if (ep === 'app_refresh_colab_quota') val = { colabQuota: mock.state.colabQuota };
             else if (ep === 'app_refresh_provider_quotas') val = { providerQuotas: mock.state.providerQuotas };
-            else if (ep === 'app_get_runs') val = { activeRun: null, activeRuns: [], runs: [], cooldowns: {} };
+            else if (ep === 'app_get_runs') val = { activeRun: null, activeRuns: [], runs: mock.state.runs || [], cooldowns: {} };
             else if (ep === 'app_cli_detect') val = { clis: mock.state.clis };
             return { ok: true, value: val };
           },
@@ -816,11 +1407,11 @@ async function main() {
       await new Promise((r) => dshServer.listen(0, '127.0.0.1', r));
       try {
         const dshBase = `http://127.0.0.1:${dshServer.address().port}/`;
-        for (const [file, url] of [
-          ['console-dsh-routing-en.png', `${dshBase}?lang=en`],
-          ['console-dsh-routing-zh.png', `${dshBase}?lang=zh`],
+        for (const [file, url, lang] of [
+          ['console-dsh-routing-en.png', `${dshBase}?lang=en`, 'en'],
+          ['console-dsh-routing-zh.png', `${dshBase}?lang=zh`, 'zh'],
         ]) {
-          const info = await capturePage(pageCdp, url, 'routing', join(outDir, file));
+          const info = await capturePage(pageCdp, url, 'routing', lang, join(outDir, file));
           console.log(`Captured ${file}: ${info.width}x${info.height} (${(info.bytes / 1024).toFixed(1)} KiB)`);
         }
       } finally {

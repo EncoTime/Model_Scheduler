@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 
 import { sliceUtf16Safe } from '#core/redactor.mjs';
 import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildScenarioPresetsIndexBlock } from '#core/scenario-presets.mjs';
 import {
   DEFAULT_TRIGGER_ID,
   DEFAULT_TRIGGER_PHRASE,
@@ -100,6 +101,13 @@ export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
+  const scenarioBlock = buildScenarioPresetsIndexBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    summaryToolName: 'get_routing_summary',
+    planToolName: 'run_detail_plan',
+    implToolName: 'run_code_implement',
+  });
+  if (scenarioBlock) lines.push('', scenarioBlock);
   const stage1Block = buildStage1PromptBlock(config, {
     scope: triggerMode === 'global' ? 'workflow' : 'keywords',
     planToolName: 'run_detail_plan',
@@ -114,18 +122,27 @@ export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '',
   return lines.join('\n');
 }
 
-function fitStage1BlockToBudget(stage1Block, budget) {
-  if (!stage1Block || budget <= 0) return '';
-  if (stage1Block.length <= budget) return stage1Block;
-  const openMatch = stage1Block.match(/^[\s\S]*?<(stage1_req_[a-f0-9]+)>\n/u);
-  const closeMatch = stage1Block.match(/\n<\/(stage1_req_[a-f0-9]+)>\s*$/u);
+function fitXmlTaggedBlockToBudget(block, tagPrefix, budget) {
+  if (!block || budget <= 0) return '';
+  if (block.length <= budget) return block;
+  const openRe = new RegExp(`^[\\s\\S]*?<(${tagPrefix}_[a-f0-9]+)>\\n`, 'u');
+  const closeRe = new RegExp(`\\n<\\/(${tagPrefix}_[a-f0-9]+)>([\\s\\S]*)$`, 'u');
+  const openMatch = block.match(openRe);
+  const closeMatch = block.match(closeRe);
   if (!openMatch || !closeMatch || openMatch[1] !== closeMatch[1]) {
     return '';
   }
-  const suffix = `\n...</${closeMatch[1]}>`;
+  const suffix = `\n...</${closeMatch[1]}>${closeMatch[2] || ''}`;
   const avail = budget - suffix.length;
   if (avail < openMatch[0].length + 1) return '';
-  return `${sliceUtf16Safe(stage1Block, avail)}${suffix}`;
+  const bodyEnd = closeMatch.index ?? block.length;
+  const sliceEnd = Math.min(avail, bodyEnd);
+  if (sliceEnd < openMatch[0].length + 1) return '';
+  return `${sliceUtf16Safe(block.slice(0, sliceEnd), avail)}${suffix}`;
+}
+
+function fitStage1BlockToBudget(stage1Block, budget) {
+  return fitXmlTaggedBlockToBudget(stage1Block, 'stage1_req', budget);
 }
 
 export function buildSessionHookContext(config = {}, { driveUploadScript = '', createRuntimeScript = '' } = {}) {
@@ -153,6 +170,13 @@ export function buildSessionHookContext(config = {}, { driveUploadScript = '', c
     uploadScript: driveUploadScript,
     compact: true,
   });
+  const scenarioBlock = buildScenarioPresetsIndexBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    summaryToolName: 'get_routing_summary',
+    planToolName: 'run_detail_plan',
+    implToolName: 'run_code_implement',
+    compact: true,
+  });
   const stage1Block = buildStage1PromptBlock(config, {
     scope: triggerMode === 'global' ? 'workflow' : 'keywords',
     planToolName: 'run_detail_plan',
@@ -161,6 +185,14 @@ export function buildSessionHookContext(config = {}, { driveUploadScript = '', c
   const head = sections.join('\n').trim();
   const parts = [];
   if (head) parts.push(head);
+
+  if (scenarioBlock) {
+    const used = parts.join('\n').length + (parts.length > 0 ? 1 : 0);
+    const reserveOther = (presetsBlock ? 700 : 0) + (stage1Block ? 500 : 0);
+    const scenarioBudget = Math.max(0, MAX_LEN - used - reserveOther);
+    const fittedScenario = fitXmlTaggedBlockToBudget(scenarioBlock, 'scenario_presets_index', scenarioBudget);
+    if (fittedScenario) parts.push(fittedScenario);
+  }
 
   if (presetsBlock) {
     const used = parts.join('\n').length + (parts.length > 0 ? 1 : 0);

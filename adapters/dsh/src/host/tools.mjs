@@ -88,7 +88,9 @@ export function createModelSchedulerTools(service) {
       description: 'Show sanitized Model Scheduler priority queues, enabled providers, trigger mode, active runs, and cached quota summary.',
       parameters: {
         type: 'object',
-        properties: {},
+        properties: {
+          presetId: { type: 'string', description: 'Optional scenario preset ID to load Stage 1 requirements and compatibility notes on demand.' },
+        },
         additionalProperties: false,
       },
       output: {
@@ -105,8 +107,8 @@ export function createModelSchedulerTools(service) {
         render: renderTextOutput,
       },
       isConcurrencySafe: () => true,
-      async execute() {
-        const res = await service.getRoutingSummary();
+      async execute(args) {
+        const res = await service.getRoutingSummary({ presetId: args?.presetId });
         return { ok: true, text: res.text, summary: res.data };
       },
     },
@@ -123,6 +125,7 @@ export function createModelSchedulerTools(service) {
           sessionId: { type: 'string', description: 'Optional host session identifier.' },
           sessionTitle: { type: 'string', description: 'Optional short session title.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
+          presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
         },
         required: ['task', 'workspacePath'],
         additionalProperties: false,
@@ -162,6 +165,7 @@ export function createModelSchedulerTools(service) {
           sessionId: { type: 'string', description: 'Optional host session identifier.' },
           sessionTitle: { type: 'string', description: 'Optional short session title.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
+          presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
         },
         required: ['task', 'spec', 'workspacePath'],
         additionalProperties: false,

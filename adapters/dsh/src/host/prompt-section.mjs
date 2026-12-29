@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildScenarioPresetsIndexBlock } from '#core/scenario-presets.mjs';
 import { buildColabPresetsBlock } from '#core/triggers-core.mjs';
 import { buildWorkflowPromptText } from '#dsh/triggers.mjs';
 
@@ -50,6 +51,23 @@ export function registerSchedulerPromptSections(ctx, service) {
       text: () => buildWorkflowPromptText(service.store.config),
       replacement: 'The Model Scheduler workflow policy has changed.',
       retirement: 'The Model Scheduler workflow policy no longer applies.',
+    });
+
+    spCtx.systemPrompt.section({
+      name: 'model-scheduler:scenario-presets',
+      order: 321,
+      interpolate: false,
+      text: () =>
+        service.store.config?.routing?.workflowEnabled === false
+          ? ''
+          : buildScenarioPresetsIndexBlock(service.store.config, {
+              scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
+              summaryToolName: 'get_routing_summary',
+              planToolName: 'run_detail_plan',
+              implToolName: 'run_code_implement',
+            }),
+      replacement: 'The Model Scheduler scenario presets index has changed.',
+      retirement: 'No Model Scheduler scenario presets are currently active.',
     });
 
     spCtx.systemPrompt.section({

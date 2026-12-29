@@ -74,6 +74,14 @@ import {
   getActiveStagePrompt,
   summarizeStagePrompts,
 } from './stage-prompts.mjs';
+import {
+  buildScenarioPresetsIndexBlock,
+  buildScenarioStage1PromptBlock,
+  evaluateScenarioPresetCompatibility,
+  findScenarioPresetById,
+  resolveStagePromptForRun,
+  summarizeScenarioPresets,
+} from './scenario-presets.mjs';
 import { fetchAgyModelsFromCli, fetchAgyUsageFromCli, sweepStaleAgyTmp } from './runners/agy-runner.mjs';
 import { killAllActiveChildren } from './runners/base.mjs';
 import { sweepStaleClaudeTmp } from './runners/claude-runner.mjs';
@@ -161,11 +169,16 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     : '';
 
   const errText = String(res?.error || '');
+  const presetInfo = res?.preset && typeof res.preset === 'object' ? res.preset : null;
+  const presetTag = presetInfo
+    ? `preset=${presetInfo.name || presetInfo.id}${presetInfo.fallbackApplied ? '(fallback)' : ''}`
+    : '';
   const headerLines = [];
   if (includeHeader || !ok) {
     const header = [
       `[Model Scheduler ${stage === 'plan' ? 'Stage 2 Detail Plan' : 'Stage 3 Implementation'}]`,
       `status=${String(res?.status || (ok ? 'succeeded' : 'failed'))} runId=${String(res?.runId || '')} mode=${mode} durationMs=${Number(res?.durationMs || 0)}`,
+      presetTag,
       res?.winnerLabel ? `winner=${res.winnerLabel}${res.winnerModel ? ` (${res.winnerModel})` : ''}` : '',
       newlyChanged.length > 0 ? `changedFiles=${newlyChanged.length}` : '',
       outOfScope.length > 0
@@ -175,6 +188,10 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
       .filter(Boolean)
       .join(' | ');
     headerLines.push(header);
+  } else if (presetInfo && presetInfo.fallbackApplied) {
+    headerLines.push(
+      `[Scenario Preset "${presetInfo.name || presetInfo.id}" fallback: ${(presetInfo.fallbackReasons || []).join('; ') || 'fell back to global queue'}]`,
+    );
   }
   if (ok && stage === 'plan' && mode === 'ensemble' && candidates.length >= 2) {
     headerLines.push(
@@ -208,6 +225,7 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     outOfScopeChangedFiles: outOfScope.slice(0, 50),
     outOfScopeCount: outOfScope.length,
     ...(candidates.length > 0 ? { candidates } : {}),
+    ...(presetInfo ? { preset: presetInfo } : {}),
     outputTruncated: truncated,
     error: errText,
     usage: res?.usage || null,
@@ -754,8 +772,9 @@ export class ModelSchedulerHostService {
     }
   }
 
-  async getRoutingSummary() {
+  async getRoutingSummary(options = {}) {
     await this.reloadAndSync();
+    const requestedPresetId = String(options?.presetId ?? '').trim();
     const config = this.store.config;
     const providers = Object.values(config.providers)
       .filter((p) => p && p.enabled !== false)
@@ -792,6 +811,24 @@ export class ModelSchedulerHostService {
     const agySnap = this.agyQuotaCache?.getCached?.() || null;
     const activeRuns = this.router?.getActiveRunsSummary?.() || [];
     const extras = this._getRoutingSummaryExtras(config, mapSlots) || {};
+    const activePlanSlotsCompat = mapSlots('plan')
+      .filter((s) => s.enabled)
+      .map((s) => ({
+        providerId: s.providerId,
+        model: s.model,
+        effectiveModel: s.model,
+        tokenGroup: (config.routing?.plan?.[s.order - 1]?.tokenGroup) || '',
+        isHttpOnly: Boolean(s.httpOnly),
+      }));
+    const activeImplSlotsCompat = mapSlots('implement')
+      .filter((s) => s.enabled)
+      .map((s) => ({
+        providerId: s.providerId,
+        model: s.model,
+        effectiveModel: s.model,
+        tokenGroup: (config.routing?.implement?.[s.order - 1]?.tokenGroup) || '',
+        isHttpOnly: false,
+      }));
     const summary = {
       ok: true,
       pluginVersion: this.pluginVersion,
@@ -826,12 +863,70 @@ export class ModelSchedulerHostService {
     const defaultImplLine = `Implement queue (${summary.implementMode}, cap=${summary.implementConcurrency}): ${summary.implement.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`;
     const defaultTriggersLine = `[Triggers]: mode=${summary.triggerMode} active=${summary.activeTriggers.join(', ')}`;
 
-    const stage1Block = this._shouldIncludeStage1Prompt(config)
-      ? buildStage1PromptBlock(config, {
-          scope: config.triggerMode === 'global' ? 'workflow' : 'keywords',
-          planToolName: this._planToolName || 'run_detail_plan',
-        })
-      : '';
+    const scope = config.triggerMode === 'global' ? 'workflow' : 'keywords';
+    const planToolName = this._planToolName || 'run_detail_plan';
+    const implToolName = this._implToolName || 'run_code_implement';
+    const summaryToolName = this._summaryToolName || 'get_routing_summary';
+    const scenarioPresetsMeta = summarizeScenarioPresets(config);
+    let activeScenarioPreset = null;
+    let scenarioBlock = '';
+    let stage1Block = '';
+    if (requestedPresetId) {
+      const matchedPreset = findScenarioPresetById(config, requestedPresetId, { includeDisabled: false });
+      if (matchedPreset) {
+        const compat = evaluateScenarioPresetCompatibility(matchedPreset, {
+          planMode: config.routing.planMode,
+          implementMode: config.routing.implementMode,
+          planSlots: activePlanSlotsCompat,
+          implementSlots: activeImplSlotsCompat,
+        });
+        activeScenarioPreset = {
+          id: matchedPreset.id,
+          name: matchedPreset.name,
+          matchMode: matchedPreset.matchMode,
+          routingOverride: matchedPreset.routingOverride,
+          compatibility: compat,
+        };
+        if (this._shouldIncludeStage1Prompt(config)) {
+          stage1Block = buildScenarioStage1PromptBlock(matchedPreset, {
+            scope,
+            planToolName,
+          });
+        }
+        const compatLines = [
+          `[Active Scenario Preset: ${matchedPreset.name} (${matchedPreset.id})]`,
+          compat.reasons.length > 0
+            ? `Compatibility (${compat.status}): ${compat.reasons.join(' | ')}`
+            : `Compatibility (ok): ready.`,
+        ];
+        scenarioBlock = compatLines.join('\n');
+      } else {
+        activeScenarioPreset = {
+          id: requestedPresetId,
+          notFound: true,
+        };
+        scenarioBlock = `[Scenario Preset "${requestedPresetId}" not found or disabled; using default routing and stage prompts.]`;
+        if (this._shouldIncludeStage1Prompt(config)) {
+          stage1Block = buildStage1PromptBlock(config, {
+            scope,
+            planToolName,
+          });
+        }
+      }
+    } else {
+      if (this._shouldIncludeStage1Prompt(config)) {
+        stage1Block = buildStage1PromptBlock(config, {
+          scope,
+          planToolName,
+        });
+      }
+      scenarioBlock = buildScenarioPresetsIndexBlock(config, {
+        scope,
+        summaryToolName,
+        planToolName,
+        implToolName,
+      });
+    }
     const stagePromptsMeta = summarizeStagePrompts(config);
     const agyQuotaGroupsText =
       summary.agyQuota?.ok && Array.isArray(summary.agyQuota.groups) && summary.agyQuota.groups.length > 0
@@ -847,11 +942,18 @@ export class ModelSchedulerHostService {
       ...(Array.isArray(extras.extraLines) ? extras.extraLines : []),
       summary.agyQuota ? `[Antigravity Quota]: ${summary.agyQuota.authMode || (summary.agyQuota.ok ? 'ok' : 'unavailable')}${agyQuotaGroupsText}` : '',
       activeRuns.length > 0 ? `[Active Runs]: ${activeRuns.map((r) => `${r.id}(${r.stage})`).join(', ')}` : '',
+      scenarioBlock ? `\n${scenarioBlock}` : '',
       stage1Block ? `\n${stage1Block}` : '',
     ].filter(Boolean);
 
     summary.stagePrompts = stagePromptsMeta;
-    if (stage1Block) summary.stage1Prompt = getActiveStagePrompt(config, 'overall');
+    summary.scenarioPresets = scenarioPresetsMeta;
+    if (activeScenarioPreset) summary.activeScenarioPreset = activeScenarioPreset;
+    if (stage1Block) {
+      summary.stage1Prompt = requestedPresetId && activeScenarioPreset && !activeScenarioPreset.notFound
+        ? resolveStagePromptForRun(config, 'overall', requestedPresetId).text
+        : getActiveStagePrompt(config, 'overall');
+    }
     return { text: lines.join('\n'), data: summary };
   }
 
@@ -888,19 +990,21 @@ export class ModelSchedulerHostService {
 
     const nonce = randomBytes(4).toString('hex');
     const contextSummary = String(args.contextSummary ?? '').trim();
+    const presetId = String(args.presetId ?? '').trim();
+    const resolvedPrompt = resolveStagePromptForRun(this.store.config, stage, presetId);
     const rawTargetFiles = Array.isArray(args.targetFiles) ? args.targetFiles : [];
     const prompt =
       stage === 'plan'
         ? buildStage2DetailPlanPrompt({
             task,
             contextSummary,
-            customPrompt: getActiveStagePrompt(this.store.config, 'plan'),
+            customPrompt: resolvedPrompt.text,
             nonce,
           })
         : buildStage3ImplementPrompt({
             task,
             spec: String(args.spec).trim(),
-            customPrompt: getActiveStagePrompt(this.store.config, 'implement'),
+            customPrompt: resolvedPrompt.text,
             targetFiles:
               this.store.config?.routing?.implementMode === 'parallel' ? rawTargetFiles : [],
             nonce,
@@ -916,6 +1020,7 @@ export class ModelSchedulerHostService {
       taskTitle: task,
       sessionTitle: String(args.sessionTitle ?? '').trim(),
       conversationId: sessionId,
+      presetId,
     });
 
     if (!startRes.ok) {
@@ -1644,12 +1749,40 @@ export class ModelSchedulerHostService {
           .filter((r) => r && (!r.ok || r.rateLimited || r.lastError))
           .map((r) => r.providerId);
         const firstErr = results.find((r) => r && (r.lastError || (!r.ok && r.error)));
+
+        let packyGroupSynced = false;
+        let latestPackyCatalog = null;
+        if (args.forceRefresh !== false && (this.router?.getActiveRunsSummary?.().length || 0) === 0) {
+          for (const provider of targets) {
+            if (!isPackyCodeProvider(provider, this._getEffectiveBaseUrl(provider))) continue;
+            const balanceAuth = this.store.getBalanceAuth(provider.id);
+            if (!balanceAuth?.systemAccessToken || !balanceAuth?.userId) continue;
+            const pool = this.store.secrets.keys[provider.id] || [];
+            const hasPendingGroup = pool.some(
+              (k) => k && (!k.tokenGroup || k.groupSource === '' || k.groupSource === 'inferred'),
+            );
+            if (!args.providerId && !hasPendingGroup) continue;
+            const syncRes = await syncPackyConsoleGroups({
+              store: this.store,
+              providerId: provider.id,
+              providerBalanceCache: this.providerBalanceCache,
+              fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+              logger: this.logger,
+              refreshConsoleSourced: Boolean(args.providerId),
+            }).catch(() => null);
+            if (syncRes?.ok && syncRes.matchedCount > 0) packyGroupSynced = true;
+            if (syncRes?.packyCatalog) latestPackyCatalog = syncRes.packyCatalog;
+          }
+        }
+
         return {
           ok: true,
           providerQuotas: this.providerBalanceCache.getAll(),
           refreshedProviderIds,
           failedProviderIds,
           refreshError: firstErr?.lastError || firstErr?.error || '',
+          ...(packyGroupSynced ? { keys: this.store.getPublicKeys(), config: this.store.getConfig() } : {}),
+          ...(latestPackyCatalog ? { packyCatalog: latestPackyCatalog } : {}),
         };
       }
 
@@ -1657,11 +1790,13 @@ export class ModelSchedulerHostService {
         const prevConfig = this.store.config;
         const prevSnapshot = prevConfig?.routing ? { ...prevConfig.routing } : {};
         const prevStage1 = getActiveStagePrompt({ routing: prevSnapshot }, 'overall');
+        const prevScenarioJson = JSON.stringify(prevSnapshot.scenarioPresets || []);
         const routingPatch = args.routing && typeof args.routing === 'object' ? args.routing : args;
         const updated = await this.store.updateRouting(routingPatch, args.failover);
         this._onAfterSaveRouting({ routing: prevSnapshot }, this.store.config);
         const nextStage1 = getActiveStagePrompt(this.store.config, 'overall');
-        if (nextStage1 !== prevStage1) {
+        const nextScenarioJson = JSON.stringify(this.store.config?.routing?.scenarioPresets || []);
+        if (nextStage1 !== prevStage1 || nextScenarioJson !== prevScenarioJson) {
           this._emitTriggersChanged();
         }
         this._emitConfigChanged();
@@ -1777,6 +1912,7 @@ export class ModelSchedulerHostService {
               providerBalanceCache: this.providerBalanceCache,
               fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
               logger: this.logger,
+              refreshConsoleSourced: true,
             }).catch(() => null);
           }
         }
@@ -2019,6 +2155,23 @@ export class ModelSchedulerHostService {
                   ? { autoGroups: tokenRes.directAutoGroups }
                   : {}),
               }).catch(() => {});
+            }
+            if (
+              tokenRes.ok &&
+              directGroups.length === 0 &&
+              keyEntry.groupSource !== 'manual' &&
+              (this.router?.getActiveRunsSummary?.().length || 0) === 0
+            ) {
+              const bAuth = this.store.getBalanceAuth(providerId);
+              if (bAuth?.systemAccessToken && bAuth?.userId) {
+                await syncPackyConsoleGroups({
+                  store: this.store,
+                  providerId,
+                  providerBalanceCache: this.providerBalanceCache,
+                  fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+                  logger: this.logger,
+                }).catch(() => null);
+              }
             }
             const catRes = await this._fetchModelsForProvider(providerId);
             if (tokenRes.ok || cliReady) {

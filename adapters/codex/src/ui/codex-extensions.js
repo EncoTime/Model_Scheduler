@@ -2,7 +2,7 @@
  * OpenAI Codex platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.1.0';
+export const FALLBACK_VERSION = '3.2.0';
 
 export const CODEX_PLATFORM_PROFILE = Object.freeze({
   id: 'codex',

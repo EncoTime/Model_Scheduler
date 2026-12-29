@@ -634,8 +634,12 @@ export function createKeysTab(ctx) {
         if (res.balanceAuth) uiState.data.balanceAuth = res.balanceAuth;
         if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
         if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
-        const matched = res.consoleGroupSync?.matchedCount || 0;
-        showToast(matched > 0 ? tr('toastPackyConsoleSynced', { count: matched }) : tr('toastBalanceAuthSaved'));
+        if (res.consoleGroupSync && res.consoleGroupSync.ok === false && res.consoleGroupSync.error) {
+          showToast(translateServerMessage(uiState.lang, res.consoleGroupSync.error));
+        } else {
+          const matched = res.consoleGroupSync?.matchedTotal || res.consoleGroupSync?.matchedCount || 0;
+          showToast(matched > 0 ? tr('toastPackyConsoleSynced', { count: matched }) : tr('toastBalanceAuthSaved'));
+        }
         finishKeyPoolRender(startTab, pid);
       },
       { configLockedAction: true },
@@ -705,11 +709,37 @@ export function createKeysTab(ctx) {
   };
 
   panelRoot.querySelectorAll('.packy-group-picker').forEach((picker) => {
+    picker.querySelector('summary')?.addEventListener('click', (ev) => {
+      if (ev.currentTarget?.getAttribute('aria-disabled') === 'true') {
+        ev.preventDefault();
+      }
+    });
     picker.addEventListener('toggle', () => {
-      if (picker.open) {
-        panelRoot.querySelectorAll('.packy-group-picker[open]').forEach((other) => {
-          if (other !== picker) other.open = false;
-        });
+      const menu = picker.querySelector('.packy-group-picker-menu');
+      if (!picker.open) {
+        menu?.classList.remove('open-up', 'align-left');
+        return;
+      }
+      if (picker.querySelector('summary')?.getAttribute('aria-disabled') === 'true') {
+        picker.open = false;
+        return;
+      }
+      panelRoot.querySelectorAll('.packy-group-picker[open]').forEach((other) => {
+        if (other !== picker) other.open = false;
+      });
+      if (menu && typeof picker.getBoundingClientRect === 'function') {
+        menu.classList.remove('open-up', 'align-left');
+        const rect = picker.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        const vh = typeof window !== 'undefined' ? window.innerHeight || 0 : 0;
+        const spaceBelow = vh > 0 ? vh - rect.bottom : 9999;
+        const menuHeight = Math.max(menuRect.height || 0, 220);
+        if (vh > 0 && spaceBelow < menuHeight + 12 && rect.top > spaceBelow) {
+          menu.classList.add('open-up');
+        }
+        if (!picker.classList.contains('is-add-picker') && menuRect.left < 8) {
+          menu.classList.add('align-left');
+        }
       }
     });
     picker.addEventListener('keydown', (ev) => {
@@ -1096,6 +1126,7 @@ export function createKeysTab(ctx) {
               if (res.config && !res.configWriteSkipped) uiState.data.config = res.config;
               if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
               if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+              if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
               if (res.ok) {
                 if (res.skippedHttpProbe && res.cliReady === false && res.requiredCli) {
                   showToast(tr('toastKeyTestOkCliMissing', { ms: res.latencyMs || 0, cli: cliDisplayName(res.requiredCli) }));
@@ -1144,6 +1175,7 @@ export function createKeysTab(ctx) {
               uiState.data.keys = res.keys;
               if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
               if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+              if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
               showToast(tr('toastKeyUpdated'));
             } else if (action === 'reset') {
               const keysSeq = ++uiState.keysReqSeq;
@@ -1157,6 +1189,7 @@ export function createKeysTab(ctx) {
               uiState.data.keys = res.keys;
               if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
               if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+              if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
               showToast(tr('toastKeyReset'));
             } else if (action === 'delete') {
               const keysSeq = ++uiState.keysReqSeq;
@@ -1165,6 +1198,7 @@ export function createKeysTab(ctx) {
               uiState.data.keys = res.keys;
               if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
               if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
+              if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
               showToast(tr('toastKeyDeleted'));
             }
             finishKeyPoolRender(startTab, providerId);

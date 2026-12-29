@@ -1600,6 +1600,7 @@ test('active-run config lock banner and disabled controls across routing, provid
   const bannerSrc = extractFunctionSource(app, 'function renderRunningLockBanner(');
   const modelComboSrc = extractFunctionSource(app, 'function renderModelCombo(');
   const modelChecksSrc = extractFunctionSource(app, 'function renderModelCheckboxesHtml(');
+  const modelFooterSrc = extractFunctionSource(app, 'function renderModelPickerFooterHtml(');
   const routingSrc = extractFunctionSource(app, 'function renderRoutingTab(');
   const providersSrc = extractFunctionSource(app, 'function renderProvidersTab(');
   const pickerItemsSrc = extractFunctionSource(app, 'function renderProviderPickerItemsHtml(');
@@ -1705,8 +1706,9 @@ test('active-run config lock banner and disabled controls across routing, provid
       'providerUsesClaudeFlagsUi', 'providerUsesSandboxUi', 'isRunnerOptionDisabledUi',
       'isPackyConsoleUrlUi', 'isDuplicateProviderName', 'renderWireOptions',
       'countEligibleStageModelsUi', 'normalizeUiConcurrency', 'translateServerMessage', 'getValidPackyGroups',
+      'evaluateScenarioPresetCompatibility',
       'idAttrs', 'domId', 'byId', 'qs', 'qsa', 'platformProfile', 'extensions', 'openExternalUrl', 'panelRoot',
-      `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
+      `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${modelFooterSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
        return { isConfigLockedByActiveRun, renderRunningLockBanner, renderRoutingTab, renderProvidersTab, renderKeysTab, renderBackupTab };`,
     )(
       uiState, tr, esc, '1.3.0', '<svg></svg>', new Set(['__proto__', 'constructor', 'prototype', 'toString']),
@@ -1718,6 +1720,7 @@ test('active-run config lock banner and disabled controls across routing, provid
       (slot) => (slot.providerId === 'openai' ? '<button type="button" data-clear-cooldown="openai">clear</button>' : ''),
       () => false, () => false, () => false, () => false, () => '', () => '', () => '', () => [], () => {}, () => false, () => true, () => false, () => false, () => false, () => '<option value="chat">Chat</option>',
       () => 2, (n) => Number(n) || 2, (_l, m) => m, () => [],
+      () => ({ status: 'ok', hasRoutingOverride: false, missingPlanModels: [], missingImplementModels: [], modeDowngrades: [], httpOnlyPlanWarning: false, modelDrift: false, authoredModels: [], currentModels: [], reasons: [] }),
       (n) => `id="${n}" data-id="${n}"`, (n) => n, () => null, () => null, () => [],
       { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] },
       {}, () => {}, null,
@@ -2801,4 +2804,61 @@ test('gotoKeys shortcuts pass data-goto-key-pool and switch selectedKeyPool to t
   const keepRes = simulateClick('deepseek', { gotoTab: 'keys' });
   assert.equal(keepRes.uiState.selectedKeyPool, 'deepseek');
   assert.deepEqual(keepRes.calls, [{ tab: 'keys', poolAtSetTab: 'deepseek' }]);
+});
+
+test('model picker renders Scheme A1 footer with select-all and clear-selected buttons across full and filtered scopes', async () => {
+  const providersSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'providers.js'), 'utf8');
+  const cssSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
+
+  // CSS layout & hover rule checks (Scheme A1 split footer, zero color literals)
+  assert.match(cssSrc, /\.ms-root \.model-picker-footer\s*\{[^}]*justify-content:\s*space-between;/su);
+  assert.match(cssSrc, /\.ms-root \.model-picker-bulk-actions\s*\{/u);
+  assert.match(cssSrc, /\.ms-root \.model-picker-bulk-actions \.btn:hover:not\(:disabled\)\s*\{/u);
+
+  // Extract and run renderModelPickerFooterHtml directly
+  const fnStart = providersSrc.indexOf('function renderModelPickerFooterHtml(');
+  assert.ok(fnStart >= 0, 'renderModelPickerFooterHtml must exist in providers.js');
+  const fnSrc = extractFunctionSource(providersSrc, 'function renderModelPickerFooterHtml(');
+  const renderFooter = new Function(
+    'idAttrs',
+    'esc',
+    'tr',
+    `${fnSrc}\nreturn renderModelPickerFooterHtml;`,
+  )(
+    (id) => `data-id="${id}"`,
+    (s) => String(s ?? ''),
+    (k) => k,
+  );
+
+  // Full list with 150 models (>120 DOM cap), 150 selected -> selectAll disabled, clear enabled
+  const many = Array.from({ length: 150 }, (_, idx) => `m-${idx}`);
+  const htmlAllSel = renderFooter({ allModels: many, filteredModels: many, selectedSet: new Set(many), hasFilter: false, disabled: false });
+  assert.match(htmlAllSel, /class="model-picker-footer"/u);
+  assert.match(htmlAllSel, /data-id="btn-save-selected-models"/u);
+  assert.match(htmlAllSel, /class="model-picker-bulk-actions"/u);
+  assert.match(htmlAllSel, /data-id="btn-select-all-models" disabled/u);
+  assert.match(htmlAllSel, /data-id="btn-clear-selected-models">clearSelectedModels</u);
+
+  // Empty selection -> selectAll enabled, clear disabled
+  const htmlNoneSel = renderFooter({ allModels: many, filteredModels: many, selectedSet: new Set(), hasFilter: false, disabled: false });
+  assert.match(htmlNoneSel, /data-id="btn-select-all-models">selectAllModels</u);
+  assert.match(htmlNoneSel, /data-id="btn-clear-selected-models" disabled/u);
+
+  // Filtered scope -> switches to filtered labels and evaluates only filtered subset
+  const htmlFiltered = renderFooter({
+    allModels: ['a', 'b', 'glm-5'],
+    filteredModels: ['glm-5'],
+    selectedSet: new Set(['a']),
+    hasFilter: true,
+    disabled: false,
+  });
+  assert.match(htmlFiltered, /data-id="btn-select-all-models">selectFilteredModels</u);
+  assert.match(htmlFiltered, /data-id="btn-clear-selected-models" disabled>clearFilteredModels</u);
+
+  // Both renderProvidersTab and patchModelCatalogInPlace reuse renderModelPickerFooterHtml
+  const footerCallCount = (providersSrc.match(/renderModelPickerFooterHtml\(/gu) || []).length;
+  assert.equal(footerCallCount, 3, 'Expected 1 definition + 2 call sites of renderModelPickerFooterHtml');
+  assert.match(providersSrc, /byId\('btn-select-all-models'\)\?\.addEventListener\('click'/u);
+  assert.match(providersSrc, /byId\('btn-clear-selected-models'\)\?\.addEventListener\('click'/u);
+  assert.match(providersSrc, /selectedSet\.clear\(\)/u);
 });

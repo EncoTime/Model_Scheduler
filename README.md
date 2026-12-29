@@ -12,6 +12,14 @@
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="./docs/GUIDE.md"><strong>📖 Feature &amp; Configuration Guide (Full UI Walkthrough · Annotated Screenshots · Copy-Paste Presets)</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#installation">Installation</a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a>
+</p>
+
 ---
 
 ## What Is Model Scheduler?
@@ -31,21 +39,41 @@
 
 ## Key Highlights
 
-- **Clear 4-Step Collaboration Flow**
-  1. **Understand & Scope**: Your main agent clarifies the goal and defines what needs to change.
-  2. **Read-Only Planning**: Your planning queue produces a clear file-level plan without touching your code.
-  3. **Workspace Coding**: Your implementation queue edits files and runs self-checks—automatically switching backups if a provider fails mid-way.
-  4. **Final Review**: Your main agent inspects the changes and verifies tests before delivering the result.
-- **4 Flexible Scheduling Modes**: Switch anytime between **Failover** (automatic backup switching), **Parallel** (split large tasks across models), **Race** (fastest model wins), and **Ensemble** (compare 2–4 plans and synthesize the best approach).
-- **All-in-One Visual Console**:
-  - **Live Quotas & Balances**: Track Antigravity, OpenCode Go, Kimi, MiniMax, DeepSeek, PackyCode, and optional Google Colab balances at a glance, with independent refresh cooldowns.
-  - **Drag-and-Drop Queues & Thinking Depth**: Reorder models, pick thinking depth per slot, and pool multiple API keys with automatic rotation and failover.
-  - **33 Provider Presets & 1-Click CLI Setup**: Ready-to-use templates for mainstream global and regional providers (including unified multi-group PackyCode keys and custom endpoints), optional per-stage custom guidance with AI-assisted optimization templates, and one-click detection, install, and upgrade for official coding CLIs on macOS, Windows, and Linux.
-  - **Run Traces, Secret-Free Backups & 6 Languages**: Review timing, model switches, and token usage for every task; export backups without API keys (language preference stays local); update directly from GitHub inside the console; and choose **Sync App Language** (defaulting to English for other languages) or pick Chinese, English, Japanese, Korean, Russian, or Latin.
-- **Fits Your Workflow Naturally**:
-  - Trigger on demand by mentioning **`Model Scheduler`** in chat—or turn on **Global Takeover** so coding tasks route automatically while casual Q&A and plain documentation edits stay untouched.
-  - Automatically yields by default when you switch to Antigravity's built-in **Orchestrator** mode (configurable per trigger mode).
-  - Configure once and share seamlessly across Antigravity App, CLI, and IDE. The visual console opens in the **Antigravity App** (desktop), while CLI and IDE share the same saved configuration to run scheduling (local-only; not supported in Remote Agents).
+Open the first tab, **Routing & Quotas**, and follow the entire multi-model workflow cleanly from top to bottom:
+
+1. **Live Quotas & Balance Dashboard**
+   Check remaining quotas and balances for Antigravity, OpenCode Go, DeepSeek Harness, DeepSeek, OpenAI, Kimi, MiniMax, and optional Google Colab in one place—each card refreshes independently with built-in cooldown protection.
+2. **Detail Planning & Implementation Queues (4 Scheduling Modes)**
+   Assign the best model to each job: first produce a clear plan in a **read-only** environment without touching code, then let your implementation queue apply edits and run checks before your main agent reviews the result. Switch modes anytime:
+   - **Failover**: Runs slot `#1` first and automatically falls back to `#2` and `#3` on rate limits or errors—best for everyday reliability and cost control.
+   - **Parallel**: Splits independent parts across multiple providers simultaneously to finish large tasks faster.
+   - **Race**: Sends the same planning task to multiple models and picks the fastest valid answer.
+   - **Ensemble**: Gathers 2–4 plans from different models so your main agent can compare facts and combine the strongest ideas.
+3. **Scenario Presets & Stage Prompts (On-Demand, Zero Cross-Talk)**
+   Different tasks need different working styles—stuffing bug-fixing, game dev, and plugin rules into one global prompt gets noisy fast. Now you can keep multiple isolated presets (**empty by default, zero clutter**):
+   - **Keyword or Intent Matching**: Define triggers like `debug`, `game dev`, or `plugin dev` with a short description. Each task loads **only the single preset that matches**, keeping unrelated rules out of the way.
+   - **Smooth Automatic Fallback**: Optionally attach preferred modes or models to a preset. If an imported preset lists a model you haven't set up—or one hits a limit—Model Scheduler automatically falls back to your active global queue without failing.
+   - **AI-Assisted Setup & Calibration**: Click **Copy AI Template** to have AI build ready-to-import presets for your exact active models; later, when you switch models, click **AI Calibrate** to adapt any preset in one step.
+   - **Want ready-made examples?** Copy the [Universal Scenario Presets Pack](./docs/GUIDE.md#31-four-universal-scenario-presets-works-with-any-model-setup) from the guide and import in seconds.
+
+<p align="center">
+  <img src="./docs/images/console-scenario-presets-en.png" alt="Scenario Presets & Stage Prompts — Isolated On-Demand Presets & Compatibility Checks" width="100%" />
+</p>
+
+4. **Failover Protection & Seamless Handoff**
+   Tune quota reserve thresholds, rate-limit and timeout cooldowns, max provider switches, and per-provider key retries. Even if a provider fails mid-edit, in-progress changes hand off cleanly to the next backup model.
+
+### All-in-One Visual Console
+
+- **33 Provider Presets & 3-Column Model Picker**: Add major global and regional providers or coding plans (such as DeepSeek, OpenAI, Kimi, MiniMax, multi-group relays, or custom endpoints); adding an API key automatically checks balance and syncs models; pick models easily in a clean 3-column equal-height grid with live search plus **Select All / Clear Selected** buttons.
+
+<p align="center">
+  <img src="./docs/images/console-providers-en.png" alt="Providers & Models — 33 Presets, 3-Column Model Grid & Bulk Selection" width="100%" />
+</p>
+
+- **1-Click CLI Setup, Run Traces & Secret-Free Backups**: Detect, install, and upgrade official coding CLIs on macOS, Windows, and Linux; inspect matched scenario presets, model switch chains, and token usage in **Traces & Diagnostics**; export backups without API keys (language stays local); and update directly from GitHub inside the console.
+- **6 Languages & Natural Workflow Fit**: Choose **Sync App Language** (defaulting to English for other languages) or pick Chinese, English, Japanese, Korean, Russian, or Latin. Trigger on demand with **`Model Scheduler`**—or enable **Global Takeover** in **Triggers**—while automatically yielding to Antigravity's native **Orchestrator** mode by default.
+- **Shared Across Surfaces**: Configure once and share seamlessly across Antigravity App, CLI, and IDE. The visual console opens in the **Antigravity App** (desktop), while CLI and IDE share the same saved configuration to run scheduling (local-only; not supported in Remote Agents).
 
 <!-- GITHUB-DSH-ONLY-START -->
 ## DeepSeek Harness Edition
@@ -210,13 +238,14 @@ Alternatively, download `codex-model-scheduler-3.1.0.zip` from [GitHub Releases]
 3. Mention **`Model Scheduler`** whenever you want multi-model scheduling:
    > `Use Model Scheduler to add a --version flag and unit tests to this project`
 4. Prefer automatic routing? Turn on **Global Takeover** in the **Triggers** tab—simple Q&A and plain documentation edits still stay on your default model.
+5. Want a button-by-button walkthrough or ready-to-import **Scenario Presets / MiniMax H3 4-Tier Colab Presets**? Read the full [📖 Feature & Configuration Guide](./docs/GUIDE.md).
 
 ## Privacy & Compliance
 
 - **100% Local**: Runs locally on your machine (not supported in Remote Agents). API keys stay on your device, are excluded from backups, redacted from logs, and never exposed to AI models.
 - **Explicit Controls**: By default, Model Scheduler only steps in when you mention a trigger phrase (automatic routing activates only if you turn on **Global Takeover**). Official CLI installation and upgrade run only when you explicitly click them in the console.
 - **Official & Compliant**: Uses your own subscriptions, API keys, and official CLIs as intended—no token extraction, no account sharing, and no client hijacking. Optional Google Colab and Google Drive features rely strictly on your own official CLI sign-ins with minimal permissions and never store Google credentials in backups.
-- **Disclaimer**: Model Scheduler is an independent community project and is not affiliated with or endorsed by Google, DeepSeek, OpenAI, Anthropic, OpenCode, PackyCode, or any other provider.
+- **Disclaimer**: Model Scheduler is an independent community project and is not affiliated with or endorsed by Google, DeepSeek, OpenAI, Anthropic, OpenCode, or any other provider.
 
 ## License
 

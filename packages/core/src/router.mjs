@@ -31,6 +31,11 @@ import {
 } from './packycode.mjs';
 import { maskKey, redactSecrets, safeShortMessage, sliceUtf16Safe } from './redactor.mjs';
 import {
+  doesSlotMatchPreferredModel,
+  findScenarioPresetById,
+  formatPreferredModelLabel,
+} from './scenario-presets.mjs';
+import {
   countEligibleStageModels,
   getEffectiveBaseUrl,
   normalizeImplementMode,
@@ -882,6 +887,7 @@ export class ModelRouter {
         : {}),
       startedAt: entry.startedAt,
       elapsedMs: Date.now() - entry.startedAtMs,
+      ...(entry.presetMeta ? { preset: { ...entry.presetMeta, fallbackReasons: [...(entry.presetMeta.fallbackReasons || [])] } } : {}),
     };
   }
 
@@ -1012,7 +1018,7 @@ export class ModelRouter {
     this.completedRuns.clear();
   }
 
-  _buildCandidateQueue(stage, preferredProvider = '', { withMeta = false } = {}) {
+  _buildCandidateQueue(stage, preferredProvider = '', { withMeta = false, presetPreferredModels = [] } = {}) {
     const config = this.store.config;
     const providers = config.providers || {};
     const findProvider = (pid) =>
@@ -1025,7 +1031,58 @@ export class ModelRouter {
 
     const rawPreferred = String(preferredProvider ?? '').trim();
     if (!rawPreferred) {
-      return withMeta ? { queue: baseQueue, preferredCount: 0 } : baseQueue;
+      const prefList = Array.isArray(presetPreferredModels) ? presetPreferredModels : [];
+      if (prefList.length === 0) {
+        return withMeta ? { queue: baseQueue, preferredCount: 0, matchedPresetSlotIds: [], missingPresetModels: [] } : baseQueue;
+      }
+      const matched = [];
+      const matchedIds = new Set();
+      const missingPresetModels = [];
+      for (const prefEntry of prefList) {
+        let hitCount = 0;
+        for (const slot of baseQueue) {
+          if (matchedIds.has(slot.id)) continue;
+          const prov = findProvider(slot.providerId);
+          const candidateView = {
+            providerId: slot.providerId,
+            model: slot.model || '',
+            effectiveModel: slot.model || prov?.defaultModel || '',
+            tokenGroup: slot.tokenGroup || '',
+          };
+          if (doesSlotMatchPreferredModel(candidateView, prefEntry)) {
+            matched.push(slot);
+            matchedIds.add(slot.id);
+            hitCount++;
+          }
+        }
+        if (hitCount === 0) {
+          const alreadyActive = baseQueue.some((slot) => {
+            const prov = findProvider(slot.providerId);
+            return doesSlotMatchPreferredModel(
+              {
+                providerId: slot.providerId,
+                model: slot.model || '',
+                effectiveModel: slot.model || prov?.defaultModel || '',
+                tokenGroup: slot.tokenGroup || '',
+              },
+              prefEntry,
+            );
+          });
+          if (!alreadyActive) {
+            missingPresetModels.push(formatPreferredModelLabel(prefEntry));
+          }
+        }
+      }
+      const rest = baseQueue.filter((slot) => !matchedIds.has(slot.id));
+      const queue = [...matched, ...rest];
+      return withMeta
+        ? {
+            queue,
+            preferredCount: matched.length,
+            matchedPresetSlotIds: [...matchedIds],
+            missingPresetModels,
+          }
+        : queue;
     }
 
     const pref = rawPreferred.toLowerCase();
@@ -1105,6 +1162,7 @@ export class ModelRouter {
     conversationId = '',
     sessionTitle = '',
     targetFiles = [],
+    presetId = '',
   }) {
     const depth = Number(process.env.MODEL_SCHEDULER_DEPTH || 0);
     if (depth >= 1) {
@@ -1129,13 +1187,45 @@ export class ModelRouter {
       };
     }
 
+    const rawPresetId = String(presetId ?? '').trim();
+    const activePreset = rawPresetId
+      ? findScenarioPresetById(this.store.config, rawPresetId, { includeDisabled: false })
+      : null;
+    const presetFallbackReasons = [];
+    let presetFallbackApplied = false;
+    if (rawPresetId && !activePreset) {
+      presetFallbackApplied = true;
+      presetFallbackReasons.push(`Scenario preset "${rawPresetId}" not found or disabled; fell back to default queue.`);
+    }
+
+    const pref = String(preferredProvider ?? '').trim();
+    const presetPreferredModels =
+      !pref && activePreset
+        ? stage === 'plan'
+          ? activePreset.routingOverride?.preferredPlanModels || []
+          : activePreset.routingOverride?.preferredImplementModels || []
+        : [];
+
     const routingCfg = this.store.config.routing || {};
-    const planMode = normalizePlanMode(routingCfg.planMode, 'serial');
-    const implementMode = normalizeImplementMode(routingCfg.implementMode, 'serial');
+    const globalPlanMode = normalizePlanMode(routingCfg.planMode, 'serial');
+    const globalImplementMode = normalizeImplementMode(routingCfg.implementMode, 'serial');
+    let planMode = globalPlanMode;
+    let implementMode = globalImplementMode;
+    if (!pref && activePreset) {
+      if (stage === 'plan' && activePreset.routingOverride?.planMode && activePreset.routingOverride.planMode !== 'inherit') {
+        planMode = normalizePlanMode(activePreset.routingOverride.planMode, globalPlanMode);
+      } else if (
+        stage === 'implement' &&
+        activePreset.routingOverride?.implementMode &&
+        activePreset.routingOverride.implementMode !== 'inherit'
+      ) {
+        implementMode = normalizeImplementMode(activePreset.routingOverride.implementMode, globalImplementMode);
+      }
+    }
     const maxParallel = normalizeMaxParallel(routingCfg.maxParallel, 2);
     const planConcurrency = normalizeMaxParallel(routingCfg.planConcurrency, maxParallel);
     const implementConcurrency = normalizeMaxParallel(routingCfg.implementConcurrency, maxParallel);
-    const configuredMode = stage === 'plan' ? planMode : implementMode;
+    let configuredMode = stage === 'plan' ? planMode : implementMode;
     const workspaceKey = normalizeWorkspaceKey(effectiveWorkspacePath);
     const normalizedTargetFiles = normalizeTargetFiles(targetFiles, effectiveWorkspacePath);
     const displayTargetFiles = normalizeTargetFiles(targetFiles, effectiveWorkspacePath, { preserveCase: true });
@@ -1147,6 +1237,12 @@ export class ModelRouter {
       const eligiblePlanCount = countEligibleStageModels(routingCfg.plan, this.store.config.providers, {
         mode: 'parallel',
       });
+      if (!pref && activePreset && planMode !== 'serial' && eligiblePlanCount < 2) {
+        presetFallbackApplied = true;
+        presetFallbackReasons.push(`Stage 2 mode "${planMode}" downgraded to serial (fewer than 2 eligible slots).`);
+        planMode = 'serial';
+        configuredMode = 'serial';
+      }
       const cap =
         planMode === 'parallel'
           ? Math.min(4, Math.max(1, Math.min(planConcurrency, eligiblePlanCount)))
@@ -1170,6 +1266,16 @@ export class ModelRouter {
         mode: 'parallel',
         preferCliOnly: true,
       });
+      if (!pref && activePreset && implementMode === 'parallel' && (eligibleImplCount < 2 || normalizedTargetFiles.length === 0)) {
+        presetFallbackApplied = true;
+        presetFallbackReasons.push(
+          eligibleImplCount < 2
+            ? 'Stage 3 mode "parallel" downgraded to serial (fewer than 2 eligible slots).'
+            : 'Stage 3 mode "parallel" downgraded to serial (no targetFiles provided).',
+        );
+        implementMode = 'serial';
+        configuredMode = 'serial';
+      }
       const cap =
         implementMode === 'parallel'
           ? Math.min(4, Math.max(1, Math.min(implementConcurrency, eligibleImplCount)))
@@ -1238,9 +1344,19 @@ export class ModelRouter {
       }
     }
 
-    const builtQueue = this._buildCandidateQueue(stage, preferredProvider, { withMeta: true });
+    const builtQueue = this._buildCandidateQueue(stage, preferredProvider, {
+      withMeta: true,
+      presetPreferredModels,
+    });
     let queue = builtQueue.queue;
     const preferredCount = builtQueue.preferredCount;
+    const matchedPresetSlotIds = builtQueue.matchedPresetSlotIds || [];
+    if (Array.isArray(builtQueue.missingPresetModels) && builtQueue.missingPresetModels.length > 0) {
+      presetFallbackApplied = true;
+      for (const m of builtQueue.missingPresetModels) {
+        presetFallbackReasons.push(`Preferred model "${m}" not active in queue; fell back to global queue.`);
+      }
+    }
     if (queue.length === 0) {
       const runId = `run-${randomUUID().slice(0, 8)}`;
       this.logger?.warn('model', 'run.no_providers', `No enabled providers in ${stage} queue`, {
@@ -1256,16 +1372,40 @@ export class ModelRouter {
       };
     }
 
-    const pref = String(preferredProvider ?? '').trim();
-    const useRace = stage === 'plan' && !pref && planMode === 'race';
-    const useEnsemble = stage === 'plan' && !pref && planMode === 'ensemble';
+    const useRace = stage === 'plan' && !pref && planMode === 'race' && (!activePreset || queue.length >= 2);
+    const useEnsemble = stage === 'plan' && !pref && planMode === 'ensemble' && (!activePreset || queue.length >= 2);
+    if (!pref && activePreset && stage === 'plan' && (planMode === 'race' || planMode === 'ensemble') && queue.length < 2) {
+      presetFallbackApplied = true;
+      presetFallbackReasons.push(`Stage 2 mode "${planMode}" downgraded to serial (only ${queue.length} active slot).`);
+    }
     const effectiveMode = useRace
       ? 'race'
       : useEnsemble
         ? 'ensemble'
-        : configuredMode === 'parallel'
+        : configuredMode === 'parallel' && queue.length >= 1
           ? 'parallel'
           : 'serial';
+
+    const presetMeta = activePreset
+      ? {
+          id: activePreset.id,
+          name: activePreset.name,
+          fallbackApplied: presetFallbackApplied,
+          fallbackReasons: presetFallbackReasons,
+          matchedSlotIds: matchedPresetSlotIds,
+          hadPreferredModels: presetPreferredModels.length > 0,
+        }
+      : rawPresetId
+        ? {
+            id: rawPresetId,
+            name: '',
+            notFound: true,
+            fallbackApplied: true,
+            fallbackReasons: presetFallbackReasons,
+            matchedSlotIds: [],
+            hadPreferredModels: false,
+          }
+        : null;
 
     let reservedProviderId = '';
     if (effectiveMode === 'parallel') {
@@ -1296,6 +1436,7 @@ export class ModelRouter {
       startedAtMs,
       controller,
       promise: null,
+      presetMeta,
     };
     this.activeRuns.set(runId, active);
 
@@ -1377,7 +1518,22 @@ export class ModelRouter {
         }
       });
 
-    return { ok: true, runId, mode: effectiveMode };
+    return {
+      ok: true,
+      runId,
+      mode: effectiveMode,
+      ...(presetMeta
+        ? {
+            preset: {
+              id: presetMeta.id,
+              name: presetMeta.name,
+              ...(presetMeta.notFound ? { notFound: true } : {}),
+              fallbackApplied: Boolean(presetMeta.fallbackApplied),
+              ...(presetMeta.fallbackReasons?.length ? { fallbackReasons: [...presetMeta.fallbackReasons] } : {}),
+            },
+          }
+        : {}),
+    };
   }
 
   /**
@@ -2625,6 +2781,32 @@ export class ModelRouter {
       }
     }
 
+    const activeEntry = this.activeRuns.get(runId);
+    const rawPresetMeta = activeEntry?.presetMeta || null;
+    let publicPresetMeta = null;
+    if (rawPresetMeta) {
+      const reasons = [...(rawPresetMeta.fallbackReasons || [])];
+      let fallbackApplied = Boolean(rawPresetMeta.fallbackApplied);
+      if (
+        finalStatus === 'succeeded' &&
+        winner &&
+        rawPresetMeta.hadPreferredModels &&
+        Array.isArray(rawPresetMeta.matchedSlotIds) &&
+        rawPresetMeta.matchedSlotIds.length > 0 &&
+        !rawPresetMeta.matchedSlotIds.includes(winner.id)
+      ) {
+        fallbackApplied = true;
+        reasons.push(`Winning slot "${winner.providerId}:${winningModel || winner.model || 'default'}" was outside preset preferred models.`);
+      }
+      publicPresetMeta = {
+        id: rawPresetMeta.id,
+        name: rawPresetMeta.name,
+        ...(rawPresetMeta.notFound ? { notFound: true } : {}),
+        fallbackApplied,
+        ...(reasons.length > 0 ? { fallbackReasons: reasons } : {}),
+      };
+    }
+
     const runRecord = {
       id: runId,
       stage,
@@ -2643,6 +2825,16 @@ export class ModelRouter {
           : { conversationId: cleanConvId }
         : {}),
       ...(workspaceName ? { workspaceName } : {}),
+      ...(publicPresetMeta
+        ? {
+            presetId: publicPresetMeta.id,
+            ...(publicPresetMeta.name ? { presetName: publicPresetMeta.name } : {}),
+            ...(publicPresetMeta.fallbackApplied ? { presetFallbackApplied: true } : {}),
+            ...(publicPresetMeta.fallbackReasons?.length
+              ? { presetFallbackReasons: [...publicPresetMeta.fallbackReasons] }
+              : {}),
+          }
+        : {}),
       durationMs,
       winnerProviderId: winner?.providerId || null,
       winnerLabel: winner?.label || null,
@@ -2715,6 +2907,7 @@ export class ModelRouter {
       git: gitChanges,
       durationMs,
       attempts,
+      ...(publicPresetMeta ? { preset: publicPresetMeta } : {}),
       ...(persistenceWarnings.length > 0 ? { persistenceWarnings: [...persistenceWarnings] } : {}),
       error: runRecord.error,
     };

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
+import { buildScenarioPresetsIndexBlock } from '#core/scenario-presets.mjs';
 import {
   DEFAULT_TRIGGER_ID,
   DEFAULT_TRIGGER_PHRASE,
@@ -107,6 +108,13 @@ export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
   ];
+  const scenarioBlock = buildScenarioPresetsIndexBlock(config, {
+    scope: triggerMode === 'global' ? 'workflow' : 'keywords',
+    summaryToolName: 'model_scheduler_get_routing_summary',
+    planToolName: 'model_scheduler_run_detail_plan',
+    implToolName: 'model_scheduler_run_code_implement',
+  });
+  if (scenarioBlock) lines.push('', scenarioBlock);
   const stage1Block = buildStage1PromptBlock(config, {
     scope: triggerMode === 'global' ? 'workflow' : 'keywords',
     planToolName: 'model_scheduler_run_detail_plan',

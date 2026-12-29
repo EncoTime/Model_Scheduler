@@ -7,10 +7,11 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 import { queryPackyTokenUsage } from '#core/balance.mjs';
-import { buildUnifiedPackyGroupModelsUpdate } from '#core/key-sync.mjs';
+import { buildUnifiedPackyGroupModelsUpdate, syncPackyConsoleGroups } from '#core/key-sync.mjs';
 import {
   extractPackyCatalogSummary,
   fetchPackyConsoleTokens,
+  firstNonEmptyPackyGroups,
   getPackyGroupCompliance,
   matchPackyKeyInConsoleTokens,
   normalizePackyGroupList,
@@ -364,4 +365,274 @@ test('multi-group compliance guardrails isolate disjoint models, block overlappi
     dshBadge({ id: 's4', providerId: 'packy-u', tokenGroup: 'aws-q', model: 'claude-sonnet-4-6', runner: 'auto', enabled: true }, 'direct').state,
     'err',
   );
+});
+
+test('packy-group-picker supports outside-click dismiss, viewport auto-flip, and aria-disabled guard', () => {
+  const controllerSrc = fs.readFileSync('packages/ui/src/controller.js', 'utf8');
+  const keysSrc = fs.readFileSync('packages/ui/src/tabs/keys.js', 'utf8');
+  const cssSrc = fs.readFileSync('packages/ui/src/styles/base.css', 'utf8');
+
+  // 1. Extract the actual addDocListener("pointerdown", ...) callback from controller.js
+  const marker = 'addDocListener("pointerdown",';
+  const startIdx = controllerSrc.indexOf(marker);
+  assert.ok(startIdx >= 0, 'Expected addDocListener("pointerdown", ...) in controller.js');
+  const fnStart = controllerSrc.indexOf('(', startIdx + marker.length);
+  const bodyStart = controllerSrc.indexOf('{', fnStart);
+  let depth = 0;
+  let endIdx = -1;
+  for (let i = bodyStart; i < controllerSrc.length; i++) {
+    if (controllerSrc[i] === '{') depth++;
+    else if (controllerSrc[i] === '}' && --depth === 0) {
+      endIdx = i;
+      break;
+    }
+  }
+  assert.ok(endIdx > bodyStart, 'Failed to slice pointerdown handler body');
+  const handlerSrc = controllerSrc.slice(fnStart, endIdx + 1);
+
+  const pickerA = { open: true };
+  const pickerB = { open: true };
+  const comboMenu = { hidden: false, closest: () => null };
+  const onPointerDown = vm.runInNewContext(`(${handlerSrc})`, {
+    disposed: false,
+    qsa: (sel) => {
+      if (sel === '.packy-group-picker[open]') return [pickerA, pickerB].filter((p) => p.open);
+      if (sel === '.model-combo-menu:not([hidden])') return comboMenu.hidden ? [] : [comboMenu];
+      return [];
+    },
+  });
+
+  // Clicking inside pickerA keeps pickerA open while closing sibling pickerB and open combo menus
+  onPointerDown({
+    target: {
+      closest: (sel) => (sel === '.packy-group-picker' ? pickerA : null),
+    },
+  });
+  assert.equal(pickerA.open, true);
+  assert.equal(pickerB.open, false);
+  assert.equal(comboMenu.hidden, true);
+
+  // Clicking blank area outside any picker closes pickerA
+  onPointerDown({
+    target: {
+      closest: () => null,
+    },
+  });
+  assert.equal(pickerA.open, false);
+
+  // 2. Verify keys.js guards aria-disabled summaries and flips/clamps viewport overflow
+  assert.match(keysSrc, /ev\.currentTarget\?\.getAttribute\('aria-disabled'\) === 'true'/u);
+  assert.match(keysSrc, /ev\.preventDefault\(\)/u);
+  assert.match(keysSrc, /menu\.classList\.add\('open-up'\)/u);
+  assert.match(keysSrc, /menu\.classList\.add\('align-left'\)/u);
+  assert.match(keysSrc, /menu\?\.classList\.remove\('open-up', 'align-left'\)/u);
+
+  // 3. Verify CSS rules exist with zero color literals
+  assert.match(cssSrc, /\.ms-root \.packy-group-picker-btn\[aria-disabled="true"\]\s*\{/u);
+  assert.match(cssSrc, /\.ms-root \.packy-group-picker-menu\.open-up\s*\{[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*4px\);/su);
+  assert.match(cssSrc, /\.ms-root \.packy-group-picker-menu\.align-left\s*\{[^}]*left:\s*0;[^}]*right:\s*auto;/su);
+});
+
+test('PackyAPI real /api/token/ schema: key_prefix + key_hint, JSON-encoded groups string, and empty groups fallback to group', async () => {
+  // 1. JSON array string parsing & non-short-circuiting fallback
+  assert.deepEqual(
+    normalizePackyGroupList('["deepseek-officially","zai-officially","minimax-officially","codex"]'),
+    ['deepseek-officially', 'zai-officially', 'minimax-officially', 'codex'],
+  );
+  assert.deepEqual(
+    firstNonEmptyPackyGroups('', [], 'deepseek-officially'),
+    ['deepseek-officially'],
+  );
+
+  // 2. Real PackyAPI /api/token/ item shapes (no `key` field; uses `key_prefix` + 8-char `key_hint`)
+  const tokRes = await fetchPackyConsoleTokens({
+    consoleUrl: 'https://www.packyapi.ai',
+    systemAccessToken: 'sys-tok-real-schema',
+    userId: '1',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          success: true,
+          message: '',
+          data: {
+            page: 1,
+            page_size: 20,
+            total: 2,
+            items: [
+              {
+                id: 573390,
+                name: 'MultiToken',
+                key_prefix: 'sk',
+                key_hint: 'Ab12jgPy',
+                status: 1,
+                group: '',
+                group_mode: 'multi',
+                groups: '["deepseek-officially","zai-officially","minimax-officially","codex"]',
+                unlimited_quota: true,
+              },
+              {
+                id: 458412,
+                name: 'SingleToken',
+                key_prefix: 'sk',
+                key_hint: 'Zz99Ww11',
+                status: 1,
+                group: 'deepseek-officially',
+                group_mode: 'single',
+                groups: '',
+                unlimited_quota: true,
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(tokRes.ok, true);
+
+  const mMulti = matchPackyKeyInConsoleTokens('sk-Ab12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxjgPy', tokRes.tokens);
+  assert.equal(mMulti.matched, true);
+  assert.deepEqual(mMulti.groups, [
+    'deepseek-officially',
+    'zai-officially',
+    'minimax-officially',
+    'codex',
+  ]);
+  assert.equal(mMulti.tokenName, 'MultiToken');
+
+  const mSingle = matchPackyKeyInConsoleTokens('sk-Zz99yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyWw11', tokRes.tokens);
+  assert.equal(mSingle.matched, true);
+  assert.deepEqual(mSingle.groups, ['deepseek-officially']);
+
+  const mMiss = matchPackyKeyInConsoleTokens('sk-NoMatch000000000000000000000000000000000000xxxx', tokRes.tokens);
+  assert.equal(mMiss.matched, false);
+
+  // Prefix mismatch must be rejected
+  const mWrongPrefix = matchPackyKeyInConsoleTokens('pk-Ab12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxjgPy', tokRes.tokens);
+  assert.equal(mWrongPrefix.matched, false);
+
+  // 3. queryPackyTokenUsage fallback when groups is "" or [] and group holds the value
+  const uResEmptyStr = await queryPackyTokenUsage({
+    consoleUrl: 'https://www.packyapi.ai',
+    apiKey: 'sk-packy-usage-fallback',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          code: true,
+          data: {
+            unlimited_quota: true,
+            total_available: 0,
+            total_granted: 500_000,
+            total_used: 0,
+            groups: '',
+            group: 'codex',
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(uResEmptyStr.ok, true);
+  assert.deepEqual(uResEmptyStr.directGroups, ['codex']);
+
+  const uResEmptyArr = await queryPackyTokenUsage({
+    consoleUrl: 'https://www.packyapi.ai',
+    apiKey: 'sk-packy-usage-fallback-arr',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          code: true,
+          data: {
+            unlimited_quota: true,
+            total_available: 0,
+            total_granted: 500_000,
+            total_used: 0,
+            groups: [],
+            group: 'deepseek-officially',
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(uResEmptyArr.ok, true);
+  assert.deepEqual(uResEmptyArr.directGroups, ['deepseek-officially']);
+
+  // 4. syncPackyConsoleGroups refreshes console-sourced keys when refreshConsoleSourced=true, preserves manual keys
+  const dir = await mkdtemp(join(tmpdir(), 'ms-packy-sync-real-'));
+  try {
+    const store = new SchedulerStore(dir);
+    await store.init();
+    const prov = await store.addProvider({ templateId: 'packycode', name: 'PackyCode' });
+    await store.setBalanceCredentials(prov.id, {
+      consoleUrl: 'https://www.packyapi.ai',
+      userId: '1',
+      systemAccessToken: 'sys-tok-real-sync',
+    });
+    const { added: kConsole } = await store.addKey(prov.id, {
+      label: 'ConsoleKey',
+      secret: 'sk-Ab12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxjgPy',
+      tokenGroups: ['deepseek-officially'],
+      groupSource: 'console',
+    });
+    const { added: kManual } = await store.addKey(prov.id, {
+      label: 'ManualKey',
+      secret: 'sk-Zz99yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyWw11',
+      tokenGroups: ['codex'],
+      groupSource: 'manual',
+    });
+    const syncRes = await syncPackyConsoleGroups({
+      store,
+      providerId: prov.id,
+      refreshConsoleSourced: true,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              page: 1,
+              page_size: 20,
+              total: 2,
+              items: [
+                {
+                  id: 573390,
+                  name: 'MultiToken',
+                  key_prefix: 'sk',
+                  key_hint: 'Ab12jgPy',
+                  status: 1,
+                  group: '',
+                  group_mode: 'multi',
+                  groups: '["deepseek-officially","zai-officially","minimax-officially","codex"]',
+                },
+                {
+                  id: 458412,
+                  name: 'SingleToken',
+                  key_prefix: 'sk',
+                  key_hint: 'Zz99Ww11',
+                  status: 1,
+                  group: 'deepseek-officially',
+                  group_mode: 'single',
+                  groups: '',
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.matchedCount, 1);
+    assert.equal(syncRes.matchedTotal, 1);
+    const pubKeys = store.getPublicKeys(prov.id);
+    const updatedConsole = pubKeys.find((k) => k.id === kConsole.id);
+    const preservedManual = pubKeys.find((k) => k.id === kManual.id);
+    assert.deepEqual(updatedConsole.tokenGroups, [
+      'deepseek-officially',
+      'zai-officially',
+      'minimax-officially',
+      'codex',
+    ]);
+    assert.equal(updatedConsole.groupSource, 'console');
+    assert.deepEqual(preservedManual.tokenGroups, ['codex']);
+    assert.equal(preservedManual.groupSource, 'manual');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

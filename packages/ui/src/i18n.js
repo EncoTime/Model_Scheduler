@@ -288,6 +288,26 @@ export function createI18n({
     if (kwOverlapMatch) {
       return t(lang, 'errColabKwOverlap', { kwA: kwOverlapMatch[1], a: kwOverlapMatch[2], kwB: kwOverlapMatch[3], b: kwOverlapMatch[4] });
     }
+    const scnKwConflictMatch = /^Scenario preset keyword conflict: "([^"]+)" is used by both "([^"]+)" and "([^"]+)"\.$/u.exec(text);
+    if (scnKwConflictMatch) {
+      return t(lang, 'errColabKwConflict', { kw: scnKwConflictMatch[1], a: scnKwConflictMatch[2], b: scnKwConflictMatch[3] });
+    }
+    const scnKwOverlapMatch = /^Scenario preset keyword overlap: "([^"]+)" \(([^)]+)\) conflicts with "([^"]+)" \(([^)]+)\)\.$/u.exec(text);
+    if (scnKwOverlapMatch) {
+      return t(lang, 'errColabKwOverlap', { kwA: scnKwOverlapMatch[1], a: scnKwOverlapMatch[2], kwB: scnKwOverlapMatch[3], b: scnKwOverlapMatch[4] });
+    }
+    if (/^At most \d+ scenario presets are supported\.$/u.test(text)) {
+      return t(lang, 'errScenarioMaxPresets');
+    }
+    if (/^Duplicate scenario preset ID:/u.test(text)) {
+      return t(lang, 'errScenarioDuplicateId');
+    }
+    if (text === 'Scenario preset requires a name and at least one keyword or intent description.') {
+      return t(lang, 'errScenarioImportInvalid');
+    }
+    if (text === 'Scenario preset not found.') {
+      return t(lang, 'errParamInvalid');
+    }
     const dupIdMatch = /^Duplicate preset ID in import JSON: "([^"]+)"\.$/u.exec(text);
     if (dupIdMatch) {
       return t(lang, 'errColabDupPresetId', { id: dupIdMatch[1] });

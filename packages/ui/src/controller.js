@@ -242,6 +242,12 @@ const uiState = {
   stagePromptsImportOpen: false,
   stagePromptsImportMode: 'merge',
   stagePromptsImportText: '',
+  scenarioPresetEditingId: null,
+  scenarioPresetDraft: null,
+  scenarioPresetExportText: '',
+  scenarioPresetImportOpen: false,
+  scenarioPresetImportMode: 'merge',
+  scenarioPresetImportText: '',
   colabPresetExportText: '',
   colabPresetImportOpen: false,
   colabPresetImportText: '',
@@ -736,6 +742,9 @@ async function fetchProviderQuotas({
       stale = true;
       return false;
     }
+    if (uiState.data && res.keys) uiState.data.keys = res.keys;
+    if (uiState.data && res.config) uiState.data.config = res.config;
+    if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
     if (uiState.data && res.providerQuotas) {
       uiState.data.providerQuotas = res.providerQuotas;
       const targetIds = providerId
@@ -5036,14 +5045,26 @@ panelRoot?.addEventListener("focusout", () => {
 
 addDocListener("pointerdown", (ev) => {
   if (disposed) return;
-  if (ev.target?.closest?.("[data-model-combo]")) return;
-  qsa(".model-combo-menu:not([hidden])").forEach((m) => {
-    m.hidden = true;
-    const inp = m.closest?.("[data-model-combo]")?.querySelector('input[type="text"]');
-    if (inp) {
-      inp.setAttribute("aria-expanded", "false");
-      inp.removeAttribute?.("aria-activedescendant");
-    }
+  const hitEl =
+    typeof Element !== "undefined" && ev.target instanceof Element
+      ? ev.target
+      : ev.target?.closest
+        ? ev.target
+        : ev.target?.parentElement;
+  if (!hitEl?.closest?.("[data-model-combo]")) {
+    qsa(".model-combo-menu:not([hidden])").forEach((m) => {
+      m.hidden = true;
+      const inp = m.closest?.("[data-model-combo]")?.querySelector('input[type="text"]');
+      if (inp) {
+        inp.setAttribute("aria-expanded", "false");
+        inp.removeAttribute?.("aria-activedescendant");
+      }
+    });
+  }
+  const activePackyPicker = hitEl?.closest?.(".packy-group-picker");
+  qsa(".packy-group-picker[open]").forEach((picker) => {
+    if (picker === activePackyPicker) return;
+    picker.open = false;
   });
 });
 

@@ -240,6 +240,23 @@ export function createProvidersTab(ctx) {
       .join('')}</div>${truncNote}`;
   }
 
+  function renderModelPickerFooterHtml({ allModels = [], filteredModels = [], selectedSet = new Set(), hasFilter = false, disabled = false }) {
+    const targetModels = hasFilter ? filteredModels : allModels;
+    let selectedInTarget = 0;
+    for (const m of targetModels) {
+      if (selectedSet.has(m)) selectedInTarget++;
+    }
+    const selectAllDisabled = disabled || targetModels.length === 0 || selectedInTarget === targetModels.length;
+    const clearDisabled = disabled || (hasFilter ? selectedInTarget === 0 : selectedSet.size === 0);
+    return `<div class="model-picker-footer">
+      <button type="button" class="btn btn-sm btn-primary" ${idAttrs("btn-save-selected-models")}${disabled ? ' disabled' : ''}>${esc(tr('saveSelectedModels'))}</button>
+      <div class="model-picker-bulk-actions">
+        <button type="button" class="btn btn-sm" ${idAttrs("btn-select-all-models")}${selectAllDisabled ? ' disabled' : ''}>${esc(tr(hasFilter ? 'selectFilteredModels' : 'selectAllModels'))}</button>
+        <button type="button" class="btn btn-sm" ${idAttrs("btn-clear-selected-models")}${clearDisabled ? ' disabled' : ''}>${esc(tr(hasFilter ? 'clearFilteredModels' : 'clearSelectedModels'))}</button>
+      </div>
+    </div>`;
+  }
+
   function renderProvidersTab() {
     const { config } = uiState.data;
     const configLocked = isConfigLockedByActiveRun();
@@ -617,7 +634,7 @@ export function createProvidersTab(ctx) {
           <div>
             <h2 class="card-title">${esc(tr('modelsListTitle'))}</h2>
             <p class="card-sub" ${idAttrs("model-catalog-stats")}>
-              ${esc(tr('modelsStats', { cached: fetched.length, selected: selectedSet.size }))}
+              ${esc(tr('modelsStats', { cached: isUnifiedPacky ? displayFetched.length : fetched.length, selected: isUnifiedPacky ? displaySelectedSet.size : selectedSet.size }))}
               ${formatQueryTime(current.modelsFetchedAt) ? ` · ${esc(formatQueryTime(current.modelsFetchedAt))}` : ''}
             </p>
           </div>
@@ -633,8 +650,14 @@ export function createProvidersTab(ctx) {
           }
           ${isUnifiedPacky ? displayCheckboxes : modelCheckboxes}
           ${
-            displayFetched.length > 0
-              ? `<div><button type="button" class="btn btn-sm btn-primary" ${idAttrs("btn-save-selected-models")}${configLocked ? ' disabled' : ''}>${esc(tr('saveSelectedModels'))}</button></div>`
+            (isUnifiedPacky ? displayFetched.length : fetched.length) > 0
+              ? renderModelPickerFooterHtml({
+                  allModels: isUnifiedPacky ? displayFetched : fetched,
+                  filteredModels: isUnifiedPacky ? displayFilteredModels : filteredModels,
+                  selectedSet: isUnifiedPacky ? displaySelectedSet : selectedSet,
+                  hasFilter: Boolean(q),
+                  disabled: configLocked,
+                })
               : ''
           }
         </div>
@@ -1200,75 +1223,150 @@ export function createProvidersTab(ctx) {
     });
   });
 
-  const syncModelDraftFromContainer = (pid, container) => {
-    if (!pid || !container) return null;
+  const resolveActiveModelCatalogScope = (pid) => {
     const current =
       uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
         ? uiState.data.config.providers[pid]
         : null;
-    const activeFilter =
-      isUnifiedPackyProviderUi(current) && uiState.packyModelsGroupFilter && !String(uiState.packyModelsGroupFilter).startsWith('__')
-        ? String(uiState.packyModelsGroupFilter).toLowerCase()
-        : '';
-    const draftKey = activeFilter ? `${pid}:${activeFilter}` : pid;
+    if (!current) return null;
+    const isUni = isUnifiedPackyProviderUi(current);
+    const filterMode = isUni ? String(uiState.packyModelsGroupFilter || '__configured__') : '';
+    const activeGroup = filterMode && !filterMode.startsWith('__') ? filterMode.toLowerCase() : '';
+    const draftKey = activeGroup ? `${pid}:${activeGroup}` : pid;
+    let allModels = Array.isArray(current.fetchedModels)
+      ? current.fetchedModels.filter((m) => typeof m === 'string' && m)
+      : [];
+    if (isUni && filterMode && filterMode !== '__configured__') {
+      if (filterMode === '__all__') {
+        const union = new Set();
+        for (const g of getValidPackyGroups(uiState.packyCatalog)) {
+          for (const m of g.models || []) union.add(m);
+        }
+        allModels = [...union].sort((a, b) => a.localeCompare(b));
+      } else {
+        const gm = current.groupModels?.[activeGroup]?.fetchedModels;
+        allModels = Array.isArray(gm) && gm.length > 0
+          ? gm
+          : getValidPackyGroups(uiState.packyCatalog).find((g) => g.id.toLowerCase() === activeGroup)?.models || [];
+      }
+    }
+    const q = uiState.modelSearch.trim().toLowerCase();
+    const filteredModels = q ? allModels.filter((m) => m.toLowerCase().includes(q)) : allModels;
+    return { current, activeGroup, draftKey, allModels, filteredModels, hasFilter: Boolean(q) };
+  };
+
+  const syncModelDraftFromContainer = (pid, container) => {
+    if (!pid) return null;
+    const scope = resolveActiveModelCatalogScope(pid);
+    if (!scope) return null;
+    const { current, activeGroup, draftKey } = scope;
     const base =
       Object.hasOwn(uiState.selectedModelsDraft, draftKey) && Array.isArray(uiState.selectedModelsDraft[draftKey])
         ? uiState.selectedModelsDraft[draftKey].filter((m) => typeof m === 'string' && m)
-        : activeFilter
-          ? Array.isArray(current?.groupModels?.[activeFilter]?.selectedModels)
-            ? current.groupModels[activeFilter].selectedModels.filter((m) => typeof m === 'string' && m)
+        : activeGroup
+          ? Array.isArray(current?.groupModels?.[activeGroup]?.selectedModels)
+            ? current.groupModels[activeGroup].selectedModels.filter((m) => typeof m === 'string' && m)
             : []
           : Array.isArray(current?.selectedModels)
             ? current.selectedModels.filter((m) => typeof m === 'string' && m)
             : [];
     const selectedSet = new Set(base);
-    container.querySelectorAll('.chk-model').forEach((chk) => {
-      if (chk.checked) selectedSet.add(chk.value);
-      else selectedSet.delete(chk.value);
-    });
+    if (container) {
+      container.querySelectorAll('.chk-model').forEach((chk) => {
+        if (chk.checked) selectedSet.add(chk.value);
+        else selectedSet.delete(chk.value);
+      });
+    }
     uiState.selectedModelsDraft[draftKey] = [...selectedSet];
     return selectedSet;
+  };
+
+  const updateModelPickerStatsAndButtons = (pid, selectedSet) => {
+    const scope = resolveActiveModelCatalogScope(pid);
+    if (!scope || !selectedSet) return;
+    const { current, allModels, filteredModels, hasFilter } = scope;
+    const targetModels = hasFilter ? filteredModels : allModels;
+    let selectedInTarget = 0;
+    for (const m of targetModels) {
+      if (selectedSet.has(m)) selectedInTarget++;
+    }
+    const locked = isConfigLockedByActiveRun();
+    const statsEl = byId('model-catalog-stats');
+    if (statsEl) {
+      const ts = formatQueryTime(current.modelsFetchedAt);
+      statsEl.textContent = `${tr('modelsStats', { cached: allModels.length, selected: selectedSet.size })}${ts ? ` · ${ts}` : ''}`;
+    }
+    const selectAllBtn = byId('btn-select-all-models');
+    if (selectAllBtn) {
+      selectAllBtn.textContent = tr(hasFilter ? 'selectFilteredModels' : 'selectAllModels');
+      selectAllBtn.disabled = locked || targetModels.length === 0 || selectedInTarget === targetModels.length;
+    }
+    const clearBtn = byId('btn-clear-selected-models');
+    if (clearBtn) {
+      clearBtn.textContent = tr(hasFilter ? 'clearFilteredModels' : 'clearSelectedModels');
+      clearBtn.disabled = locked || (hasFilter ? selectedInTarget === 0 : selectedSet.size === 0);
+    }
+  };
+
+  const syncRenderedCheckboxes = (container, selectedSet) => {
+    if (!container || !selectedSet) return;
+    container.querySelectorAll('.chk-model').forEach((chk) => {
+      const checked = selectedSet.has(chk.value);
+      chk.checked = checked;
+      chk.closest('.model-check')?.classList.toggle('is-selected', checked);
+    });
   };
 
   const bindModelCatalogControls = () => {
     byId('model-picker-container')?.addEventListener('change', (ev) => {
       if (!ev.target?.classList?.contains('chk-model')) return;
       ev.target.closest('.model-check')?.classList.toggle('is-selected', Boolean(ev.target.checked));
-      syncModelDraftFromContainer(uiState.selectedProvider, ev.currentTarget);
+      const selectedSet = syncModelDraftFromContainer(uiState.selectedProvider, ev.currentTarget);
+      updateModelPickerStatsAndButtons(uiState.selectedProvider, selectedSet);
     });
 
     byId('model-search-input')?.addEventListener('input', (ev) => {
       uiState.modelSearch = ev.target.value;
       const container = byId('model-picker-container');
       const pid = uiState.selectedProvider;
-      const current =
-        uiState.data?.config?.providers && Object.hasOwn(uiState.data.config.providers, pid)
-          ? uiState.data.config.providers[pid]
-          : null;
-      if (!container || !current) return;
+      const scope = resolveActiveModelCatalogScope(pid);
+      if (!container || !scope) return;
       const selectedSet = syncModelDraftFromContainer(pid, container);
-      const isUni = isUnifiedPackyProviderUi(current);
-      const filterMode = isUni ? String(uiState.packyModelsGroupFilter || '__configured__') : '';
-      let fetched = Array.isArray(current.fetchedModels)
-        ? current.fetchedModels.filter((m) => typeof m === 'string' && m)
-        : [];
-      if (isUni && filterMode && filterMode !== '__configured__') {
-        if (filterMode === '__all__') {
-          const union = new Set();
-          for (const g of getValidPackyGroups(uiState.packyCatalog)) {
-            for (const m of g.models || []) union.add(m);
-          }
-          fetched = [...union].sort((a, b) => a.localeCompare(b));
-        } else {
-          const gm = current.groupModels?.[filterMode]?.fetchedModels;
-          fetched = Array.isArray(gm) && gm.length > 0
-            ? gm
-            : getValidPackyGroups(uiState.packyCatalog).find((g) => g.id.toLowerCase() === filterMode)?.models || [];
-        }
+      container.innerHTML = renderModelCheckboxesHtml(scope.filteredModels, selectedSet, { disabled: isConfigLockedByActiveRun() });
+      updateModelPickerStatsAndButtons(pid, selectedSet);
+    });
+
+    byId('btn-select-all-models')?.addEventListener('click', () => {
+      if (isConfigLockedByActiveRun()) return;
+      const pid = uiState.selectedProvider;
+      const container = byId('model-picker-container');
+      const scope = resolveActiveModelCatalogScope(pid);
+      if (!scope) return;
+      const selectedSet = syncModelDraftFromContainer(pid, container);
+      if (!selectedSet) return;
+      const targetModels = scope.hasFilter ? scope.filteredModels : scope.allModels;
+      for (const m of targetModels) selectedSet.add(m);
+      uiState.selectedModelsDraft[scope.draftKey] = [...selectedSet];
+      syncRenderedCheckboxes(container, selectedSet);
+      updateModelPickerStatsAndButtons(pid, selectedSet);
+    });
+
+    byId('btn-clear-selected-models')?.addEventListener('click', () => {
+      if (isConfigLockedByActiveRun()) return;
+      const pid = uiState.selectedProvider;
+      const container = byId('model-picker-container');
+      const scope = resolveActiveModelCatalogScope(pid);
+      if (!scope) return;
+      const selectedSet = syncModelDraftFromContainer(pid, container);
+      if (!selectedSet) return;
+      if (scope.hasFilter) {
+        for (const m of scope.filteredModels) selectedSet.delete(m);
+      } else {
+        selectedSet.clear();
       }
-      const q = uiState.modelSearch.trim().toLowerCase();
-      const filteredModels = q ? fetched.filter((m) => m.toLowerCase().includes(q)) : fetched;
-      container.innerHTML = renderModelCheckboxesHtml(filteredModels, selectedSet, { disabled: isConfigLockedByActiveRun() });
+      uiState.selectedModelsDraft[scope.draftKey] = [...selectedSet];
+      syncRenderedCheckboxes(container, selectedSet);
+      updateModelPickerStatsAndButtons(pid, selectedSet);
     });
 
     byId('btn-save-selected-models')?.addEventListener('click', async (ev) => {
@@ -1374,7 +1472,13 @@ export function createProvidersTab(ctx) {
       ${modelCheckboxes}
       ${
         fetched.length > 0
-          ? `<div><button type="button" class="btn btn-sm btn-primary" ${idAttrs("btn-save-selected-models")}${locked ? ' disabled' : ''}>${esc(tr('saveSelectedModels'))}</button></div>`
+          ? renderModelPickerFooterHtml({
+              allModels: fetched,
+              filteredModels,
+              selectedSet,
+              hasFilter: Boolean(q),
+              disabled: locked,
+            })
           : ''
       }`;
     bindModelCatalogControls();
