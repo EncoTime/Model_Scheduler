@@ -636,3 +636,114 @@ test('PackyAPI real /api/token/ schema: key_prefix + key_hint, JSON-encoded grou
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('transient packy-group-picker and save/import <details> drawers close on save and stay closed across preserveView', () => {
+  const controllerSrc = fs.readFileSync('packages/ui/src/controller.js', 'utf8');
+  const keysSrc = fs.readFileSync('packages/ui/src/tabs/keys.js', 'utf8');
+  const clisSrc = fs.readFileSync('packages/ui/src/tabs/clis.js', 'utf8');
+
+  // 1. keys.js: packy-group-picker is marked transient and closes cleanly on save/add/import/confirm
+  assert.match(
+    keysSrc,
+    /<details class="packy-group-picker\$\{isAddPicker \? ' is-add-picker' : ''\}" data-transient-disclosure="1"/u,
+  );
+  assert.match(keysSrc, /const hadFocus = document\.activeElement === saveBtn;/u);
+  assert.match(
+    keysSrc,
+    /picker\.open = false;\s*const rendered = finishKeyPoolRender\(startTab, pid\);\s*if \(rendered && hadFocus && uiState\.tab === 'keys' && uiState\.selectedKeyPool === pid\)/su,
+  );
+  assert.match(
+    keysSrc,
+    /panelRoot\s*\.querySelector\(`\[data-key-group-picker="\$\{escapeAttrSelectorValue\(keyId\)\}"\] > summary`\)\s*\?\.focus\?\.\(\{ preventScroll: true \}\);/su,
+  );
+  assert.match(
+    keysSrc,
+    /formatAutoSyncToast\(res\.autoSync, \{ bulk: false \}\)\);\s*const addPicker = byId\('new-key-packy-group'\);\s*if \(addPicker\) addPicker\.open = false;\s*finishKeyPoolRender\(startTab, startPool\);/su,
+  );
+  assert.match(
+    keysSrc,
+    /formatAutoSyncToast\(res\.autoSync, \{ bulk: true, addedCount: added \}\)\);\s*const addPicker = byId\('new-key-packy-group'\);\s*if \(addPicker\) addPicker\.open = false;\s*const bulkDetails = btn\.closest\?\.\('details'\);\s*if \(bulkDetails\) bulkDetails\.open = false;\s*finishKeyPoolRender\(startTab, startPool\);/su,
+  );
+  assert.match(
+    keysSrc,
+    /if \(res\.consoleGroupSync\?\.ok !== false\) \{\s*const bindDetails = byId\('packy-console-bind-details'\);\s*if \(bindDetails\) bindDetails\.open = false;\s*\}\s*finishKeyPoolRender\(startTab, pid\);/su,
+  );
+  assert.match(
+    keysSrc,
+    /showToast\(tr\('toastBalanceAuthCleared'\)\);\s*const bindDetails = byId\('packy-console-bind-details'\);\s*if \(bindDetails\) bindDetails\.open = false;\s*finishKeyPoolRender\(startTab, pid\);/su,
+  );
+  assert.match(
+    keysSrc,
+    /showToast\(tr\('toastPackyGroupConfirmed', \{ group: groupLabel \}\)\);\s*if \(pickerEl\) pickerEl\.open = false;/su,
+  );
+
+  // 2. clis.js: cli-path drawer closes on save before re-render
+  assert.match(
+    clisSrc,
+    /showToast\(tr\('toastCliPathSaved'\)\);\s*const pathDetails = btn\.closest\?\.\('details'\);\s*if \(pathDetails\) pathDetails\.open = false;\s*deferOrRenderForTabs\(\['clis', 'routing', 'keys', 'colab'\]\);/su,
+  );
+
+  // 3. controller.js: extract and execute preserveView capture/restore loops with shifted indices
+  const captureStart = controllerSrc.indexOf('    openDetailsState = new Map();');
+  const captureEnd = controllerSrc.indexOf('    logPreScrollMap = new Map();', captureStart);
+  const restoreStart = controllerSrc.indexOf('    const nextDetails = panelRoot.querySelectorAll(\'details\');');
+  const restoreEnd = controllerSrc.indexOf('    if (logPreScrollMap && logPreScrollMap.size > 0)', restoreStart);
+  assert.ok(captureStart >= 0 && captureEnd > captureStart, 'Expected details capture block in controller.js');
+  assert.ok(restoreStart >= 0 && restoreEnd > restoreStart, 'Expected details restore block in controller.js');
+
+  const makeDetails = ({ id = '', transient = false, cls = [], open = false, defaultOpen = null } = {}) => ({
+    dataset: {
+      ...(id ? { detailsId: id } : {}),
+      ...(transient ? { transientDisclosure: '1' } : {}),
+      ...(defaultOpen !== null ? { defaultOpen } : {}),
+    },
+    classList: { contains: (name) => cls.includes(name) },
+    open,
+  });
+
+  // Scenario A: bulk-import closed on save (stays closed), transient picker still open (must NOT reopen even if index shifts)
+  const prevA = [
+    makeDetails({ id: 'bulk-import-packy', open: false }),
+    makeDetails({ id: 'packy-console-bind-packy', open: true }),
+    makeDetails({ transient: true, cls: ['packy-group-picker'], open: true }),
+    makeDetails({ cls: ['packy-group-picker'], open: true }), // class-only fallback
+    makeDetails({ open: true }), // generic non-transient unnamed <details>
+  ];
+  // Simulate key re-bucketing placing a different unnamed <details> and a transient picker at shifted indices
+  const nextA = [
+    makeDetails({ id: 'bulk-import-packy', open: false }),
+    makeDetails({ id: 'packy-console-bind-packy', open: false }),
+    makeDetails({ transient: true, cls: ['packy-group-picker'], open: false }),
+    makeDetails({ cls: ['packy-group-picker'], open: false }),
+    makeDetails({ open: false }),
+  ];
+
+  const simCode = `
+    let openDetailsState = null;
+    let openDetailsIndices = null;
+    {
+      const panelRoot = { querySelectorAll: () => prevDetails };
+      ${controllerSrc.slice(captureStart, captureEnd)}
+    }
+    {
+      const panelRoot = { querySelectorAll: () => nextDetailsInput };
+      ${controllerSrc.slice(restoreStart, restoreEnd)}
+    }
+    return { openDetailsIndices, nextStates: nextDetailsInput.map((d) => d.open) };
+  `;
+  const resA = vm.runInNewContext(`(function(){${simCode}})()`, {
+    prevDetails: prevA,
+    nextDetailsInput: nextA,
+  });
+  assert.deepEqual(Array.from(resA.openDetailsIndices), [4]);
+  assert.deepEqual(Array.from(resA.nextStates), [false, true, false, false, true]);
+
+  // Scenario B: even if openDetailsIndices somehow referenced a transient picker index directly, restore guard skips it
+  const prevB = [makeDetails({ open: true })];
+  const nextB = [makeDetails({ transient: true, cls: ['packy-group-picker'], open: false })];
+  const resB = vm.runInNewContext(`(function(){${simCode}})()`, {
+    prevDetails: prevB,
+    nextDetailsInput: nextB,
+  });
+  assert.deepEqual(Array.from(resB.nextStates), [false]);
+});

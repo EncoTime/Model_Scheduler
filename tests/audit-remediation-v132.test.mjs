@@ -1192,7 +1192,7 @@ test('P2 (app.js & styles.css): active-run lock coverage, pointer-drag cleanup, 
   assert.match(appSrc, /LOCKED_CONFIG_TABS\s*=\s*new Set\(\[[^\]]*'clis'/u);
   assert.match(appSrc, /runMutation\(btn,\s*fn,\s*\{\s*configLockedAction\s*=\s*false\s*\}/u);
   assert.match(appSrc, /callTool\('app_cli_uninstall'[\s\S]{0,650}configLockedAction:\s*true/u);
-  assert.match(appSrc, /callTool\('app_cli_set_path'[\s\S]{0,400}configLockedAction:\s*true/u);
+  assert.match(appSrc, /callTool\('app_cli_set_path'[\s\S]{0,650}configLockedAction:\s*true/u);
   assert.match(appSrc, /callTool\('app_apply_update'[\s\S]{0,360}configLockedAction:\s*true/u);
   assert.match(appSrc, /configLockedAction:\s*action\s*!==\s*'test'/u);
 

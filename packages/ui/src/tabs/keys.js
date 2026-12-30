@@ -12,6 +12,7 @@ export function createKeysTab(ctx) {
     cliDisplayName,
     ensurePackyCatalogLoaded,
     esc,
+    escapeAttrSelectorValue,
     extensions,
     flushDeferredDragUpdates,
     flushDeferredEditUpdates,
@@ -217,7 +218,7 @@ export function createKeysTab(ctx) {
       const dataAttrs = isAddPicker
         ? 'data-packy-add-picker="1"'
         : `data-key-group-picker="${esc(keyId)}"`;
-      return `<details class="packy-group-picker${isAddPicker ? ' is-add-picker' : ''}" ${idAttrStr} ${dataAttrs}>
+      return `<details class="packy-group-picker${isAddPicker ? ' is-add-picker' : ''}" data-transient-disclosure="1" ${idAttrStr} ${dataAttrs}>
         <summary class="packy-group-picker-btn" title="${esc(fullTitle)}"${disabled ? ' aria-disabled="true"' : ''}>
           <span class="packy-group-picker-btn-label" data-picker-summary-label>${esc(summaryLabel)}</span>
           <span class="muted" aria-hidden="true">▾</span>
@@ -641,6 +642,10 @@ export function createKeysTab(ctx) {
           const matched = res.consoleGroupSync?.matchedTotal || res.consoleGroupSync?.matchedCount || 0;
           showToast(matched > 0 ? tr('toastPackyConsoleSynced', { count: matched }) : tr('toastBalanceAuthSaved'));
         }
+        if (res.consoleGroupSync?.ok !== false) {
+          const bindDetails = byId('packy-console-bind-details');
+          if (bindDetails) bindDetails.open = false;
+        }
         finishKeyPoolRender(startTab, pid);
       },
       { configLockedAction: true },
@@ -659,6 +664,8 @@ export function createKeysTab(ctx) {
         if (res.balanceAuth) uiState.data.balanceAuth = res.balanceAuth;
         if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
         showToast(tr('toastBalanceAuthCleared'));
+        const bindDetails = byId('packy-console-bind-details');
+        if (bindDetails) bindDetails.open = false;
         finishKeyPoolRender(startTab, pid);
       },
       { configLockedAction: true },
@@ -777,6 +784,7 @@ export function createKeysTab(ctx) {
         const pid = uiState.selectedKeyPool;
         const keyId = saveBtn.dataset.pickerSave;
         const tokenGroups = readPickerCheckedGroups(picker);
+        const hadFocus = document.activeElement === saveBtn;
         await runMutation(
           saveBtn,
           async (epoch) => {
@@ -793,7 +801,13 @@ export function createKeysTab(ctx) {
             if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
             if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
             if (tokenGroups.length > 0) showToast(tr('toastPackyGroupUpdated', { group: tokenGroups.join(', ') }));
-            finishKeyPoolRender(startTab, pid);
+            picker.open = false;
+            const rendered = finishKeyPoolRender(startTab, pid);
+            if (rendered && hadFocus && uiState.tab === 'keys' && uiState.selectedKeyPool === pid) {
+              panelRoot
+                .querySelector(`[data-key-group-picker="${escapeAttrSelectorValue(keyId)}"] > summary`)
+                ?.focus?.({ preventScroll: true });
+            }
           },
           { configLockedAction: true },
         );
@@ -830,6 +844,8 @@ export function createKeysTab(ctx) {
           if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
           if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
           showToast(formatAutoSyncToast(res.autoSync, { bulk: false }));
+          const addPicker = byId('new-key-packy-group');
+          if (addPicker) addPicker.open = false;
           finishKeyPoolRender(startTab, startPool);
         },
         { configLockedAction: true },
@@ -867,6 +883,10 @@ export function createKeysTab(ctx) {
           if (res.packyCatalog) uiState.packyCatalog = res.packyCatalog;
           const added = typeof res.addedCount === 'number' ? res.addedCount : 0;
           showToast(formatAutoSyncToast(res.autoSync, { bulk: true, addedCount: added }));
+          const addPicker = byId('new-key-packy-group');
+          if (addPicker) addPicker.open = false;
+          const bulkDetails = btn.closest?.('details');
+          if (bulkDetails) bulkDetails.open = false;
           finishKeyPoolRender(startTab, startPool);
         },
         { configLockedAction: true },
@@ -1168,6 +1188,7 @@ export function createKeysTab(ctx) {
                     ? confirmedList.tokenGroups.join(', ')
                     : String(confirmedList?.tokenGroup || '');
               showToast(tr('toastPackyGroupConfirmed', { group: groupLabel }));
+              if (pickerEl) pickerEl.open = false;
             } else if (action === 'move_up' || action === 'move_down') {
               const keysSeq = ++uiState.keysReqSeq;
               const res = await callTool('app_manage_keys', {

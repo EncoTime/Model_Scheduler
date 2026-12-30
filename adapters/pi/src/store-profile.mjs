@@ -49,7 +49,7 @@ export const PI_STORE_PROFILE = {
   providerTemplates: PI_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-pi-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.4.0',
+  defaultPluginVersion: '3.4.1',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'pi-model-scheduler.tgz',
   resolveHostDataSurface,

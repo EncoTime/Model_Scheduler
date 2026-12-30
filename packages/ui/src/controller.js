@@ -4129,6 +4129,9 @@ function render({ preserveView = false } = {}) {
     openDetailsIndices = [];
     const detailsEls = [...panelRoot.querySelectorAll('details')];
     detailsEls.forEach((el, i) => {
+      if (el.dataset?.transientDisclosure === '1' || el.classList?.contains?.('packy-group-picker')) {
+        return;
+      }
       if (el.dataset.detailsId) {
         openDetailsState.set(el.dataset.detailsId, {
           open: Boolean(el.open),
@@ -4178,7 +4181,15 @@ function render({ preserveView = false } = {}) {
     }
     if (openDetailsIndices && openDetailsIndices.length > 0) {
       for (const idx of openDetailsIndices) {
-        if (nextDetails[idx] && !nextDetails[idx].dataset.detailsId) nextDetails[idx].open = true;
+        const el = nextDetails[idx];
+        if (
+          el &&
+          !el.dataset?.detailsId &&
+          el.dataset?.transientDisclosure !== '1' &&
+          !el.classList?.contains?.('packy-group-picker')
+        ) {
+          el.open = true;
+        }
       }
     }
     if (logPreScrollMap && logPreScrollMap.size > 0) {

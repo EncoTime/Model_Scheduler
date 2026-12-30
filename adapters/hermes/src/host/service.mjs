@@ -14,7 +14,7 @@ import { HermesReleaseChecker } from '#hermes/release-check.mjs';
 import * as hermesStoreModule from '#hermes/store.mjs';
 import * as hermesTriggersModule from '#hermes/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.4.0';
+export const PLUGIN_VERSION = '3.4.1';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 

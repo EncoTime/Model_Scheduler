@@ -355,6 +355,8 @@ export function createClisTab(ctx) {
           uiState.data.config = res.config;
           uiState.data.clis = res.clis;
           showToast(tr('toastCliPathSaved'));
+          const pathDetails = btn.closest?.('details');
+          if (pathDetails) pathDetails.open = false;
           deferOrRenderForTabs(['clis', 'routing', 'keys', 'colab']);
         },
         { configLockedAction: true },

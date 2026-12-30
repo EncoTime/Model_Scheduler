@@ -2,7 +2,7 @@
  * OpenCode v2 platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.4.0';
+export const FALLBACK_VERSION = '3.4.1';
 
 export const OPENCODE_PLATFORM_PROFILE = Object.freeze({
   id: 'opencode',

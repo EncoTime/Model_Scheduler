@@ -23,7 +23,7 @@ import { fetchWithRetry } from '#core/net-retry.mjs';
 import { quoteCmdArg } from '#core/runners/base.mjs';
 
 export const PACKAGE_NAME = 'dsh-model-scheduler';
-export const DEFAULT_VERSION = '3.4.0';
+export const DEFAULT_VERSION = '3.4.1';
 export const DEFAULT_UPDATE_TIMEOUT_MS = 180_000;
 export const DEFAULT_SETTLE_DELAY_MS = 250;
 
