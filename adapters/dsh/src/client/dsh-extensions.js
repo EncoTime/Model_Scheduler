@@ -7,7 +7,7 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.4.1';
+export const FALLBACK_VERSION = '3.4.2';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
@@ -391,7 +391,7 @@ export function createDshExtensions(api) {
             wallets.length === 0
               ? `<div class="quota-box">
                   <div class="card-header">
-                    <strong>${esc(tr('dshBalanceWalletTitle', { currency: 'CNY' }))}</strong>
+                    <strong>${esc(tr('dshBalanceWalletTitle'))}</strong>
                     <span class="badge badge-muted">${esc(tr('dshBalanceEmpty'))}</span>
                   </div>
                 </div>`
@@ -419,7 +419,7 @@ export function createDshExtensions(api) {
                     return `
                       <div class="quota-box">
                         <div class="card-header">
-                          <strong>${esc(tr('dshBalanceWalletTitle', { currency }))}</strong>
+                          <strong>${esc(tr('dshBalanceWalletTitle'))}</strong>
                           <span class="badge ${badgeCls}">${esc(formatMoney(total, currency))}</span>
                         </div>
                         <div class="muted">${esc(breakdown)}</div>

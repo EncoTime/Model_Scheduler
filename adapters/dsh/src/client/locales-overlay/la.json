@@ -36,7 +36,7 @@
   "dshNotSignedInBadge": "Non inscriptus",
   "dshNotSignedIn": "In DeepSeek Harness nondum inscriptus es. Inscribe te vel clavem API officialem configura.",
   "dshServiceUnavailable": "Servitium rationis DeepSeek in hoc profilo non adest.",
-  "dshBalanceWalletTitle": "Saldo Disponibilis ({currency})",
+  "dshBalanceWalletTitle": "Saldo Disponibilis",
   "dshBalanceBreakdown": "Repletum {toppedUp} · Donatum {granted}",
   "dshBalanceToppedUpOnly": "Repletum {toppedUp}",
   "dshBalanceEmpty": "Nullum saldo inventum",

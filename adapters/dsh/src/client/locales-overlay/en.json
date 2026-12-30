@@ -36,7 +36,7 @@
   "dshNotSignedInBadge": "Signed Out",
   "dshNotSignedIn": "Not signed in to DeepSeek Harness. Sign in to your DeepSeek account or configure an official API Key in DeepSeek Harness.",
   "dshServiceUnavailable": "DeepSeek account service is not available in this profile.",
-  "dshBalanceWalletTitle": "Available Balance ({currency})",
+  "dshBalanceWalletTitle": "Available Balance",
   "dshBalanceBreakdown": "Topped-up {toppedUp} · Granted {granted}",
   "dshBalanceToppedUpOnly": "Topped-up {toppedUp}",
   "dshBalanceEmpty": "No wallet balance reported",

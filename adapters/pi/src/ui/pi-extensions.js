@@ -2,7 +2,7 @@
  * Pi Coding Agent platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.4.1';
+export const FALLBACK_VERSION = '3.4.2';
 
 export const PI_PLATFORM_PROFILE = Object.freeze({
   id: 'pi',

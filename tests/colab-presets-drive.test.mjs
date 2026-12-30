@@ -1043,3 +1043,11 @@ test('buildColabVmResumableUploadPython recovers from HTTP 308 without Range wit
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('colab files path badge is hidden when there are no named active sessions', async () => {
+  const colabSrc = await readFile(join(process.cwd(), 'packages', 'ui', 'src', 'tabs', 'colab.js'), 'utf8');
+  assert.match(
+    colabSrc,
+    /<h2 class="card-title">\$\{esc\(tr\('colabFilesTitle'\)\)\}<\/h2>\s*\$\{namedSessions\.length > 0 \? `<span class="badge badge-muted mono">\$\{esc\(uiState\.colabFilesPath \|\| '\/content'\)\}<\/span>` : ''\}/u,
+  );
+});

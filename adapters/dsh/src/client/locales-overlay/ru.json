@@ -36,7 +36,7 @@
   "dshNotSignedInBadge": "Не выполнен вход",
   "dshNotSignedIn": "Вход в аккаунт DeepSeek Harness не выполнен. Войдите в аккаунт или настройте официальный API-ключ в DeepSeek Harness.",
   "dshServiceUnavailable": "Служба аккаунта DeepSeek недоступна в этом профиле.",
-  "dshBalanceWalletTitle": "Доступный баланс ({currency})",
+  "dshBalanceWalletTitle": "Доступный баланс",
   "dshBalanceBreakdown": "Пополнено {toppedUp} · Бонус {granted}",
   "dshBalanceToppedUpOnly": "Пополнено {toppedUp}",
   "dshBalanceEmpty": "Нет данных о балансе",

@@ -1000,7 +1000,7 @@ export function createColabTab(ctx) {
           <div class="card-header">
             <div class="card-title-row">
               <h2 class="card-title">${esc(tr('colabFilesTitle'))}</h2>
-              <span class="badge badge-muted mono">${esc(uiState.colabFilesPath || '/content')}</span>
+              ${namedSessions.length > 0 ? `<span class="badge badge-muted mono">${esc(uiState.colabFilesPath || '/content')}</span>` : ''}
             </div>
             ${
               namedSessions.length > 0

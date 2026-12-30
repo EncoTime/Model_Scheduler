@@ -10,7 +10,7 @@ import { fetchWithRetry, formatNetworkError } from '#core/net-retry.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
 
 export const DEFAULT_OPENCODE_REPO = 'EncoTime/Model_Scheduler';
-export const DEFAULT_VERSION = '3.4.1';
+export const DEFAULT_VERSION = '3.4.2';
 export const DEFAULT_OPENCODE_ASSET_NAME = 'opencode-model-scheduler.tgz';
 export const UPDATE_COMMAND = 'opencode plugin update opencode-model-scheduler';
 

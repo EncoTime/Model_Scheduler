@@ -5,7 +5,7 @@
  * or self-updating code. Displays the official `hermes plugins update` command.
  */
 
-export const FALLBACK_VERSION = '3.4.1';
+export const FALLBACK_VERSION = '3.4.2';
 
 export const HERMES_PLATFORM_PROFILE = Object.freeze({
   id: 'hermes',

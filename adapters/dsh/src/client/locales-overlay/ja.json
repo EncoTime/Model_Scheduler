@@ -36,7 +36,7 @@
   "dshNotSignedInBadge": "未ログイン",
   "dshNotSignedIn": "DeepSeek Harness にログインしていません。DeepSeek Harness でアカウントにログインするか、公式 API キーを設定してください。",
   "dshServiceUnavailable": "このプロファイルでは DeepSeek アカウントサービスが利用できません。",
-  "dshBalanceWalletTitle": "利用可能残高 ({currency})",
+  "dshBalanceWalletTitle": "利用可能残高",
   "dshBalanceBreakdown": "チャージ {toppedUp} · 付与 {granted}",
   "dshBalanceToppedUpOnly": "チャージ残高 {toppedUp}",
   "dshBalanceEmpty": "残高データがありません",
