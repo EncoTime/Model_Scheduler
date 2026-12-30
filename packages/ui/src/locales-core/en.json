@@ -35,7 +35,7 @@
   "actionFailed": "Operation failed",
   "agyQuotaTitle": "Antigravity Quota",
   "providerQuotasTitle": "API Provider Balances",
-  "providerQuotasLayoutHint": "• Scope: Groups all enabled API-key providers here; subscription quotas stay in separate cards\n• Auto layout: Computes columns from available width with balanced rows; 3+ rows switch to compact view (+N group folding) and scroll with search/filter when exceeding height budget\n• Custom order: Drag the 6-dot handle or use arrow keys to rearrange providers",
+  "providerQuotasLayoutHint": "• Scope: Shows enabled API-key providers that support balance queries (unsupported providers are hidden automatically); subscription quotas stay in separate cards\n• Auto layout: Computes columns from available width with balanced rows; 3+ rows switch to compact view (+N group folding) and scroll with search/filter when exceeding height budget\n• Custom order: Drag the 6-dot handle or use arrow keys to rearrange providers",
   "providerQuotaFilterLabel": "Filter API providers",
   "providerQuotaFilterAll": "All",
   "providerQuotaFilterAttention": "Alerts",

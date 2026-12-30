@@ -35,6 +35,7 @@ import {
   PROVIDER_QUOTA_LAYOUT_RULES,
   computeProviderQuotaLayout,
 } from '#core/shared/provider-quota-layout.mjs';
+import { isProviderShownInQuotaCard } from '#core/shared/balance-support.mjs';
 
 export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {}, routingContext = null) {
   const cur = normalizeStagePrompts(currentStagePrompts);
@@ -760,9 +761,15 @@ export function createRoutingTab(ctx) {
 
     const quotaTime = formatQueryTime(agyQuota?.fetchedAt);
 
-    const rawPaygProviders = Object.values(config.providers || {}).filter((p) => p && p.kind === 'payg' && p.enabled);
-    const paygProviders = resolveProviderQuotaOrder(config.routing?.providerQuotaOrder, rawPaygProviders);
     const providerQuotas = uiState.data.providerQuotas || {};
+    const balanceAuthMap = uiState.data.balanceAuth || {};
+    const rawPaygProviders = Object.values(config.providers || {}).filter((p) => {
+      if (!p || p.kind !== 'payg' || !p.enabled) return false;
+      const q = Object.hasOwn(providerQuotas, p.id) ? providerQuotas[p.id] : null;
+      const bAuth = Object.hasOwn(balanceAuthMap, p.id) ? balanceAuthMap[p.id] : null;
+      return isProviderShownInQuotaCard(p, q, { balanceAuth: bAuth });
+    });
+    const paygProviders = resolveProviderQuotaOrder(config.routing?.providerQuotaOrder, rawPaygProviders);
     let providerQuotaCard = '';
     if (paygProviders.length > 0) {
       const canReorderProviders = paygProviders.length > 1;

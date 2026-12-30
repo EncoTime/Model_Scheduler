@@ -60,7 +60,7 @@ export const OPENCODE_STORE_PROFILE = {
   providerTemplates: OPENCODE_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-opencode-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.5.0',
+  defaultPluginVersion: '3.5.1',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'opencode-model-scheduler.tgz',
   resolveHostDataSurface,

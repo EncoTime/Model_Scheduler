@@ -1710,7 +1710,7 @@ test('active-run config lock banner and disabled controls across routing, provid
       'countEligibleStageModelsUi', 'normalizeUiConcurrency', 'translateServerMessage', 'getValidPackyGroups',
       'evaluateScenarioPresetCompatibility', 'resolveQuotaCardOrder', 'applyVisibleQuotaCardOrder',
       'resolveProviderQuotaOrder', 'applyVisibleProviderQuotaOrder',
-      'PROVIDER_QUOTA_LAYOUT_RULES', 'computeProviderQuotaLayout',
+      'PROVIDER_QUOTA_LAYOUT_RULES', 'computeProviderQuotaLayout', 'isProviderShownInQuotaCard',
       'idAttrs', 'domId', 'byId', 'qs', 'qsa', 'platformProfile', 'extensions', 'openExternalUrl', 'panelRoot',
       `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${modelFooterSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${quotasSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
        return { isConfigLockedByActiveRun, renderRunningLockBanner, renderQuotasTab, renderRoutingTab, renderProvidersTab, renderKeysTab, renderBackupTab };`,
@@ -1731,6 +1731,7 @@ test('active-run config lock banner and disabled controls across routing, provid
       (_cur, next) => next,
       { minCardWidth: 228, maxCols: 5, comfortableGap: 10, compactGap: 8, comfortableMaxRows: 2, balanceMaxRows: 3, compactMaxVisibleTags: 2 },
       () => ({ cols: 2, fitCols: 2, rows: 1, density: 'comfortable', capTags: false }),
+      () => true,
       (n) => `id="${n}" data-id="${n}"`, (n) => n, () => null, () => null, () => [],
       { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] },
       {}, () => {}, null,

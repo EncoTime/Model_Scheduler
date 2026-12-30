@@ -35,7 +35,7 @@
   "actionFailed": "操作に失敗しました",
   "agyQuotaTitle": "Antigravity クォータ",
   "providerQuotasTitle": "API プロバイダー残高",
-  "providerQuotasLayoutHint": "• 表示対象：有効な API キー課金プロバイダーを集約（サブスク枠は別カード表示）\n• 自動ルール：幅に応じて列数と最終行を自動調整し、3 行以上でコンパクト表示（+N 折畳み）、高さ超過で内スクロールと絞り込みを表示\n• 並び替え：左の 6 点ハンドルをドラッグ、または矢印キーで順序変更",
+  "providerQuotasLayoutHint": "• 表示対象：残高照会に対応する有効な API キー課金プロバイダーのみ表示（非対応チャネルは自動非表示、サブスク枠は別カード表示）\n• 自動ルール：幅に応じて列数と最終行を自動調整し、3 行以上でコンパクト表示（+N 折畳み）、高さ超過で内スクロールと絞り込みを表示\n• 並び替え：左の 6 点ハンドルをドラッグ、または矢印キーで順序変更",
   "providerQuotaFilterLabel": "API プロバイダーを絞り込み",
   "providerQuotaFilterAll": "すべて",
   "providerQuotaFilterAttention": "要確認",

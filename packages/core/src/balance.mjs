@@ -33,6 +33,7 @@ import {
   PACKYCODE_CONSOLE_URL,
 } from './packycode.mjs';
 import { safeShortMessage } from './redactor.mjs';
+import { classifyBalanceHost } from './shared/balance-support.mjs';
 import {
   extractDeepErrorCode,
   extractDeepErrorMessage,
@@ -1494,30 +1495,6 @@ async function queryMiniMaxTokenPlanRemains(origin, apiKey, opts) {
     errorCode: 'unsupported',
     error: 'MiniMax Token Plan quota endpoint is unavailable for this key; check MiniMax dashboard.',
   };
-}
-
-function classifyBalanceHost(host, { templateId = '', apiKey = '' } = {}) {
-  const isMiniMaxHost = /(?:^|\.)minimax(?:i\.com|\.io)$/iu.test(host);
-  const isMiniMaxTokenPlan =
-    templateId === 'minimax-token-plan' ||
-    templateId === 'minimax-token-plan-global' ||
-    (isMiniMaxHost && String(apiKey).startsWith('sk-cp-'));
-  const isOfficialNoBalanceHost =
-    host === 'api.openai.com' ||
-    host === 'api.anthropic.com' ||
-    host === 'generativelanguage.googleapis.com' ||
-    host === 'open.bigmodel.cn' ||
-    host === 'api.z.ai' ||
-    /(?:^|\.)dashscope(?:-intl)?\.aliyuncs\.com$/u.test(host) ||
-    /(?:^|\.)xiaomimimo\.com$/u.test(host) ||
-    host === 'qianfan.baidubce.com' ||
-    host === 'api.mistral.ai' ||
-    host === 'api.x.ai' ||
-    host === 'integrate.api.nvidia.com' ||
-    host === 'router.huggingface.co' ||
-    host === 'opencode.ai' ||
-    isMiniMaxHost;
-  return { isMiniMaxHost, isMiniMaxTokenPlan, isOfficialNoBalanceHost };
 }
 
 /**

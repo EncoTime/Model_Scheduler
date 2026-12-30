@@ -84,7 +84,7 @@ Each connected quota source renders its own card with an independent refresh but
 
 #### 2.1.2 Adaptive "API Provider Balances" Grid
 
-The **API Provider Balances** card unifies pay-as-you-go providers (DeepSeek, OpenAI, Kimi, MiniMax, multi-group relays, etc.) with a rule-driven adaptive layout—click the **`?`** icon beside the title to review layout rules anytime:
+The **API Provider Balances** card unifies enabled API-key providers that support balance queries (such as DeepSeek, OpenRouter, Kimi, MiniMax Token Plan, and balance-capable multi-group relays—providers without balance APIs are hidden automatically) with a rule-driven adaptive layout—click the **`?`** icon beside the title to review layout rules anytime:
 
 - **Automatic columns & orphan balancing**: Computes columns from panel width, balances 2–3 row grids cleanly (e.g., `3 + 2` for 5 cards instead of a lone orphan), and switches to compact density automatically when many providers are configured.
 - **Compact `+N` group folding**: Multi-group relay cards show the first 2 group chips plus a `+N` popover button in compact view so every row stays aligned.

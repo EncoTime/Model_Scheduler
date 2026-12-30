@@ -35,7 +35,7 @@
   "actionFailed": "Actio defecit",
   "agyQuotaTitle": "Mensura Antigravity",
   "providerQuotasTitle": "Rationes Provisorum API",
-  "providerQuotasLayoutHint": "• Ambitus: Omnes provisores clavis API activos hic colligit; mensurae subscriptionis separatim monstrantur\n• Regulae: Columnae ex latitudine computantur; 3+ ordines speciem compactam (+N) adhibent, et excessus altitudinis volutationem ac filtrum aperit\n• Ordo: Ansam sex punctorum trahe vel sagittis utere ad ordinem mutandum",
+  "providerQuotasLayoutHint": "• Ambitus: Tantum provisores clavis API activos qui rationem quaerere possunt ostendit (incompatibiles sponte celantur); mensurae subscriptionis separatim monstrantur\n• Regulae: Columnae ex latitudine computantur; 3+ ordines speciem compactam (+N) adhibent, et excessus altitudinis volutationem ac filtrum aperit\n• Ordo: Ansam sex punctorum trahe vel sagittis utere ad ordinem mutandum",
   "providerQuotaFilterLabel": "Filtra provisores API",
   "providerQuotaFilterAll": "Omnes",
   "providerQuotaFilterAttention": "Monita",

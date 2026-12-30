@@ -35,7 +35,7 @@
   "actionFailed": "操作失败",
   "agyQuotaTitle": "Antigravity 额度",
   "providerQuotasTitle": "API 渠道额度",
-  "providerQuotasLayoutHint": "• 汇总范围：聚合所有已启用的 API Key 计费渠道；官方订阅额度独立展示\n• 自适应规则：按容器宽度自动算列并均衡末行；超过 2 行切换紧凑视图并折叠多分组为 +N；超出高度预算自动开启内滚与筛选\n• 自定义排序：按住卡片左侧 6 点拖拽，或选中后用方向键调整显示顺序",
+  "providerQuotasLayoutHint": "• 汇总范围：仅展示支持查询余额的已启用 API 渠道（不支持查余额的渠道自动隐藏）；官方订阅额度独立展示\n• 自适应规则：按容器宽度自动算列并均衡末行；超过 2 行切换紧凑视图并折叠多分组为 +N；超出高度预算自动开启内滚与筛选\n• 自定义排序：按住卡片左侧 6 点拖拽，或选中后用方向键调整显示顺序",
   "providerQuotaFilterLabel": "筛选 API 渠道",
   "providerQuotaFilterAll": "全部",
   "providerQuotaFilterAttention": "异常/低额",

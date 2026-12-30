@@ -11,7 +11,7 @@ import { safeShortMessage } from '#core/redactor.mjs';
 
 export const DEFAULT_PI_REPO = 'EncoTime/Model_Scheduler';
 export const DEFAULT_PI_ASSET_NAME = 'pi-model-scheduler.tgz';
-export const DEFAULT_VERSION = '3.5.0';
+export const DEFAULT_VERSION = '3.5.1';
 export const UPDATE_COMMAND = 'pi install git:github.com/EncoTime/Model_Scheduler@dist/pi';
 
 export function normalizeVersionTag(raw) {

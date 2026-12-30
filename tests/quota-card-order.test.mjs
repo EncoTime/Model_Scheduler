@@ -6,6 +6,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  classifyBalanceHost,
+  hasConfiguredBalanceAuth,
+  isProviderShownInQuotaCard,
+  normalizeBalanceHostname,
+} from '#core/shared/balance-support.mjs';
+import { PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import {
   PROVIDER_QUOTA_LAYOUT_RULES,
   computeProviderQuotaLayout,
 } from '#core/shared/provider-quota-layout.mjs';
@@ -81,17 +88,17 @@ test('SchedulerStore persists quotaCardOrder across routing updates and backups'
     await assert.rejects(() => store.updateRouting({ quotaCardOrder: ['bad'] }));
     await assert.rejects(() => store.updateRouting({ quotaCardOrder: ['agy', 'agy'] }));
 
-    const backup = store.exportSafeConfig('3.5.0');
+    const backup = store.exportSafeConfig('3.5.1');
     assert.deepEqual(backup.config.routing.quotaCardOrder, customOrder);
 
     // Import legacy backup without quotaCardOrder -> defaults cleanly to []
     const legacyBackup = structuredClone(backup);
     delete legacyBackup.config.routing.quotaCardOrder;
-    await store.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.0' });
+    await store.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.1' });
     assert.deepEqual(store.config.routing.quotaCardOrder, []);
 
     // Re-import backup with customOrder
-    await store.importSafeConfig(backup, { currentPluginVersion: '3.5.0' });
+    await store.importSafeConfig(backup, { currentPluginVersion: '3.5.1' });
     assert.deepEqual(store.config.routing.quotaCardOrder, customOrder);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
@@ -249,11 +256,11 @@ test('SchedulerStore persists providerQuotaOrder, validates input, prunes delete
     assert.deepEqual(reloaded.config.routing.providerQuotaOrder, [p3.id, p2.id]);
 
     // Legacy backup without providerQuotaOrder defaults cleanly to []
-    const backup = reloaded.exportSafeConfig('3.5.0');
+    const backup = reloaded.exportSafeConfig('3.5.1');
     assert.deepEqual(backup.config.routing.providerQuotaOrder, [p3.id, p2.id]);
     const legacyBackup = structuredClone(backup);
     delete legacyBackup.config.routing.providerQuotaOrder;
-    await reloaded.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.0' });
+    await reloaded.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.1' });
     assert.deepEqual(reloaded.config.routing.providerQuotaOrder, []);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
@@ -265,6 +272,7 @@ test('routing.js, controller.js, and base.css wire 2D provider quota reordering 
   const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
   const baseCss = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
 
+  assert.match(routingSrc, /isProviderShownInQuotaCard\(p, q, \{ balanceAuth: bAuth \}\)/u);
   assert.match(routingSrc, /resolveProviderQuotaOrder\(config\.routing\?\.providerQuotaOrder, rawPaygProviders\)/u);
   assert.match(routingSrc, /applyVisibleProviderQuotaOrder\(/u);
   assert.match(routingSrc, /data-provider-quota-grid="1"/u);
@@ -369,4 +377,234 @@ test('computeProviderQuotaLayout derives cols, orphan balancing, density, and ta
     density: 'compact',
     capTags: true,
   });
+});
+
+test('isProviderShownInQuotaCard classifies all 33 built-in PROVIDER_TEMPLATES accurately', () => {
+  const paygTemplates = PROVIDER_TEMPLATES.filter((t) => t.kind === 'payg');
+  const shownIds = [];
+  const hiddenIds = [];
+  for (const tpl of paygTemplates) {
+    const provider = {
+      id: tpl.id,
+      templateId: tpl.id,
+      name: tpl.name,
+      kind: tpl.kind,
+      enabled: true,
+      baseUrl: tpl.defaultBaseUrl,
+      defaultBaseUrl: tpl.defaultBaseUrl,
+    };
+    if (isProviderShownInQuotaCard(provider, null)) {
+      shownIds.push(tpl.id);
+    } else {
+      hiddenIds.push(tpl.id);
+    }
+  }
+
+  assert.deepEqual(
+    shownIds.sort(),
+    [
+      'deepseek',
+      'kimi-coding',
+      'kimi-coding-global',
+      'minimax-token-plan',
+      'minimax-token-plan-global',
+      'moonshot',
+      'moonshot-cn',
+      'openrouter',
+      'packycode',
+    ],
+  );
+  assert.deepEqual(
+    hiddenIds.sort(),
+    [
+      'claude',
+      'gemini',
+      'huggingface',
+      'minimax',
+      'minimax-global',
+      'mistral',
+      'model-studio-global',
+      'nvidia',
+      'openai',
+      'opencode-zen',
+      'qianfan',
+      'qianfan-token-plan',
+      'qwen',
+      'qwen-coding',
+      'qwen-coding-global',
+      'xai',
+      'xiaomi',
+      'xiaomi-token-plan',
+      'xiaomi-token-plan-global',
+      'zhipu',
+      'zhipu-coding',
+      'zhipu-coding-global',
+      'zhipu-global',
+    ],
+  );
+  // Every single payg template must be accounted for
+  assert.equal(shownIds.length + hiddenIds.length, paygTemplates.length);
+  assert.equal(normalizeBalanceHostname('https://Generativelanguage.Googleapis.COM./v1beta/openai'), 'generativelanguage.googleapis.com');
+  assert.equal(classifyBalanceHost('coding-intl.dashscope.aliyuncs.com').isOfficialNoBalanceHost, true);
+});
+
+test('isProviderShownInQuotaCard handles runtime unsupported relays, balanceAuth, sk-cp MiniMax, and actionable errors', () => {
+  const gemini = { id: 'gemini', templateId: 'gemini', kind: 'payg', enabled: true, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' };
+  const deepseek = { id: 'deepseek', templateId: 'deepseek', kind: 'payg', enabled: true, baseUrl: 'https://api.deepseek.com/v1' };
+  const relay = { id: 'relay-1', templateId: '', kind: 'payg', enabled: true, baseUrl: 'https://relay.example.com/v1' };
+  const customGemini = { id: 'custom-g', templateId: '', kind: 'payg', enabled: true, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' };
+  const openaiOverRelay = { id: 'openai-relay', templateId: 'openai', kind: 'payg', enabled: true, baseUrl: 'https://relay.example.com/v1' };
+  const standardMiniMax = { id: 'minimax', templateId: 'minimax', kind: 'payg', enabled: true, baseUrl: 'https://api.minimaxi.com/v1' };
+
+  // Official no-balance host hidden before query, with no_key, and with unsupported
+  assert.equal(isProviderShownInQuotaCard(gemini, null), false);
+  assert.equal(isProviderShownInQuotaCard(gemini, { ok: false, supported: false, errorCode: 'no_key' }), false);
+  assert.equal(isProviderShownInQuotaCard(gemini, { ok: false, supported: false, errorCode: 'unsupported' }), false);
+  assert.equal(isProviderShownInQuotaCard(customGemini, null), false);
+
+  // Custom relay shown before probe and for actionable states, hidden once confirmed unsupported
+  assert.equal(isProviderShownInQuotaCard(relay, null), true);
+  assert.equal(isProviderShownInQuotaCard(relay, { ok: false, supported: false, errorCode: 'no_key' }), true);
+  assert.equal(isProviderShownInQuotaCard(relay, { ok: false, supported: true, errorCode: 'needs_system_token' }), true);
+  assert.equal(isProviderShownInQuotaCard(relay, { ok: false, supported: true, errorCode: 'auth_failed' }), true);
+  assert.equal(isProviderShownInQuotaCard(relay, { ok: false, supported: true, errorCode: 'query_failed' }), true);
+  assert.equal(isProviderShownInQuotaCard(relay, { ok: false, supported: false, errorCode: 'unsupported' }), false);
+
+  // Official preset overridden to a custom relay URL follows the actual URL host
+  assert.equal(isProviderShownInQuotaCard(openaiOverRelay, null), true);
+  assert.equal(isProviderShownInQuotaCard(openaiOverRelay, { ok: false, supported: false, errorCode: 'unsupported' }), false);
+
+  // Standard MiniMax hidden by default, shown if a sk-cp- key actually returns a valid balance
+  assert.equal(isProviderShownInQuotaCard(standardMiniMax, null), false);
+  assert.equal(
+    isProviderShownInQuotaCard(standardMiniMax, { ok: true, summary: { remaining: 80, remainingPercent: 80, currency: 'USD' } }),
+    true,
+  );
+
+  // Console balanceAuth keeps provider visible (unless explicitly unsupported)
+  assert.equal(hasConfiguredBalanceAuth({ configured: true }), true);
+  assert.equal(hasConfiguredBalanceAuth({ hasToken: true, userId: '42' }), true);
+  assert.equal(hasConfiguredBalanceAuth({ systemAccessToken: 'tok-123', userId: '42' }), true);
+  assert.equal(hasConfiguredBalanceAuth({ hasToken: true, userId: '' }), false);
+  assert.equal(isProviderShownInQuotaCard(gemini, null, { balanceAuth: { configured: true } }), true);
+  assert.equal(isProviderShownInQuotaCard(deepseek, { ok: false, supported: false, errorCode: 'no_key' }), true);
+});
+
+test('renderQuotasTab omits unsupported API providers and hides the card entirely when none are balance-capable', async () => {
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+  const start = routingSrc.indexOf('  function renderQuotasTab()');
+  const end = routingSrc.indexOf('  function renderRoutingTab()', start);
+  assert.ok(start >= 0 && end > start, 'renderQuotasTab bounds found');
+  const fnSrc = routingSrc.slice(start, end);
+
+  const runRender = (providers, providerQuotas, keys = {}) => {
+    const uiState = {
+      lang: 'en',
+      providerQuotaFilter: 'all',
+      providerQuotaSearch: '',
+      providerQuotaLoading: false,
+      quotaLoading: false,
+      opencodeQuotaLoading: false,
+      colabQuotaLoading: false,
+      data: {
+        clis: { agy: { installed: false }, colab: { installed: false } },
+        agyQuota: null,
+        opencodeQuota: null,
+        colabQuota: null,
+        providerQuotas,
+        balanceAuth: {},
+        keys,
+        config: {
+          providers,
+          routing: { quotaCardOrder: [], providerQuotaOrder: [] },
+          failover: { agyReservePercent: 5 },
+          colabMonitor: { enabled: false },
+        },
+      },
+    };
+    const renderQuotasTab = new Function(
+      'uiState', 'tr', 'esc', 'GRIP_ICON_SVG',
+      'renderRefreshButtonMarkup', 'renderInfoTip', 'formatQueryTime', 'formatMoney', 'formatQuotaGroupName',
+      'formatResetCountdownI18n', 'formatQuotaWindowI18n', 'clampPct', 'isUnifiedPackyProviderUi',
+      'translateServerMessage', 'resolveQuotaCardOrder', 'resolveProviderQuotaOrder',
+      'PROVIDER_QUOTA_LAYOUT_RULES', 'isProviderShownInQuotaCard',
+      'isConfigLockedByActiveRun', 'renderRunningLockBanner',
+      'idAttrs', 'domId', 'byId', 'qs', 'qsa', 'platformProfile', 'extensions', 'openExternalUrl', 'panelRoot',
+      `${fnSrc}\nreturn renderQuotasTab;`,
+    )(
+      uiState,
+      (k) => k,
+      (s) => String(s ?? ''),
+      '<svg/>',
+      ({ id }) => `<button id="${id}"/>`,
+      () => '',
+      () => '',
+      (v, c) => `${c || '$'}${v}`,
+      (g) => g,
+      () => '',
+      (w) => w,
+      (n) => Math.max(0, Math.min(100, Math.round(Number(n) || 0))),
+      () => false,
+      (_l, m) => m,
+      () => ['host', 'opencode', 'providers', 'agy', 'colab'],
+      (_order, list) => list,
+      PROVIDER_QUOTA_LAYOUT_RULES,
+      isProviderShownInQuotaCard,
+      () => false,
+      () => '',
+      (n) => `id="${n}"`,
+      (n) => n,
+      () => null,
+      () => null,
+      () => [],
+      { id: 'dsh', builtinProviderId: 'dsh' },
+      {},
+      () => {},
+      null,
+    );
+    return renderQuotasTab();
+  };
+
+  // Mixed: DeepSeek (supported) + Gemini (official no-balance) + Relay (probed unsupported) -> only DeepSeek renders
+  const mixedHtml = runRender(
+    {
+      deepseek: { id: 'deepseek', templateId: 'deepseek', name: 'DeepSeek', kind: 'payg', enabled: true, baseUrl: 'https://api.deepseek.com/v1' },
+      gemini: { id: 'gemini', templateId: 'gemini', name: 'Gemini (Google AI Studio)', kind: 'payg', enabled: true, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+      relayBad: { id: 'relayBad', templateId: '', name: 'NoBalance Relay', kind: 'payg', enabled: true, baseUrl: 'https://relay.example.com/v1' },
+    },
+    {
+      deepseek: { ok: true, summary: { remaining: 132.84, currency: 'CNY' }, checkedAt: new Date().toISOString() },
+      gemini: { ok: false, supported: false, errorCode: 'unsupported' },
+      relayBad: { ok: false, supported: false, errorCode: 'unsupported' },
+    },
+    {
+      deepseek: [{ id: 'k1', enabled: true }],
+      gemini: [{ id: 'k2', enabled: true }],
+      relayBad: [{ id: 'k3', enabled: true }],
+    },
+  );
+  assert.match(mixedHtml, /data-provider-quota-id="deepseek"/u);
+  assert.doesNotMatch(mixedHtml, /data-provider-quota-id="gemini"/u);
+  assert.doesNotMatch(mixedHtml, /data-provider-quota-id="relayBad"/u);
+  assert.doesNotMatch(mixedHtml, /balanceUnsupported/u);
+  assert.match(mixedHtml, /<span class="badge badge-muted">1<\/span>/u);
+  // Only 1 visible provider => no provider-quota drag handle
+  assert.doesNotMatch(mixedHtml, /provider-quota-drag-handle/u);
+
+  // All enabled PAYG providers unsupported => API Provider Balances card omitted, empty state shown
+  const allUnsupportedHtml = runRender(
+    {
+      gemini: { id: 'gemini', templateId: 'gemini', name: 'Gemini', kind: 'payg', enabled: true, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+      claude: { id: 'claude', templateId: 'claude', name: 'Claude', kind: 'payg', enabled: true, baseUrl: 'https://api.anthropic.com' },
+    },
+    {
+      gemini: { ok: false, supported: false, errorCode: 'unsupported' },
+    },
+    {
+      gemini: [{ id: 'k1', enabled: true }],
+      claude: [{ id: 'k2', enabled: true }],
+    },
+  );
+  assert.doesNotMatch(allUnsupportedHtml, /data-provider-quota-grid="1"/u);
+  assert.match(allUnsupportedHtml, /id="quotas-empty-card"/u);
 });

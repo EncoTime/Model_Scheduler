@@ -35,7 +35,7 @@
   "actionFailed": "작업 실패",
   "agyQuotaTitle": "Antigravity 할당량",
   "providerQuotasTitle": "API 공급자 잔액",
-  "providerQuotasLayoutHint": "• 표시 범위: 활성화된 API 키 과금 공급자를 한곳에 표시(구독 할당량은 별도 카드)\n• 자동 규칙: 너비에 따라 열 수와 마지막 행 균형을 계산하며, 3행 이상은 컴팩트(+N 접기), 높이 초과 시 내부 스크롤과 검색·필터 표시\n• 순서 변경: 왼쪽 6점 핸들을 드래그하거나 방향키로 표시 순서 조정",
+  "providerQuotasLayoutHint": "• 표시 범위: 잔액 조회를 지원하는 활성 API 키 과금 공급자만 표시(미지원 공급자는 자동 숨김, 구독 할당량은 별도 카드)\n• 자동 규칙: 너비에 따라 열 수와 마지막 행 균형을 계산하며, 3행 이상은 컴팩트(+N 접기), 높이 초과 시 내부 스크롤과 검색·필터 표시\n• 순서 변경: 왼쪽 6점 핸들을 드래그하거나 방향키로 표시 순서 조정",
   "providerQuotaFilterLabel": "API 공급자 필터",
   "providerQuotaFilterAll": "전체",
   "providerQuotaFilterAttention": "주의/부족",
