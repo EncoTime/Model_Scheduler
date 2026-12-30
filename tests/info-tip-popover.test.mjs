@@ -84,10 +84,9 @@ test('Antigravity channel surfaces render gray ! info-tip and non-AGY hosts plac
     routingSrc,
     /renderInfoTip\(\{\s*id:\s*'agy-quota',\s*title:\s*tr\('agyQuotaTitle'\),\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)/u,
   );
-  assert.match(
-    routingSrc,
-    /const orderedQuotaCards = isAgyHost\s*\?\s*`\$\{agyQuotaCard\}\\n\s*\$\{opencodeQuotaCard\}\\n\s*\$\{providerQuotaCard\}\\n\s*\$\{colabQuotaCard\}`\s*:\s*`\$\{opencodeQuotaCard\}\\n\s*\$\{providerQuotaCard\}\\n\s*\$\{agyQuotaCard\}\\n\s*\$\{colabQuotaCard\}`;/u,
-  );
+  assert.match(routingSrc, /resolveQuotaCardOrder\(config\.routing\?\.quotaCardOrder, isAgyHost\)/u);
+  assert.match(routingSrc, /applyVisibleQuotaCardOrder\(/u);
+  assert.match(routingSrc, /data-quota-card-drag-idx=/u);
 
   const providersSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'providers.js'), 'utf8');
   assert.match(
@@ -135,6 +134,7 @@ test('info-tip popover renders bulleted lists with bold lead-ins and keeps Chine
     'packyStrictCliNotice',
     'fo5xxHint',
     'colabFallbackComplianceNotice',
+    'providerQuotasLayoutHint',
   ];
   for (const key of coreBulleted) {
     assert.ok(coreZh[key]?.startsWith('• '), `core zh.${key} should start with bullet "• "`);
@@ -148,4 +148,18 @@ test('info-tip popover renders bulleted lists with bold lead-ins and keeps Chine
     const obj = JSON.parse(await readFile(p, 'utf8'));
     assert.ok(obj.timeoutHint.startsWith('• ') && obj.timeoutHint.length <= 70, `${p} timeoutHint too long: ${obj.timeoutHint.length}`);
   }
+});
+
+test('API provider balances card renders question-mark layout rules tip', async () => {
+  const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+
+  assert.match(controllerSrc, /const INFO_TIP_QUESTION_ICON_SVG =/u);
+  assert.match(controllerSrc, /icon === 'question' \? INFO_TIP_QUESTION_ICON_SVG : INFO_TIP_ICON_SVG/u);
+  assert.match(
+    routingSrc,
+    /renderInfoTip\(\{\s*id:\s*'provider-quotas-layout',\s*title:\s*tr\('providerQuotasTitle'\),\s*text:\s*tr\('providerQuotasLayoutHint'\),\s*icon:\s*'question'\s*\}\)/u,
+  );
+  assert.match(routingSrc, /class="info-tip-popover packy-groups-popover"/u);
+  assert.match(routingSrc, /data-info-tip-popover="\$\{esc\(popId\)\}"/u);
 });

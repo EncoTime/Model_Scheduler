@@ -41,11 +41,16 @@
 
 ## 核心特色
 
-打开控制台的第一页 **「路由与额度」**，按从上到下的顺序串联起整个多模型协作流程：
+打开控制台前两个独立页签 **「额度」** 与 **「路由」**，从状态一览到多模型调度一气呵成：
 
-1. **实时额度与余额看板**
-   一屏查看 Antigravity、OpenCode Go、DeepSeek Harness、DeepSeek、OpenAI、Kimi、MiniMax 以及可选 Google Colab 的剩余额度与余额，每张卡片独立刷新、自带防限流冷却，随时掌握“还能用多少”。
-2. **细节规划与具体实施双队列（4 种灵活调度模式）**
+1. **实时额度与自适应 API 渠道额度看板（「额度」页签）**
+   一屏查看 Antigravity、OpenAI Codex、OpenCode Go、DeepSeek Harness、DeepSeek、OpenAI、Kimi、MiniMax 以及可选 Google Colab 的剩余额度与余额，未登录渠道自动隐藏保持清爽；支持拖动调整各卡片顺序。下方 **「API 渠道额度」** 采用规则驱动自适应网格，哪怕接入二三十个 API 渠道也能自动均衡列数、折叠多分组标签、一键筛选异常/低额与即时搜索，并支持二维拖拽排序与 `?` 分布规则说明。
+
+<p align="center">
+  <img src="./docs/images/console-quotas-zh.png" alt="Model Scheduler 额度看板 — 实时额度与自适应 API 渠道额度" width="100%" />
+</p>
+
+2. **细节规划与具体实施双队列（「路由」页签 · 4 种灵活调度模式）**
    让最合适的模型做最擅长的环节——先在**只读不改代码**的规划阶段理清修改方案，再交给实施队列写代码并自测，最后由主模型独立复核验收。随时按需切换：
    - **故障转移**：首选模型限流或报错时自动顺延备用节点，日常最稳最省额度。
    - **多路并发**：把大任务拆成互不重叠的子任务同时推进，显著提速。
@@ -86,7 +91,7 @@ Model Scheduler 同样原生支持 **DeepSeek Harness**，在 DeepSeek Harness �
 </p>
 
 - **双内置入口**：支持从 DeepSeek Harness 左侧导航栏打开全页控制台，也支持在会话右侧栏停靠或浮窗伴随面板，并可在插件详情页一键直达。
-- **双模式一键切换**：开启 **细节规划与具体实施** 使用完整的四步多模型协作流；关闭后切换为 **直连故障转移网关**，直接在 DeepSeek Harness 对话输入框的模型选择器中暴露 **Auto Failover** 与已配置的第三方模型。
+- **独立双开关自由组合（OpenCode / Codex / Pi / Hermes 同样支持）**：**「细节规划与具体实施」**（四步多模型协作流）与 **「接入主对话模型」**（直连故障转移队列，直接在聊天模型选择器中暴露 **Auto Failover** 与已配置的第三方模型）各自独立开关，既可单开其一，也可双开同时使用。
 - **内置账号余额置顶与免重启热更**：顶部直接展示已登录的 DeepSeek Harness 账号与 CNY/USD 钱包余额（无账号时自动回退全局 DeepSeek API Key）；内置 SHA-256 校验更新，同时提供可复制的 `dsh plugin` 回退命令。
 - **多端配置互通**：一次配置，在 DeepSeek Harness 桌面端、Web 端与无头 CLI 之间无缝共享。
 
@@ -165,10 +170,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.4.2.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.5.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.4.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.5.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -188,7 +193,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.4.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.5.0.tgz
 ```
 
 ### OpenCode
@@ -225,7 +230,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.4.2.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.5.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ### Pi Coding Agent
 
@@ -251,7 +256,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.4.2.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.5.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
 
 ### Hermes Agent
 
@@ -273,7 +278,7 @@ Windows（PowerShell）：
 
 **方式二：手动下载预构建包**
 
-1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.4.2.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
+1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.5.0.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
 2. 执行 `hermes plugins enable model-scheduler` 启用插件。
 3. 安装后在 Hermes 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式；后续更新请运行 `hermes plugins update model-scheduler`（或重新执行上方安装命令）。
 

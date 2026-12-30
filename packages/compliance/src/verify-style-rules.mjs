@@ -108,7 +108,7 @@ export async function verifyStyleRules({
       const full = join(dir, ent.name);
       if (ent.isDirectory()) {
         await checkPrivateThemeAttr(full);
-      } else if (/\.(?:js|mjs|ts|tsx|css)$/u.test(ent.name)) {
+      } else if (/\.(?:js|mjs|ts|tsx|css)$/iu.test(ent.name)) {
         const text = await readFile(full, 'utf8');
         if (text.includes('data-ds-dark-theme') || text.includes('data-ds-theme-source')) {
           violations.push(`${ent.name} references forbidden private DSH theme attribute`);

@@ -36,6 +36,9 @@ export const FORBIDDEN_DSH_PATTERNS = Object.freeze([
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
   { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
+  { id: 'codex-quota-slot', pattern: /\bcodexQuota\b/u },
+  { id: 'codex-quota-endpoint', pattern: /\bapp_refresh_codex_quota\b/u },
+  { id: 'codex-quota-fetcher', pattern: /\bfetchCodexAccountQuota\b/u },
   // Pi-only host adapter internals
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
@@ -44,10 +47,11 @@ export const FORBIDDEN_DSH_PATTERNS = Object.freeze([
   { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
+  { id: 'cross-config-sync', pattern: /codex-config-sync|hermes-config-sync|\bapp_direct_gateway_/u },
   // Machine-local absolute path leaks (open-source redaction)
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
-  { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
+  { id: 'leak-win-users', pattern: /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[A-Za-z0-9._-]+(?:\\\\|\\|\/)/iu },
 ]);
 
 const REQUIRED_DSH_FILES = Object.freeze([

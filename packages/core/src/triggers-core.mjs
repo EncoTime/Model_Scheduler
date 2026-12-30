@@ -3,9 +3,12 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, parse, sep } from 'node:path';
+import { lstatSync, readlinkSync } from 'node:fs';
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { containsSecretFragment, sliceUtf16Safe } from './redactor.mjs';
+import { realpathNativeSync, stripWinExtendedPrefix } from './runners/base.mjs';
+
+export { stripWinExtendedPrefix };
 
 export const DEFAULT_TRIGGER_ID = 'builtin-default';
 export const DEFAULT_TRIGGER_PHRASE = 'Model Scheduler';
@@ -160,14 +163,6 @@ export function getEnabledColabPresets(config = {}) {
 
 const PROSE_DOC_EXT_RE = /\.(?:md|mdx|txt)$/iu;
 
-export function stripWinExtendedPrefix(p) {
-  const s = String(p ?? '');
-  if (/^\\\\\?\\UNC\\/iu.test(s)) return `//${s.slice(8)}`;
-  if (/^\/\/\?\/UNC\//iu.test(s)) return `//${s.slice(8)}`;
-  if (/^\\\\\?\\/u.test(s) || /^\/\/\?\//u.test(s)) return s.slice(4);
-  return s;
-}
-
 const MAX_SYMLINK_HOPS = 40;
 
 function splitPathSegments(rawPath) {
@@ -175,14 +170,33 @@ function splitPathSegments(rawPath) {
 }
 
 /**
- * POSIX left-to-right physical path resolver.
+ * Left-to-right physical path resolver (POSIX & Windows).
  * Resolves every symlink component against its physical parent before handling `..`,
- * so `symlinkDir/..` and relative symlinks inside symlinked dirs match OS `open()` semantics.
- * Fails closed (`null`) on symlink loops, excessive hops, or unexpected stat/readlink errors.
+ * handles Windows root-relative (`\foo`) and drive-relative (`C:foo`) paths against `cwd`,
+ * strips `\\?\` extended prefixes, and expands 8.3 short names via `realpathNativeSync`.
+ * Fails closed (`null`) on symlink loops, excessive hops, cross-drive drive-relative paths,
+ * or unexpected stat/readlink errors.
  */
 function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
-  const cleaned = stripWinExtendedPrefix(String(rawPath || '').trim());
+  let cleaned = stripWinExtendedPrefix(String(rawPath || '').trim());
   if (!cleaned) return null;
+
+  const cleanedCwd = stripWinExtendedPrefix(String(cwd || process.cwd()).trim() || process.cwd());
+  const absCwd = isAbsolute(cleanedCwd) ? cleanedCwd : resolve(stripWinExtendedPrefix(process.cwd()), cleanedCwd);
+
+  if (process.platform === 'win32') {
+    if (/^[\\/](?![\\/])/u.test(cleaned)) {
+      const driveRoot = parse(absCwd).root;
+      if (/^[A-Za-z]:[\\/]/u.test(driveRoot)) {
+        cleaned = `${driveRoot.slice(0, 2)}${cleaned}`;
+      }
+    } else if (/^[A-Za-z]:(?![\\/])/u.test(cleaned)) {
+      const targetDrive = cleaned[0].toLowerCase();
+      const cwdDrive = /^[A-Za-z]:/u.test(absCwd) ? absCwd[0].toLowerCase() : '';
+      if (!cwdDrive || targetDrive !== cwdDrive) return null;
+      cleaned = join(absCwd, cleaned.slice(2));
+    }
+  }
 
   let cur;
   let queue;
@@ -191,21 +205,9 @@ function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
     cur = parsed.root || sep;
     queue = splitPathSegments(cleaned.slice(cur.length));
   } else {
-    const cleanedCwd = stripWinExtendedPrefix(String(cwd || process.cwd()).trim() || process.cwd());
-    if (isAbsolute(cleanedCwd)) {
-      const parsedCwd = parse(cleanedCwd);
-      cur = parsedCwd.root || sep;
-      queue = [...splitPathSegments(cleanedCwd.slice(cur.length)), ...splitPathSegments(cleaned)];
-    } else {
-      const procCwd = stripWinExtendedPrefix(process.cwd());
-      const parsedProc = parse(procCwd);
-      cur = parsedProc.root || sep;
-      queue = [
-        ...splitPathSegments(procCwd.slice(cur.length)),
-        ...splitPathSegments(cleanedCwd),
-        ...splitPathSegments(cleaned),
-      ];
-    }
+    const parsedCwd = parse(absCwd);
+    cur = parsedCwd.root || sep;
+    queue = [...splitPathSegments(absCwd.slice(cur.length)), ...splitPathSegments(cleaned)];
   }
 
   let hops = 0;
@@ -236,6 +238,12 @@ function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
       } catch {
         return null;
       }
+      if (process.platform === 'win32' && /^[\\/](?![\\/])/u.test(linkTarget)) {
+        const curRoot = parse(cur).root;
+        if (/^[A-Za-z]:[\\/]/u.test(curRoot)) {
+          linkTarget = `${curRoot.slice(0, 2)}${linkTarget}`;
+        }
+      }
       if (isAbsolute(linkTarget)) {
         const parsedLink = parse(linkTarget);
         cur = parsedLink.root || sep;
@@ -249,7 +257,7 @@ function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
   }
 
   try {
-    return stripWinExtendedPrefix(realpathSync(cur));
+    return realpathNativeSync(cur);
   } catch (err) {
     if (err?.code === 'ENOENT') return cur;
     return null;
@@ -258,11 +266,13 @@ function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
 
 /**
  * Dangling-symlink-aware prose doc check (`.md` / `.mdx` / `.txt`).
- * Fails closed on symlink cycles, excessive hops, or any resolved target that is not a prose doc.
+ * Rejects NTFS Alternate Data Streams (`src\app.ts:notes.md`) and fails closed on
+ * symlink cycles, excessive hops, or any resolved target that is not a prose doc.
  */
 export function isProseDocPath(filePath, cwd = process.cwd()) {
   const raw = stripWinExtendedPrefix(String(filePath || '').trim());
   if (!raw || !PROSE_DOC_EXT_RE.test(raw)) return false;
+  if (raw.replace(/^[A-Za-z]:/u, '').includes(':')) return false;
   const resolved = resolveRealPathBestEffort(raw, cwd);
   if (!resolved) return false;
   return PROSE_DOC_EXT_RE.test(resolved);
@@ -413,14 +423,19 @@ export function buildColabPresetsBlock(
   const safeBody = escapePresetClosingTag(rawBody, tag);
   const dataDirFlag = String(dataDir || '').trim() ? ` --data-dir ${JSON.stringify(String(dataDir).trim())}` : '';
 
+  const formatCliScriptArg = (scriptPath) => {
+    const s = stripWinExtendedPrefix(String(scriptPath || ''));
+    const display = s.startsWith('\\\\') ? s : s.replace(/\\/gu, '/');
+    return `"${display.replace(/"/gu, '\\"')}"`;
+  };
   const rules = [
     'Rules: Always check `colab sessions` first and reuse matching persistent sessions; confirm before starting billable hardware when confirmStart=true and confirm output path when confirmSave=true.',
     hasAutoFallback && createScript
-      ? `For fallback=auto(...), NEVER hand-write retry loops; run \`node ${JSON.stringify(createScript)} --preset <id>${dataDirFlag}\` (enforces >=15s backoff + caps). When fallback=off, do NOT switch hardware automatically.`
+      ? `For fallback=auto(...), NEVER hand-write retry loops; run \`node ${formatCliScriptArg(createScript)} --preset <id>${dataDirFlag}\` (enforces >=15s backoff + caps). When fallback=off, do NOT switch hardware automatically.`
       : 'When fallback=off, do NOT switch hardware automatically and NEVER hand-write retry loops.',
     'NEVER run interactive `colab drivemount`, `colab auth`, or `colab repl` from an agent; warn before stopping persistent sessions holding large weights.',
     driveEnabled && uploadScript
-      ? `For output=drive_resumable, upload directly via \`node ${JSON.stringify(uploadScript)} --session <name> --remote-path <remote_file> [--folder-id <id>]${dataDirFlag}\`.`
+      ? `For output=drive_resumable, upload directly via \`node ${formatCliScriptArg(uploadScript)} --session <name> --remote-path <remote_file> [--folder-id <id>]${dataDirFlag}\`.`
       : 'If output=drive_resumable is selected and Drive upload is disabled, remind the user to enable it in the Colab tab.',
   ];
 

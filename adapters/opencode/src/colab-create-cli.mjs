@@ -3,12 +3,15 @@
  * OpenCode wrapper for compliant Google Colab runtime creation with bounded fallback retries.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabCreateCli } from '#core/colab-create-cli.mjs';
+import { getEnvCaseInsensitive, resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const xdgDataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
+const home = resolveSafeHomedir();
+const xdgDataHome =
+  String(getEnvCaseInsensitive(process.env, 'XDG_DATA_HOME') || '').trim() ||
+  (home ? join(home, '.local', 'share') : join('.local', 'share'));
 
 runColabCreateCli({
   defaultDataDirs: [

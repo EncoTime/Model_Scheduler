@@ -3,12 +3,15 @@
  * Pi Coding Agent wrapper for Scheme A Colab VM -> Google Drive resumable direct uploads.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabDriveCli } from '#core/colab-drive-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const piAgentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+const home = resolveSafeHomedir();
+const piAgentDir =
+  String(process.env.PI_CODING_AGENT_DIR || '').trim() ||
+  (home ? join(home, '.pi', 'agent') : join('.pi', 'agent'));
 
 runColabDriveCli({
   defaultDataDirs: [

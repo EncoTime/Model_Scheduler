@@ -25,6 +25,15 @@ const CHROME_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
+  ...(process.platform === 'win32'
+    ? [
+        process.env.ProgramFiles && join(process.env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        process.env['ProgramFiles(x86)'] && join(process.env['ProgramFiles(x86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        process.env.ProgramFiles && join(process.env.ProgramFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        process.env['ProgramFiles(x86)'] && join(process.env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ]
+    : []),
 ].filter(Boolean);
 
 function findChromeBinary() {
@@ -845,33 +854,44 @@ async function applyViewSetup(cdp, view, lang) {
 
   const runExpr = async (expression) => cdp.send('Runtime.evaluate', { expression });
 
-  if (view === 'scenario-presets' || view === 'scenario-import') {
+  if (view === 'quotas' || view === 'quotas-annotated') {
     await runExpr(`(() => {
-      const d = document.querySelector('details[data-details-id="stage-prompts"]');
-      if (d) d.open = true;
+      document.querySelector('[data-tab="quotas"]')?.click();
     })()`);
-    await wait(120);
-    if (view === 'scenario-import') {
+    await wait(300);
+  } else if (view === 'routing' || view === 'routing-annotated' || view === 'scenario-presets' || view === 'scenario-import') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="routing"]')?.click();
+    })()`);
+    await wait(350);
+    if (view === 'scenario-presets' || view === 'scenario-import') {
       await runExpr(`(() => {
-        document.querySelector('[data-id="btn-scenario-import-toggle"]')?.click();
+        const d = document.querySelector('details[data-details-id="stage-prompts"]');
+        if (d) d.open = true;
       })()`);
-      await wait(160);
-      const sampleJsonLit = JSON.stringify(SAMPLE_IMPORT_JSON);
+      await wait(120);
+      if (view === 'scenario-import') {
+        await runExpr(`(() => {
+          document.querySelector('[data-id="btn-scenario-import-toggle"]')?.click();
+        })()`);
+        await wait(160);
+        const sampleJsonLit = JSON.stringify(SAMPLE_IMPORT_JSON);
+        await runExpr(`(() => {
+          const ta = document.querySelector('[data-id="scenario-import-box"]');
+          if (ta) {
+            ta.value = ${sampleJsonLit};
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        })()`);
+        await wait(100);
+      }
+    } else if (view === 'routing-annotated') {
       await runExpr(`(() => {
-        const ta = document.querySelector('[data-id="scenario-import-box"]');
-        if (ta) {
-          ta.value = ${sampleJsonLit};
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-        }
+        const fp = document.querySelector('details[data-details-id="failover-params"]');
+        if (fp) fp.open = true;
       })()`);
-      await wait(100);
+      await wait(120);
     }
-  } else if (view === 'routing-annotated') {
-    await runExpr(`(() => {
-      const fp = document.querySelector('details[data-details-id="failover-params"]');
-      if (fp) fp.open = true;
-    })()`);
-    await wait(120);
   } else if (view === 'providers' || view === 'providers-annotated') {
     await runExpr(`(() => {
       document.querySelector('[data-tab="providers"]')?.click();
@@ -1098,6 +1118,11 @@ async function capturePage(cdp, url, view, lang, outPath, { width = 1180, annota
 
 function buildAnnotationSpecs() {
   return {
+    quotas: [
+      { num: 1, selector: '.quota-card-drag-handle', side: 'top', dist: 34 },
+      { num: 2, selector: '[data-id="btn-refresh-quota"]', side: 'left', dist: 32 },
+      { num: 3, selector: '[data-info-tip-trigger$="tip-provider-quotas-layout"]', side: 'top', dist: 26 },
+    ],
     routingOverview: [
       { num: 1, selector: '.topbar-actions', side: 'bottom', dist: 28 },
       { num: 2, selector: '.stage-mode-controls', side: 'top', dist: 28, dx: -16 },
@@ -1202,6 +1227,8 @@ async function main() {
 
     const jobs = [
       // Clean README screenshots
+      ['console-quotas-en.png', 'quotas', 'en', null],
+      ['console-quotas-zh.png', 'quotas', 'zh', null],
       ['console-routing-en.png', 'routing', 'en', null],
       ['console-routing-zh.png', 'routing', 'zh', null],
       ['console-scenario-presets-en.png', 'scenario-presets', 'en', null],
@@ -1213,6 +1240,8 @@ async function main() {
       ['console-colab-presets-en.png', 'colab-presets', 'en', null],
       ['console-colab-presets-zh.png', 'colab-presets', 'zh', null],
       // Annotated Guide screenshots (red callout boxes + arrows + numbered badges)
+      ['guide-quotas-en.png', 'quotas-annotated', 'en', ann.quotas],
+      ['guide-quotas-zh.png', 'quotas-annotated', 'zh', ann.quotas],
       ['guide-routing-overview-en.png', 'routing-annotated', 'en', ann.routingOverview],
       ['guide-routing-overview-zh.png', 'routing-annotated', 'zh', ann.routingOverview],
       ['guide-scenario-presets-en.png', 'scenario-presets', 'en', ann.scenarioPresets],
@@ -1233,7 +1262,12 @@ async function main() {
       ['guide-runs-backup-zh.png', 'runs', 'zh', ann.runs],
     ];
 
+    const onlyArg = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length) || '';
+    const onlyFilters = onlyArg ? onlyArg.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const matchesOnly = (file) => onlyFilters.length === 0 || onlyFilters.some((f) => file.includes(f));
+
     for (const [file, view, lang, annotations] of jobs) {
+      if (!matchesOnly(file)) continue;
       const url = `${baseUrl}?view=${encodeURIComponent(view)}&lang=${lang}`;
       const info = await capturePage(pageCdp, url, view, lang, join(outDir, file), { annotations });
       console.log(`Captured ${file}: ${info.width}x${info.height} (${(info.bytes / 1024).toFixed(1)} KiB)`);
@@ -1241,7 +1275,7 @@ async function main() {
 
     // Also capture DeepSeek Harness (DSH) routing screenshots from dist/dsh/lib/client.js if built.
     const dshClientPath = join(rootDir, 'dist', 'dsh', 'lib', 'client.js');
-    if (existsSync(dshClientPath)) {
+    if (existsSync(dshClientPath) && (matchesOnly('console-dsh-routing-en.png') || matchesOnly('console-dsh-routing-zh.png'))) {
       const dshClientJs = await readFile(dshClientPath, 'utf8');
       const dshPkg = JSON.parse(await readFile(join(rootDir, 'dist', 'dsh', 'package.json'), 'utf8'));
       const buildDshMock = (lang) => {
@@ -1259,6 +1293,7 @@ async function main() {
         };
         base.state.config.routing = {
           workflowEnabled: true,
+          directModelEnabled: true,
           planMode: 'ensemble',
           implementMode: 'serial',
           maxParallel: 2,

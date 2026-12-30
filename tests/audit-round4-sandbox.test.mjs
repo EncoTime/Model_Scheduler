@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 import test from 'node:test';
 
 function loadUiBadgeHarness({ providers, keys, clis = {}, cooldowns = {}, withDshExtensions = false }) {
@@ -39,20 +41,11 @@ function loadUiBadgeHarness({ providers, keys, clis = {}, cooldowns = {}, withDs
 
   let extensions;
   if (withDshExtensions) {
-    const extSrc = fs.readFileSync('adapters/dsh/src/client/dsh-extensions.js', 'utf8');
-    const s = extSrc.indexOf('getCustomSlotStatusBadge(');
-    let d = 0;
-    let i = extSrc.indexOf('{', s);
-    let methodSrc = '';
-    for (; i < extSrc.length; i++) {
-      if (extSrc[i] === '{') d++;
-      else if (extSrc[i] === '}' && --d === 0) {
-        methodSrc = extSrc.slice(s, i + 1);
-        break;
-      }
-    }
-    assert.ok(methodSrc, 'Expected getCustomSlotStatusBadge in dsh-extensions.js');
-    extensions = vm.runInNewContext(`({ ${methodSrc} })`, {});
+    extensions = createDirectRoutingUiMixin({}, {
+      platformId: 'dsh',
+      builtinCli: 'dsh',
+      allowBuiltinInDirect: true,
+    });
   }
 
   return vm.runInNewContext(code, {

@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync } from 'node:fs';
 import { appendFile, lstat, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { containsSecretFragment, expandSecretVariants, redactWithVariants } from './redactor.mjs';
+import { realpathNativeSync, stripWinExtendedPrefix } from './runners/base.mjs';
 
 export const VALID_LOG_LEVELS = new Set(['info', 'warn', 'error']);
 export const DEFAULT_LOG_LEVEL = 'info';
@@ -76,13 +77,13 @@ const FORBIDDEN_WIN_LOG_PREFIXES = ['c:\\windows', 'c:\\program files', 'c:\\pro
 const FORBIDDEN_LOG_SEGMENTS = new Set(['.git', '.ssh', '.gnupg', '.aws']);
 
 function resolveNearestRealPath(targetPath) {
-  let cur = resolve(targetPath);
+  let cur = resolve(stripWinExtendedPrefix(targetPath));
   const tail = [];
   let symlinkHops = 0;
   for (let i = 0; i < 64; i++) {
     if (existsSync(cur)) {
       try {
-        const realBase = realpathSync(cur);
+        const realBase = realpathNativeSync(cur);
         return tail.length > 0 ? join(realBase, ...tail.reverse()) : realBase;
       } catch {
         return null;
@@ -93,7 +94,7 @@ function resolveNearestRealPath(targetPath) {
       if (lst.isSymbolicLink()) {
         if (symlinkHops >= 16) return null;
         symlinkHops++;
-        const linkTarget = readlinkSync(cur);
+        const linkTarget = stripWinExtendedPrefix(readlinkSync(cur));
         cur = resolve(dirname(cur), linkTarget);
         continue;
       }
@@ -162,24 +163,27 @@ export function isHostAbsoluteDir(trimmed, platform = process.platform) {
   return trimmed.startsWith('/') && !trimmed.startsWith('//');
 }
 
-export function isValidLogDir(raw, { allowAnyOs = false, platform = process.platform } = {}) {
+export function isValidLogDir(raw, { allowAnyOs = false, allowUnc = false, platform = process.platform } = {}) {
   if (raw === '' || raw === null || raw === undefined) return true;
   if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
+  const trimmed = stripWinExtendedPrefix(raw.trim());
   if (!trimmed) return true;
   if (/[\r\n\0]/u.test(trimmed)) return false;
-  if (trimmed.startsWith('//') || trimmed.startsWith('\\\\')) return false;
+  const isUncWin = allowUnc && platform === 'win32' && /^\\\\[^\\/?*<>|"]+\\[^\\/?*<>|"]+/u.test(trimmed);
+  if ((trimmed.startsWith('//') || trimmed.startsWith('\\\\')) && !isUncWin) return false;
   if (containsSecretFragment(trimmed)) {
     return false;
   }
-  const isAbs = allowAnyOs
-    ? (trimmed.startsWith('/') && !trimmed.startsWith('//')) || WIN_ABS_RE.test(trimmed)
-    : platform === 'win32'
-      ? WIN_ABS_RE.test(trimmed)
-      : trimmed.startsWith('/') && !trimmed.startsWith('//');
+  const isAbs = isUncWin
+    ? true
+    : allowAnyOs
+      ? (trimmed.startsWith('/') && !trimmed.startsWith('//')) || WIN_ABS_RE.test(trimmed)
+      : platform === 'win32'
+        ? WIN_ABS_RE.test(trimmed)
+        : trimmed.startsWith('/') && !trimmed.startsWith('//');
   if (!isAbs) return false;
-  if (hasForbiddenSystemLogPath(trimmed, platform)) return false;
-  if (!allowAnyOs && platform === process.platform) {
+  if (!isUncWin && hasForbiddenSystemLogPath(trimmed, platform)) return false;
+  if (!isUncWin && !allowAnyOs && platform === process.platform) {
     const realTarget = resolveNearestRealPath(trimmed);
     if (!realTarget || hasForbiddenSystemLogPath(realTarget, platform)) return false;
   }
@@ -382,7 +386,7 @@ export class PluginLogger {
   async _appendLine(line, nowMs, gen = this._configGeneration) {
     if (gen !== this._configGeneration) return;
     const dir = this.getEffectiveDir();
-    if (!isValidLogDir(dir)) {
+    if (!isValidLogDir(dir, { allowUnc: dir === this.defaultDir })) {
       throw new Error('Refusing to write logs to forbidden or invalid directory');
     }
     if (this._ensuredDir !== dir) {

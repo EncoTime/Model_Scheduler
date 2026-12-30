@@ -10,6 +10,8 @@ import {
   parseAgyUsageDetails,
   parseAgyUsageJson,
 } from '#core/agy-quota.mjs';
+import { isAgyNotSignedInMessage } from '#core/runners/agy-runner.mjs';
+import { buildAgyIsolatedEnv, buildIsolatedRunnerEnv, ensureEssentialPlatformEnv } from '#core/runners/base.mjs';
 
 test('parseAgyUsageJson parses quota buckets and evaluates reserve gate accurately', () => {
   const sample = JSON.stringify({
@@ -546,4 +548,65 @@ test('Round 6 agy-quota: SWR respects lastError after backoff, matchQuotaGroup a
   assert.equal(calls, 2);
   assert.equal(afterBackoff.groups[0].minRemainingPercent, 42);
   assert.equal(afterBackoff.lastError, undefined);
+});
+
+test('ensureEssentialPlatformEnv backfills stripped Windows and POSIX user profile env vars without overwriting existing values', () => {
+  const winBackfilled = ensureEssentialPlatformEnv(
+    { PATH: 'C:\\Windows\\System32' },
+    { platform: 'win32', home: 'C:\\Users\\demo' },
+  );
+  assert.equal(winBackfilled.USERPROFILE, 'C:\\Users\\demo');
+  assert.equal(winBackfilled.HOME, 'C:\\Users\\demo');
+  assert.equal(winBackfilled.APPDATA, 'C:\\Users\\demo\\AppData\\Roaming');
+  assert.equal(winBackfilled.LOCALAPPDATA, 'C:\\Users\\demo\\AppData\\Local');
+  assert.equal(winBackfilled.HOMEDRIVE, 'C:');
+  assert.equal(winBackfilled.HOMEPATH, '\\Users\\demo');
+  assert.equal(winBackfilled.SYSTEMROOT, 'C:\\Windows');
+  assert.equal(winBackfilled.COMSPEC, 'C:\\Windows\\System32\\cmd.exe');
+
+  const winPreserved = ensureEssentialPlatformEnv(
+    {
+      userprofile: 'D:\\CustomProfile',
+      appdata: 'D:\\CustomRoaming',
+      localappdata: 'D:\\CustomLocal',
+      SystemRoot: 'D:\\Win',
+      ComSpec: 'D:\\Win\\System32\\cmd.exe',
+      HOME: 'D:\\CustomHome',
+    },
+    { platform: 'win32', home: 'C:\\Users\\demo' },
+  );
+  assert.equal(winPreserved.userprofile, 'D:\\CustomProfile');
+  assert.equal(winPreserved.appdata, 'D:\\CustomRoaming');
+  assert.equal(winPreserved.localappdata, 'D:\\CustomLocal');
+  assert.equal(winPreserved.SystemRoot, 'D:\\Win');
+  assert.equal(winPreserved.ComSpec, 'D:\\Win\\System32\\cmd.exe');
+  assert.equal(winPreserved.HOME, 'D:\\CustomHome');
+
+  const posixBackfilled = ensureEssentialPlatformEnv({}, { platform: 'linux', home: '/home/demo' });
+  assert.equal(posixBackfilled.HOME, '/home/demo');
+  assert.equal(posixBackfilled.APPDATA, undefined);
+
+  const agyEnv = buildAgyIsolatedEnv({ HOME: '/tmp/override-home' }, { PATH: '/usr/bin' });
+  assert.equal(agyEnv.HOME, '/tmp/override-home');
+  const isoEnv = buildIsolatedRunnerEnv({ HOME: '/tmp/iso-home' }, { PATH: '/usr/bin' });
+  assert.equal(isoEnv.HOME, '/tmp/iso-home');
+});
+
+test('isAgyNotSignedInMessage and AgyQuotaCache preserve not_signed_in errorCode', async () => {
+  assert.equal(
+    isAgyNotSignedInMessage('Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.'),
+    true,
+  );
+  assert.equal(isAgyNotSignedInMessage('You are not logged in'), true);
+  assert.equal(isAgyNotSignedInMessage('HTTP 502 Bad Gateway'), false);
+
+  const cache = new AgyQuotaCache(async () => ({
+    ok: false,
+    groups: [],
+    errorCode: 'not_signed_in',
+    error: 'Please sign in to view account usage.',
+  }));
+  const snap = await cache.getQuota({ ttlSec: 120, forceRefresh: true });
+  assert.equal(snap.ok, false);
+  assert.equal(snap.errorCode, 'not_signed_in');
 });

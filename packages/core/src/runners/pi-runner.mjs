@@ -14,6 +14,7 @@ import { normalizeBaseUrl } from '../catalog.mjs';
 import { redactSecrets } from '../redactor.mjs';
 import {
   buildIsolatedRunnerEnv,
+  ensureEssentialPlatformEnv,
   extractDeepErrorCode,
   extractDeepErrorMessage,
   extractDeepErrorStatus,
@@ -39,13 +40,28 @@ export function mapEffortToPi(effort = '') {
   return VALID_PI_THINKING.has(norm) ? norm : '';
 }
 
-export function buildPiNativeEnv(envOverrides = {}) {
+export function buildPiNativeEnv(envOverrides = {}, { platform = process.platform, baseEnv = process.env } = {}) {
   const out = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(baseEnv || {})) {
     if (/^(?:ANTIGRAVITY|CODEIUM)_/iu.test(k)) continue;
+    if (k.toUpperCase() === 'MODEL_SCHEDULER_PI_API_KEY') continue;
     out[k] = v;
   }
-  return { ...out, ...envOverrides };
+  const merged = ensureEssentialPlatformEnv(out, { platform });
+  if (platform === 'win32') {
+    for (const [overrideKey, overrideVal] of Object.entries(envOverrides || {})) {
+      const upper = overrideKey.toUpperCase();
+      for (const existingKey of Object.keys(merged)) {
+        if (existingKey !== overrideKey && existingKey.toUpperCase() === upper) {
+          delete merged[existingKey];
+        }
+      }
+      if (overrideVal === undefined) delete merged[overrideKey];
+      else merged[overrideKey] = overrideVal;
+    }
+    return merged;
+  }
+  return { ...merged, ...envOverrides };
 }
 
 export function buildPiModelsConfig({

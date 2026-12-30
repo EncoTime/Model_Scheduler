@@ -3,12 +3,15 @@
  * Pi Coding Agent wrapper for compliant Google Colab runtime creation with bounded fallback retries.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabCreateCli } from '#core/colab-create-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const piAgentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+const home = resolveSafeHomedir();
+const piAgentDir =
+  String(process.env.PI_CODING_AGENT_DIR || '').trim() ||
+  (home ? join(home, '.pi', 'agent') : join('.pi', 'agent'));
 
 runColabCreateCli({
   defaultDataDirs: [

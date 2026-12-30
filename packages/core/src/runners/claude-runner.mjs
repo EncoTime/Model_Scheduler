@@ -3,7 +3,7 @@
  */
 
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { normalizeBaseUrl } from '../catalog.mjs';
@@ -24,6 +24,7 @@ import {
   meaningfulErrorType,
   nextRecursionDepth,
   resolveChildTimeoutBudget,
+  resolveSafeHomedir,
   runChildProcess,
 } from './base.mjs';
 
@@ -318,7 +319,9 @@ function resolveClaudeScratchBaseDataDir(dataDir) {
   if (dataDir) return dataDir;
   if (process.env.MODEL_SCHEDULER_DATA_DIR) return process.env.MODEL_SCHEDULER_DATA_DIR;
   if (process.env.PLUGIN_DATA) return process.env.PLUGIN_DATA;
-  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  const safeHome = resolveSafeHomedir();
+  if (safeHome) return join(safeHome, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  return join(tmpdir(), 'model-scheduler');
 }
 
 export async function sweepStaleClaudeTmp(dataDir, maxAgeMs = 24 * 60 * 60 * 1000) {

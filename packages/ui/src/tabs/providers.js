@@ -1553,8 +1553,8 @@ export function createProvidersTab(ctx) {
           patchModelCatalogInPlace(pid);
         }
         if (canApplyPackyCatalog) patchPackyGroupControlInPlace(pid);
-      } else if (res.ok && uiState.tab === 'routing') {
-        deferOrRenderForTabs(['routing']);
+      } else if (res.ok && (uiState.tab === 'quotas' || uiState.tab === 'routing')) {
+        deferOrRenderForTabs(['quotas', 'routing']);
       }
     } catch (e) {
       if (seq === uiState.fetchModelsReqSeq && epoch === uiState.stateEpoch) showToast(e?.message || tr('actionFailed'));

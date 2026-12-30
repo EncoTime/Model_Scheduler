@@ -5,23 +5,25 @@
  * Optional single subscription CLIs (`agy`, `opencode`, `dsh`) remain available.
  */
 
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { HERMES_PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { normalizePathForCompare, resolveSafeHomedir } from '#core/runners/base.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
+import { createDirectRoutingExtension } from '#direct-gateway/routing-extension.mjs';
 
 export function resolveHostDataSurface(
   rawDataDir = '',
-  { env = process.env, home = homedir(), hostProfile = '' } = {},
+  { env = process.env, home = null, hostProfile = '' } = {},
 ) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : resolveSafeHomedir();
   const explicitSurface = String(hostProfile || env?.MODEL_SCHEDULER_SURFACE || '').trim().toLowerCase();
   const explicitOverride = String(
     env?.MODEL_SCHEDULER_HERMES_DATA_DIR || env?.MODEL_SCHEDULER_DATA_DIR || env?.PLUGIN_DATA || '',
   ).trim();
   const trimmedRaw = String(rawDataDir || '').trim();
-  const hermesHome = String(env?.HERMES_HOME || '').trim() || join(home, '.hermes');
-  const canonicalHomeDir = join(hermesHome, 'plugin-data', 'model-scheduler');
+  const hermesHome = String(env?.HERMES_HOME || '').trim() || (effectiveHome ? join(effectiveHome, '.hermes') : '.hermes');
+  const canonicalHomeDir = resolve(join(hermesHome, 'plugin-data', 'model-scheduler'));
 
   const hostSurface = VALID_HOST_SURFACES.has(explicitSurface)
     ? explicitSurface
@@ -30,7 +32,7 @@ export function resolveHostDataSurface(
       : 'cli';
 
   if (explicitOverride) {
-    if (!trimmedRaw || resolve(trimmedRaw) === resolve(canonicalHomeDir)) {
+    if (!trimmedRaw || normalizePathForCompare(trimmedRaw) === normalizePathForCompare(canonicalHomeDir)) {
       return { canonicalDataDir: resolve(explicitOverride), hostSurface, rawDataDir: trimmedRaw };
     }
   }
@@ -46,12 +48,12 @@ export const HERMES_STORE_PROFILE = {
   providerTemplates: HERMES_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-hermes-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.4.2',
+  defaultPluginVersion: '3.5.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'hermes-model-scheduler.zip',
   resolveHostDataSurface,
-  extraRoutingStages: [],
-  routingExtension: null,
+  extraRoutingStages: ['direct'],
+  routingExtension: createDirectRoutingExtension({ defaultDirectSlot: null }),
   emitSessionId: true,
   builtinErrorMessages: {
     bindSubscription: (cli) =>

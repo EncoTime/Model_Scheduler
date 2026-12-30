@@ -2,7 +2,9 @@
  * Pi Coding Agent platform profile and UI extensions for the shared 9-tab console.
  */
 
-export const FALLBACK_VERSION = '3.4.2';
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
+
+export const FALLBACK_VERSION = '3.5.0';
 
 export const PI_PLATFORM_PROFILE = Object.freeze({
   id: 'pi',
@@ -34,8 +36,16 @@ export function createPiExtensions(api) {
     FALLBACK_VERSION: fallbackVer,
   } = api;
 
+  const directUi = createDirectRoutingUiMixin(api, {
+    platformId: 'pi',
+    builtinCli: 'pi',
+    allowBuiltinInDirect: false,
+  });
+
   return {
+    getCustomSlotStatusBadge: directUi.getCustomSlotStatusBadge,
     routing: {
+      ...directUi.routing,
       isAgyQuotaVisible(data) {
         const agyProv = Object.values(data?.config?.providers || {}).find(
           (p) => p && typeof p === 'object' && p.kind === 'subscription' && p.cli === 'agy',
@@ -44,6 +54,7 @@ export function createPiExtensions(api) {
         return Boolean(data?.clis?.agy?.installed);
       },
     },
+    triggers: directUi.triggers,
 
     keys: {
       getSubscriptionProviders(config) {
@@ -140,6 +151,8 @@ export function createPiExtensions(api) {
           } finally {
             uiState.updateChecking = false;
             if (btn.isConnected) btn.disabled = false;
+            const liveCheckBtn = byId('btn-check-update');
+            if (liveCheckBtn && liveCheckBtn !== btn) liveCheckBtn.disabled = false;
             if (topUpdateBtn) topUpdateBtn.disabled = false;
           }
         });

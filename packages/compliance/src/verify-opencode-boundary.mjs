@@ -44,8 +44,6 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'agy-release-zip', pattern: /model-scheduler-plugin\.zip/u },
   // DSH-only internals
   { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
-  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
-  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
   { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
   { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
@@ -61,6 +59,9 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
   { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
+  { id: 'codex-quota-slot', pattern: /\bcodexQuota\b/u },
+  { id: 'codex-quota-endpoint', pattern: /\bapp_refresh_codex_quota\b/u },
+  { id: 'codex-quota-fetcher', pattern: /\bfetchCodexAccountQuota\b/u },
   // Pi-only host adapter internals
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
@@ -69,10 +70,11 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
+  { id: 'cross-config-sync', pattern: /codex-config-sync|hermes-config-sync|\bapp_direct_gateway_/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
-  { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
+  { id: 'leak-win-users', pattern: /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[A-Za-z0-9._-]+(?:\\\\|\\|\/)/iu },
 ]);
 
 const ALLOWED_GUI_CAPABILITIES = new Set(['server-rpc', 'embeds']);

@@ -355,12 +355,25 @@ test('ColabOverviewCache enforces TTL, burst guard, whoami caching, 1x session_c
       return { ok: false, startedAtMs: null };
     },
     initialSnapshot: lastSnap,
+    now: t0 + 20_000,
   });
   const disp = hydrated.getDisplaySnapshot({ colabQuota: { ok: true, rateHourly: 2 }, now: t0 + 60_000 });
   assert.equal(disp.ok, true);
   assert.equal(disp.sessions[0].startedAtSource, 'cli_log');
   assert.equal(disp.sessions[0].uptimeSec, 1860);
   assert.equal(logCalls, 1);
+
+  // Stale snapshot (> 48h old) drops both stale sessions and sessionMeta cleanly
+  const staleHydrated = new ColabOverviewCache({
+    listSessions: async () => ({ ok: true, sessions: [] }),
+    getWhoami: async () => ({ ok: false }),
+    getSessionCreatedAt: async () => ({ ok: false, startedAtMs: null }),
+    initialSnapshot: lastSnap,
+    now: t0 + 49 * 3_600_000,
+  });
+  const staleDisp = staleHydrated.getDisplaySnapshot({ colabQuota: { ok: true, rateHourly: 2 }, now: t0 + 49 * 3_600_000 });
+  assert.equal(staleDisp.ok, false);
+  assert.equal(staleDisp.sessions.length, 0);
 
   // Negative caching on missing session_created event
   logResult = { ok: false, startedAtMs: null };

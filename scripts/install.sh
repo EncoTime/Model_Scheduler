@@ -164,7 +164,7 @@ fi
 compute_sha256() {
   local file="$1"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print tolower($1)}'
+    sha256sum "$file" | sed 's/^\\//' | awk '{print tolower($1)}'
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$file" | awk '{print tolower($1)}'
   else
@@ -176,6 +176,13 @@ compute_sha256() {
 require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
     echo "Error: Required command not found: $1" >&2
+    if [[ "$1" == "unzip" ]]; then
+      case "$(uname -s 2>/dev/null || true)" in
+        MINGW*|MSYS*|CYGWIN*)
+          echo "Hint: On Windows, use scripts/install.ps1 instead of install.sh." >&2
+          ;;
+      esac
+    fi
     exit 1
   fi
 }
@@ -344,8 +351,10 @@ case "$PLATFORM" in
     fi
     sync_with_backup "$STAGE_DIR" "$OPENCODE_TARGET_DIR"
     echo "Installed Model Scheduler for OpenCode -> ${OPENCODE_TARGET_DIR}"
+    local escaped_oc_dir
+    escaped_oc_dir="$(printf '%s' "$OPENCODE_TARGET_DIR" | sed 's/\\/\\\\/g; s/"/\\"/g')"
     echo "Ensure your opencode.jsonc includes:"
-    echo "  { \"plugins\": [\"${OPENCODE_TARGET_DIR}\"] }"
+    echo "  { \"plugins\": [\"${escaped_oc_dir}\"] }"
     ;;
   codex)
     require_cmd unzip

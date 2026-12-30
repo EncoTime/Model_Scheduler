@@ -4,22 +4,24 @@
  * resolver, and optional `agy`/`opencode`/`dsh` subscription channels isolated in `adapters/codex/`.
  */
 
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { CODEX_PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { normalizePathForCompare, resolveSafeHomedir } from '#core/runners/base.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
+import { createDirectRoutingExtension } from '#direct-gateway/routing-extension.mjs';
 
 export function resolveHostDataSurface(
   rawDataDir = '',
-  { env = process.env, home = homedir(), hostProfile = '' } = {},
+  { env = process.env, home = null, hostProfile = '' } = {},
 ) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : resolveSafeHomedir();
   const explicitSurface = String(hostProfile || env?.MODEL_SCHEDULER_SURFACE || '').trim().toLowerCase();
   const explicitOverride = String(env?.MODEL_SCHEDULER_CODEX_DATA_DIR || env?.MODEL_SCHEDULER_DATA_DIR || '').trim();
   const pluginDataEnv = String(env?.PLUGIN_DATA || env?.CLAUDE_PLUGIN_DATA || '').trim();
   const trimmedRaw = String(rawDataDir || '').trim();
-  const codexHome = String(env?.CODEX_HOME || '').trim() || join(home, '.codex');
-  const canonicalHomeDir = join(codexHome, 'plugin_data', 'model-scheduler');
+  const codexHome = String(env?.CODEX_HOME || '').trim() || (effectiveHome ? join(effectiveHome, '.codex') : '.codex');
+  const canonicalHomeDir = resolve(join(codexHome, 'plugin_data', 'model-scheduler'));
 
   const hostSurface = VALID_HOST_SURFACES.has(explicitSurface)
     ? explicitSurface
@@ -28,7 +30,7 @@ export function resolveHostDataSurface(
       : 'cli';
 
   if (explicitOverride) {
-    if (!trimmedRaw || resolve(trimmedRaw) === resolve(canonicalHomeDir)) {
+    if (!trimmedRaw || normalizePathForCompare(trimmedRaw) === normalizePathForCompare(canonicalHomeDir)) {
       return { canonicalDataDir: resolve(explicitOverride), hostSurface, rawDataDir: trimmedRaw };
     }
   }
@@ -53,12 +55,12 @@ export const CODEX_STORE_PROFILE = {
   providerTemplates: CODEX_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-codex-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.4.2',
+  defaultPluginVersion: '3.5.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'codex-model-scheduler.zip',
   resolveHostDataSurface,
-  extraRoutingStages: [],
-  routingExtension: null,
+  extraRoutingStages: ['direct'],
+  routingExtension: createDirectRoutingExtension({ defaultDirectSlot: null }),
   emitSessionId: true,
   builtinErrorMessages: {
     bindBuiltin: 'Custom providers cannot bind the built-in codex subscription CLI.',

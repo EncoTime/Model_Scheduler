@@ -6,7 +6,7 @@
 
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { normalizeBaseUrl } from '../catalog.mjs';
@@ -23,6 +23,7 @@ import {
   hasMeaningfulErrorValue,
   nextRecursionDepth,
   resolveChildTimeoutBudget,
+  resolveSafeHomedir,
   runChildProcess,
 } from './base.mjs';
 
@@ -41,7 +42,9 @@ function resolveCodexScratchBaseDataDir(dataDir) {
   if (process.env.MODEL_SCHEDULER_DATA_DIR) return process.env.MODEL_SCHEDULER_DATA_DIR;
   if (process.env.PLUGIN_DATA) return process.env.PLUGIN_DATA;
   if (process.env.CODEX_HOME) return join(process.env.CODEX_HOME, 'plugin_data', 'model-scheduler');
-  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  const safeHome = resolveSafeHomedir();
+  if (safeHome) return join(safeHome, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  return join(tmpdir(), 'model-scheduler');
 }
 
 function buildNativeCodexEnv() {

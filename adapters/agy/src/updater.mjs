@@ -12,15 +12,15 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { access, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, rm, stat, symlink, unlink, utimes } from 'node:fs/promises';
+import { access, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, rm, stat, symlink, unlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { compareSemver, extractSemver } from '#core/cli-manager.mjs';
 import { parseGithubRepo as parseGithubRepoCore } from '#core/github-repo.mjs';
 import { fetchWithRetry } from '#core/net-retry.mjs';
 import { redactSecrets } from '#core/redactor.mjs';
-import { buildAgyIsolatedEnv, runChildProcess } from '#core/runners/base.mjs';
+import { buildAgyIsolatedEnv, realpathNativeSync, runChildProcess, stripWinExtendedPrefix } from '#core/runners/base.mjs';
 import { resolveOrchestratorYieldForMode, syncSkillTriggers } from '#agy/triggers.mjs';
 import { extractZipBuffer } from '#agy/zip-util.mjs';
 
@@ -116,26 +116,26 @@ export function detectInstallChannelSync({ pluginRoot = '', env = process.env } 
 function canonicalizePathForCompare(p, platform = process.platform) {
   const raw = String(p ?? '').trim();
   if (!raw) return '';
-  let resolved = resolve(raw);
+  let resolved = resolve(stripWinExtendedPrefix(raw));
   try {
-    resolved = realpathSync(resolved);
+    resolved = realpathNativeSync(resolved);
   } catch {
     // Path may not exist yet or be inaccessible; keep path.resolve fallback
   }
-  const normalized = resolved.replace(/\\/gu, '/').replace(/\/+$/u, '');
+  const normalized = stripWinExtendedPrefix(resolved).replace(/\\/gu, '/').replace(/\/+$/u, '');
   return platform === 'win32' || platform === 'darwin' ? normalized.toLowerCase() : normalized;
 }
 
 function resolveRealPathBestEffort(absolutePath) {
-  let current = absolutePath;
+  let current = stripWinExtendedPrefix(absolutePath);
   const missingTail = [];
   while (true) {
     try {
-      const real = realpathSync(current);
+      const real = realpathNativeSync(current);
       return missingTail.length > 0 ? join(real, ...missingTail.reverse()) : real;
     } catch {
       const parent = dirname(current);
-      if (!parent || parent === current) return absolutePath;
+      if (!parent || parent === current) return stripWinExtendedPrefix(absolutePath);
       missingTail.push(basename(current));
       current = parent;
     }
@@ -145,13 +145,9 @@ function resolveRealPathBestEffort(absolutePath) {
 function normalizePathForOverlap(rawPath, platform = process.platform) {
   const raw = String(rawPath ?? '').trim();
   if (!raw) return '';
-  const stripped = raw
-    .replace(/^\\\\\?\\UNC\\/iu, '//')
-    .replace(/^\/\/\?\/UNC\//iu, '//')
-    .replace(/^\\\\\?\\/u, '')
-    .replace(/^\/\/\?\//u, '');
+  const stripped = stripWinExtendedPrefix(raw);
   let normalized = resolve(stripped);
-  normalized = resolveRealPathBestEffort(normalized);
+  normalized = stripWinExtendedPrefix(resolveRealPathBestEffort(normalized));
   normalized = normalized.replace(/\\/gu, '/');
   if (normalized.length > 1) {
     const strippedTrail = normalized.replace(/\/+$/u, '');
@@ -713,13 +709,22 @@ export async function copyTreeWithRetry(srcDir, destDir, { allowSymlinks = false
       }
       if (process.platform === 'win32') {
         const targetIsDir = await stat(srcPath).then((s) => s.isDirectory(), () => false);
-        try {
-          await symlink(rawTarget, dstPath, targetIsDir ? 'junction' : 'file');
-        } catch (symErr) {
-          if (targetIsDir) {
-            await symlink(rawTarget, dstPath, 'dir');
-          } else {
-            throw symErr;
+        if (targetIsDir) {
+          const absTarget = isAbsolute(rawTarget) ? rawTarget : resolve(dirname(srcPath), rawTarget);
+          try {
+            await symlink(absTarget, dstPath, 'junction');
+          } catch {
+            await symlink(absTarget, dstPath, 'dir');
+          }
+        } else {
+          try {
+            await symlink(rawTarget, dstPath, 'file');
+          } catch (symErr) {
+            if (symErr?.code === 'EPERM' || symErr?.code === 'EACCES') {
+              await cp(srcPath, dstPath, { force: true });
+            } else {
+              throw symErr;
+            }
           }
         }
       } else {
@@ -741,6 +746,9 @@ export async function copyTreeWithRetry(srcDir, destDir, { allowSymlinks = false
         } catch (err) {
           lastErr = err;
           if (err?.code !== 'EPERM' && err?.code !== 'EBUSY' && err?.code !== 'EACCES') break;
+          if (process.platform === 'win32' && (err?.code === 'EPERM' || err?.code === 'EACCES')) {
+            await chmod(dstPath, 0o666).catch(() => {});
+          }
           await new Promise((r) => setTimeout(r, 60 * (attempt + 1)));
         }
       }
@@ -1012,6 +1020,18 @@ export class PluginUpdater {
     }
     await mkdir(dataDir, { recursive: true });
     const deadline = Date.now() + timeoutMs;
+    const unlinkLockWithRetry = async (p) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await unlink(p);
+          return;
+        } catch (err) {
+          if (err?.code === 'ENOENT') return;
+          if ((err?.code !== 'EPERM' && err?.code !== 'EBUSY' && err?.code !== 'EACCES') || attempt === 2) return;
+          await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+        }
+      }
+    };
     const token = `${process.pid}:${Date.now()}:${randomUUID()}`;
     while (Date.now() < deadline) {
       try {
@@ -1035,7 +1055,7 @@ export class PluginUpdater {
           // Only unlink if the file on disk still contains our own token
           const curTok = await readFile(lockPath, 'utf8').catch(() => '');
           if (curTok.trim() === token) {
-            await unlink(lockPath).catch(() => {});
+            await unlinkLockWithRetry(lockPath);
           }
           continue;
         }
@@ -1077,7 +1097,7 @@ export class PluginUpdater {
               stat(lockPath),
             ]);
             if (rawToken.trim() === token && st.ino === pathSt.ino) {
-              await unlink(lockPath).catch(() => {});
+              await unlinkLockWithRetry(lockPath);
             }
           } catch {
             // Lock already released or replaced by another owner.
@@ -1104,7 +1124,7 @@ export class PluginUpdater {
               st2.ino === st.ino &&
               st2.mtimeMs === st.mtimeMs
             ) {
-              await unlink(lockPath).catch(() => {});
+              await unlinkLockWithRetry(lockPath);
               continue;
             }
           }

@@ -3,12 +3,13 @@
  * OpenAI Codex wrapper for compliant Google Colab runtime creation with bounded fallback retries.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabCreateCli } from '#core/colab-create-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
+const home = resolveSafeHomedir();
+const codexHome = String(process.env.CODEX_HOME || '').trim() || (home ? join(home, '.codex') : '.codex');
 
 runColabCreateCli({
   defaultDataDirs: [

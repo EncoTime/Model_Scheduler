@@ -13,17 +13,22 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fetchWithRetry } from '#core/net-retry.mjs';
-import { quoteCmdArg } from '#core/runners/base.mjs';
+import {
+  getEnvCaseInsensitive,
+  normalizePathForCompare,
+  quoteCmdArg,
+  realpathNativeSync,
+  resolveSafeHomedir,
+} from '#core/runners/base.mjs';
 
 export const PACKAGE_NAME = 'dsh-model-scheduler';
-export const DEFAULT_VERSION = '3.4.2';
+export const DEFAULT_VERSION = '3.5.0';
 export const DEFAULT_UPDATE_TIMEOUT_MS = 180_000;
 export const DEFAULT_SETTLE_DELAY_MS = 250;
 
@@ -223,8 +228,13 @@ export async function findInstall({
   ownPackageJsonUrl = null,
   packageName = PACKAGE_NAME,
 } = {}) {
+  const safeHome = resolveSafeHomedir();
   const resolvedHome =
-    typeof dshHome === 'string' && dshHome.trim() ? dshHome.trim() : join(homedir(), '.dsh');
+    typeof dshHome === 'string' && dshHome.trim()
+      ? dshHome.trim()
+      : safeHome
+        ? join(safeHome, '.dsh')
+        : '.dsh';
   const ownReal = await resolveOwnManifestRealpath(ownPackageJsonUrl);
 
   let entries = [];
@@ -246,7 +256,7 @@ export async function findInstall({
     if (!ownReal) continue;
     try {
       const installedReal = await realpath(join(profileDir, 'node_modules', packageName, 'package.json'));
-      if (installedReal === ownReal) {
+      if (normalizePathForCompare(installedReal) === normalizePathForCompare(ownReal)) {
         return {
           kind,
           profile: entry.name,
@@ -276,7 +286,7 @@ function searchPnpmUpward(startPath) {
   if (typeof startPath !== 'string' || !startPath.trim()) return '';
   let cur;
   try {
-    cur = dirname(realpathSync(startPath));
+    cur = dirname(realpathNativeSync(startPath));
   } catch {
     cur = dirname(startPath);
   }
@@ -301,13 +311,14 @@ function searchPnpmUpward(startPath) {
 }
 
 function findDshOnPath(env = process.env) {
-  const pathVal = String(env?.PATH || env?.Path || '');
+  const pathVal = String(getEnvCaseInsensitive(env, 'PATH') || '');
   if (!pathVal) return '';
   const names = process.platform === 'win32' ? ['dsh.cmd', 'dsh.exe', 'dsh'] : ['dsh'];
   for (const dir of pathVal.split(delimiter)) {
-    if (!dir) continue;
+    const cleanDir = dir.trim().replace(/^"(.*)"$/u, '$1').trim();
+    if (!cleanDir) continue;
     for (const name of names) {
-      const cand = join(dir, name);
+      const cand = join(cleanDir, name);
       if (existsSync(cand)) return cand;
     }
   }
@@ -491,7 +502,7 @@ function defaultSpawnRunCommand({ command, args, cwd }, { signal, timeoutMs = DE
     let child;
     try {
       if (process.platform === 'win32' && command === 'pnpm') {
-        const cmdLine = [quoteCmdArg('pnpm.cmd'), ...args.map((a) => quoteCmdArg(String(a)))].join(' ');
+        const cmdLine = [quoteCmdArg('pnpm'), ...args.map((a) => quoteCmdArg(String(a)))].join(' ');
         child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/v:off', '/c', `"${cmdLine}"`], {
           stdio: ['ignore', 'pipe', 'pipe'],
           signal: controller.signal,
@@ -628,7 +639,12 @@ export class ReleaseChecker {
 
   _getDshHome() {
     const raw = this.env?.DSH_HOME;
-    return typeof raw === 'string' && raw.trim() ? raw.trim() : join(homedir(), '.dsh');
+    const safeHome = resolveSafeHomedir();
+    return typeof raw === 'string' && raw.trim()
+      ? raw.trim()
+      : safeHome
+        ? join(safeHome, '.dsh')
+        : '.dsh';
   }
 
   getStatus() {

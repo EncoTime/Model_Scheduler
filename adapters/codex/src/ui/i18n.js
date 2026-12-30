@@ -44,6 +44,9 @@ const i18n = createI18n({
     if (text.includes('Custom providers cannot bind the official DeepSeek Harness subscription CLI')) {
       return t(lang, 'errCustomCannotBindDsh');
     }
+    if (text === 'Not signed in to OpenAI Codex.') {
+      return t(lang, 'codexNotSignedIn');
+    }
     return undefined;
   },
   afterTranslate: ({ lang, text, t }) => {

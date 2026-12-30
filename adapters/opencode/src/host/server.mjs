@@ -8,6 +8,7 @@ import { openLoopbackUrlInBrowser } from '#core/loopback-console-server.mjs';
 
 import { registerOpencodeCommands } from './commands.mjs';
 import { OpencodeConsoleServer } from './console-server.mjs';
+import { registerOpencodeDirectProvider } from './direct-provider.mjs';
 import { registerOpencodeHooks } from './hooks.mjs';
 import { resolveRpcContract } from './rpc-contract.mjs';
 import { ModelSchedulerOpencodeService, PLUGIN_VERSION } from './service.mjs';
@@ -107,6 +108,11 @@ export const ModelSchedulerPlugin = {
     if (!ctx?.options?.disableHooks) {
       const disposeHooks = await registerOpencodeHooks(ctx, service);
       disposers.push(disposeHooks);
+    }
+
+    if (!service.isNested) {
+      const disposeDirectProvider = await registerOpencodeDirectProvider(ctx, service);
+      disposers.push(disposeDirectProvider);
     }
 
     return async () => {

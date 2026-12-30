@@ -52,7 +52,7 @@ $baseUrl = if ($Version -eq 'latest') {
   "https://github.com/$Repo/releases/download/$Version"
 }
 
-$homeRoot = if ($HOME) { $HOME } else { $env:USERPROFILE }
+$homeRoot = if ($env:USERPROFILE -and $env:USERPROFILE.Trim()) { $env:USERPROFILE.Trim() } else { $HOME }
 $sumsUrl = "$baseUrl/SHA256SUMS.txt"
 $agyTargetDir = Join-Path $homeRoot '.gemini\config\plugins\model-scheduler'
 $agyDataDir = Join-Path $homeRoot '.gemini\antigravity\plugin_data\model-scheduler'
@@ -75,6 +75,37 @@ $hermesDataDir = Join-Path $hermesHomeDir 'plugin-data\model-scheduler'
 function Test-IsReparsePoint {
   param([Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item)
   return (($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+}
+
+function Resolve-CliCommand {
+  param([Parameter(Mandatory = $true)][string]$Name)
+  $app = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -ne $app -and $app.Source) {
+    return $app.Source
+  }
+  $any = Get-Command -Name $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -ne $any -and $any.Source) {
+    return $any.Source
+  }
+  return $null
+}
+
+function Ensure-Directory {
+  param([Parameter(Mandatory = $true)][string]$Path)
+  [System.IO.Directory]::CreateDirectory($Path) | Out-Null
+}
+
+function Expand-ZipLiteral {
+  param(
+    [Parameter(Mandatory = $true)][string]$ZipPath,
+    [Parameter(Mandatory = $true)][string]$DestDir
+  )
+  if (Test-Path -LiteralPath $DestDir) {
+    Remove-Item -LiteralPath $DestDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Ensure-Directory -Path $DestDir
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestDir)
 }
 
 function Invoke-WithRetry {
@@ -127,9 +158,10 @@ function Remove-EntrySafely {
 function Sync-StageToTarget {
   param(
     [Parameter(Mandatory = $true)][string]$StageDir,
-    [Parameter(Mandatory = $true)][string]$TargetDir
+    [Parameter(Mandatory = $true)][string]$TargetDir,
+    [switch]$BestEffort
   )
-  New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+  Ensure-Directory -Path $TargetDir
   $stageItems = Get-ChildItem -LiteralPath $StageDir -Force
   foreach ($item in $stageItems) {
     if (Test-IsReparsePoint -Item $item) { continue }
@@ -138,20 +170,36 @@ function Sync-StageToTarget {
       if (Test-Path -LiteralPath $destPath) {
         $existing = Get-Item -LiteralPath $destPath -Force
         if ((Test-IsReparsePoint -Item $existing) -or (-not $existing.PSIsContainer)) {
-          Remove-EntrySafely -Item $existing
+          try {
+            Remove-EntrySafely -Item $existing
+          } catch {
+            if ($BestEffort) {
+              Write-Warning "Rollback could not replace $($existing.FullName): $_"
+              continue
+            }
+            throw
+          }
         }
       }
-      Sync-StageToTarget -StageDir $item.FullName -TargetDir $destPath
+      Sync-StageToTarget -StageDir $item.FullName -TargetDir $destPath -BestEffort:$BestEffort
     } else {
-      if (Test-Path -LiteralPath $destPath) {
-        $existing = Get-Item -LiteralPath $destPath -Force
-        if ((Test-IsReparsePoint -Item $existing) -or $existing.PSIsContainer) {
-          Remove-EntrySafely -Item $existing
-        } else {
-          [System.IO.File]::SetAttributes($existing.FullName, [System.IO.FileAttributes]::Normal)
+      try {
+        if (Test-Path -LiteralPath $destPath) {
+          $existing = Get-Item -LiteralPath $destPath -Force
+          if ((Test-IsReparsePoint -Item $existing) -or $existing.PSIsContainer) {
+            Remove-EntrySafely -Item $existing
+          } else {
+            Invoke-WithRetry { [System.IO.File]::SetAttributes($existing.FullName, [System.IO.FileAttributes]::Normal) }
+          }
         }
+        Invoke-WithRetry { Copy-Item -LiteralPath $item.FullName -Destination $destPath -Force }
+      } catch {
+        if ($BestEffort) {
+          Write-Warning "Rollback could not restore $destPath`: $_"
+          continue
+        }
+        throw
       }
-      Invoke-WithRetry { Copy-Item -LiteralPath $item.FullName -Destination $destPath -Force }
     }
   }
 }
@@ -172,7 +220,7 @@ function Sync-WithBackup {
   }
   $hadExisting = Test-Path -LiteralPath $TargetDir -PathType Container
   if ($hadExisting) {
-    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    Ensure-Directory -Path $backupDir
     Sync-StageToTarget -StageDir $TargetDir -TargetDir $backupDir
   }
   try {
@@ -182,7 +230,7 @@ function Sync-WithBackup {
     if ($hadExisting -and (Test-Path -LiteralPath $backupDir)) {
       Write-Warning "Sync to $TargetDir failed; attempting rollback..."
       try {
-        Sync-StageToTarget -StageDir $backupDir -TargetDir $TargetDir
+        Sync-StageToTarget -StageDir $backupDir -TargetDir $TargetDir -BestEffort
         Remove-StaleEntries -StageDir $backupDir -TargetDir $TargetDir
       } catch {}
     } elseif (-not $hadExisting -and (Test-Path -LiteralPath $TargetDir)) {
@@ -257,7 +305,7 @@ if ($Platform -eq 'agy' -and (Test-Path -LiteralPath (Join-Path $agyTargetDir '.
 }
 
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("model-scheduler-install-" + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+Ensure-Directory -Path $tmpDir
 
 try {
   $sumsPath = Join-Path $tmpDir 'SHA256SUMS.txt'
@@ -322,7 +370,7 @@ try {
   switch ($Platform) {
     'agy' {
       $stageDir = Join-Path $tmpDir 'stage'
-      Expand-Archive -LiteralPath $assetPath -DestinationPath $stageDir -Force
+      Expand-ZipLiteral -ZipPath $assetPath -DestDir $stageDir
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'plugin.json'))) {
         throw 'Extracted archive is missing plugin.json.'
       }
@@ -331,18 +379,21 @@ try {
       Write-Host 'Reload the plugin in Antigravity: Plugins -> Model Scheduler (toggle off/on).'
     }
     'dsh' {
-      if (-not (Get-Command dsh -ErrorAction SilentlyContinue)) {
+      $dshCmd = Resolve-CliCommand -Name 'dsh'
+      if (-not $dshCmd) {
         throw 'Required command not found: dsh'
       }
-      New-Item -ItemType Directory -Path $dshCacheDir -Force | Out-Null
+      Ensure-Directory -Path $dshCacheDir
       $cachedTarball = Join-Path $dshCacheDir $assetName
       Copy-Item -LiteralPath $assetPath -Destination $cachedTarball -Force
       Write-Host "Installing $assetName into DeepSeek Harness profile '$Profile'..."
+      $prevEap = $ErrorActionPreference
       $prevDshHome = $env:DSH_HOME
+      $ErrorActionPreference = 'Continue'
       try {
         $env:DSH_HOME = $dshHome
         $global:LASTEXITCODE = 1
-        & dsh plugin --profile $Profile add $cachedTarball
+        & $dshCmd plugin --profile $Profile add $cachedTarball
         if ($LASTEXITCODE -ne 0) {
           throw "dsh plugin add failed with exit code $LASTEXITCODE"
         }
@@ -352,6 +403,7 @@ try {
         } else {
           $env:DSH_HOME = $prevDshHome
         }
+        $ErrorActionPreference = $prevEap
       }
       Get-ChildItem -LiteralPath $dshCacheDir -Filter 'dsh-model-scheduler-*.tgz' -File | Where-Object { $_.Name -ne $assetName } | Remove-Item -Force -ErrorAction SilentlyContinue
       Write-Host "Installed Model Scheduler for DeepSeek Harness (profile: $Profile)."
@@ -366,7 +418,7 @@ try {
         throw 'Required command not found: tar'
       }
       $stageDir = Join-Path $tmpDir 'stage'
-      New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+      Ensure-Directory -Path $stageDir
       Push-Location -LiteralPath $tmpDir
       try {
         $global:LASTEXITCODE = 1
@@ -386,11 +438,12 @@ try {
       Write-Host ("  { `"plugins`": [`"" + ($opencodeTargetDir -replace '\\', '\\') + "`"] }")
     }
     'codex' {
-      if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
+      $codexCmd = Resolve-CliCommand -Name 'codex'
+      if (-not $codexCmd) {
         throw 'Required command not found: codex'
       }
       $stageDir = Join-Path $tmpDir 'stage'
-      Expand-Archive -LiteralPath $assetPath -DestinationPath $stageDir -Force
+      Expand-ZipLiteral -ZipPath $assetPath -DestDir $stageDir
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir '.agents\plugins\marketplace.json')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir 'plugins\model-scheduler\plugin.json'))) {
         throw 'Extracted Codex archive is missing marketplace metadata or plugin.json.'
       }
@@ -402,18 +455,18 @@ try {
       try {
         $env:CODEX_HOME = $codexHomeDir
         $global:LASTEXITCODE = 1
-        $addOut = & codex plugin marketplace add $codexMarketplaceDir 2>&1
+        $addOut = & $codexCmd plugin marketplace add $codexMarketplaceDir 2>&1
         if ($LASTEXITCODE -ne 0) {
           $addText = ($addOut | Out-String)
           if ($addText -match 'already added from a different source') {
             Write-Warning 'Marketplace points to a different local directory; replacing registration...'
             $global:LASTEXITCODE = 1
-            $remOut = & codex plugin marketplace remove model-scheduler-marketplace 2>&1
+            $remOut = & $codexCmd plugin marketplace remove model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin marketplace remove failed with exit code $LASTEXITCODE`: $remOut"
             }
             $global:LASTEXITCODE = 1
-            $readdOut = & codex plugin marketplace add $codexMarketplaceDir 2>&1
+            $readdOut = & $codexCmd plugin marketplace add $codexMarketplaceDir 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin marketplace add failed after remove with exit code $LASTEXITCODE`: $readdOut"
             }
@@ -424,17 +477,17 @@ try {
           }
         }
         $global:LASTEXITCODE = 1
-        $pluginOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
+        $pluginOut = & $codexCmd plugin add model-scheduler@model-scheduler-marketplace 2>&1
         if ($LASTEXITCODE -ne 0) {
           if (($pluginOut | Out-String) -match 'already\s+installed') {
             Write-Host 'Plugin already installed; reinstalling updated version from marketplace...'
             $global:LASTEXITCODE = 1
-            $remPOut = & codex plugin remove model-scheduler@model-scheduler-marketplace 2>&1
+            $remPOut = & $codexCmd plugin remove model-scheduler@model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin remove failed with exit code $LASTEXITCODE`: $remPOut"
             }
             $global:LASTEXITCODE = 1
-            $readdPOut = & codex plugin add model-scheduler@model-scheduler-marketplace 2>&1
+            $readdPOut = & $codexCmd plugin add model-scheduler@model-scheduler-marketplace 2>&1
             if ($LASTEXITCODE -ne 0) {
               throw "codex plugin add failed after remove with exit code $LASTEXITCODE`: $readdPOut"
             }
@@ -462,7 +515,7 @@ try {
         throw 'Required command not found: tar'
       }
       $stageDir = Join-Path $tmpDir 'stage'
-      New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+      Ensure-Directory -Path $stageDir
       Push-Location -LiteralPath $tmpDir
       try {
         $global:LASTEXITCODE = 1
@@ -478,14 +531,15 @@ try {
       }
       Sync-WithBackup -StageDir $stageDir -TargetDir $piTargetDir -TempRoot $tmpDir
       Write-Host "Installed Model Scheduler for Pi Coding Agent -> $piTargetDir"
-      if (Get-Command pi -ErrorAction SilentlyContinue) {
+      $piCmd = Resolve-CliCommand -Name 'pi'
+      if ($piCmd) {
         $prevEap = $ErrorActionPreference
         $prevPiDir = $env:PI_CODING_AGENT_DIR
         $ErrorActionPreference = 'Continue'
         try {
           $env:PI_CODING_AGENT_DIR = $piAgentDir
           $global:LASTEXITCODE = 1
-          $piOut = & pi install $piTargetDir 2>&1
+          $piOut = & $piCmd install $piTargetDir 2>&1
           $piExit = $LASTEXITCODE
           $piText = ($piOut | Out-String)
           if ($piExit -eq 0) {
@@ -512,20 +566,21 @@ try {
     }
     'hermes' {
       $stageDir = Join-Path $tmpDir 'stage'
-      Expand-Archive -LiteralPath $assetPath -DestinationPath $stageDir -Force
+      Expand-ZipLiteral -ZipPath $assetPath -DestDir $stageDir
       if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'plugin.yaml')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir '__init__.py')) -or -not (Test-Path -LiteralPath (Join-Path $stageDir 'dist\bridge.mjs'))) {
         throw 'Extracted Hermes archive is missing plugin.yaml, __init__.py, or dist\bridge.mjs.'
       }
       Sync-WithBackup -StageDir $stageDir -TargetDir $hermesTargetDir -TempRoot $tmpDir
       Write-Host "Installed Model Scheduler for Hermes Agent -> $hermesTargetDir"
-      if (Get-Command hermes -ErrorAction SilentlyContinue) {
+      $hermesCmd = Resolve-CliCommand -Name 'hermes'
+      if ($hermesCmd) {
         $prevEap = $ErrorActionPreference
         $prevHermesHome = $env:HERMES_HOME
         $ErrorActionPreference = 'Continue'
         try {
           $env:HERMES_HOME = $hermesHomeDir
           $global:LASTEXITCODE = 1
-          $hermesOut = & hermes plugins enable model-scheduler 2>&1
+          $hermesOut = & $hermesCmd plugins enable model-scheduler 2>&1
           $hermesExit = $LASTEXITCODE
           $hermesText = ($hermesOut | Out-String)
           if ($hermesExit -eq 0) {

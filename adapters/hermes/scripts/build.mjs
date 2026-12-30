@@ -192,7 +192,7 @@ async function main() {
     clientDirs: [join(repoRoot, 'packages', 'ui', 'src'), join(hermesRoot, 'src', 'ui')],
   });
 
-  await rm(outDir, { recursive: true, force: true });
+  await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   await mkdir(distDir, { recursive: true });
   await mkdir(scriptsOutDir, { recursive: true });
   await mkdir(uiOutDir, { recursive: true });

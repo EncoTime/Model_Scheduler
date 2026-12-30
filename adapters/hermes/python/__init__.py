@@ -400,7 +400,7 @@ def _on_turn_before_start(ctx: HookContext, event: TurnInput) -> Optional[AddCon
 
 @plugin.on(tool.before_call)
 def _on_tool_before_call(ctx: HookContext, event: ToolProposed) -> Optional[ToolBlock]:
-    if _is_guarded():
+    if _is_guarded() or _is_internal_or_child_session(ctx):
         return None
     tool_name = str(event.tool_name or "").strip().lower()
     if tool_name not in _WRITE_TOOL_NAMES:

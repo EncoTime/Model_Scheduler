@@ -14,8 +14,11 @@ import { fileURLToPath } from 'node:url';
 import { openLoopbackUrlInBrowser } from '#core/loopback-console-server.mjs';
 import { countEligibleStageModels } from '#core/store.mjs';
 import { detectUserOptOut, isProseDocPath, isStrippedRunResultFailureText } from '#core/triggers-core.mjs';
+import { buildDirectModelCatalog, DIRECT_PROVIDER_ID } from '#direct-gateway/direct-catalog.mjs';
+import { DirectGatewayServer } from '#direct-gateway/loopback-gateway.mjs';
+import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
 import { PiConsoleServer } from '#pi/host/console-server.mjs';
-import { ModelSchedulerPiService } from '#pi/host/service.mjs';
+import { ModelSchedulerPiService, PLUGIN_VERSION } from '#pi/host/service.mjs';
 import { buildPiSystemPromptInjection } from '#pi/triggers.mjs';
 
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'write_file', 'edit_file']);
@@ -63,9 +66,89 @@ export function createPiExtension({
 
   let service = injectedService;
   let consoleServer = injectedConsole;
+  let directGateway = null;
+  let providerRegistered = false;
+  let offConfigChanged = null;
   let initPromise = null;
   let userOptedOut = false;
   let implementUnlocked = false;
+
+  const ensureDirectGateway = (svc) => {
+    if (!directGateway) {
+      directGateway = new DirectGatewayServer({
+        service: svc,
+        nativeCli: 'pi',
+        version: PLUGIN_VERSION,
+      });
+    }
+    return directGateway;
+  };
+
+  let disposed = false;
+  let directSyncPromise = null;
+  let directSyncQueued = false;
+
+  const syncPiDirectProvider = async (pi, svc) => {
+    if (disposed || isNestedOrDisabled() || typeof pi?.registerProvider !== 'function') return;
+    if (directSyncPromise) {
+      directSyncQueued = true;
+      await directSyncPromise;
+      return;
+    }
+    const run = async () => {
+      do {
+        directSyncQueued = false;
+        if (disposed) {
+          if (directGateway) await directGateway.stop().catch(() => {});
+          return;
+        }
+        if (isDirectModelActive(svc.store.config)) {
+          const gw = ensureDirectGateway(svc);
+          const info = await gw.start();
+          if (disposed || !info) {
+            if (directGateway) await directGateway.stop().catch(() => {});
+            return;
+          }
+          const catalog = buildDirectModelCatalog(svc.store.config, { nativeCli: 'pi' });
+          const piModels = catalog.map((m) => ({
+            id: m.id,
+            name: m.name,
+            reasoning: true,
+            input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128_000,
+            maxTokens: 8_192,
+          }));
+          pi.registerProvider(DIRECT_PROVIDER_ID, {
+            name: 'Model Scheduler',
+            baseUrl: info.v1BaseUrl,
+            apiKey: info.bearerToken,
+            api: 'openai-completions',
+            models: piModels,
+          });
+          providerRegistered = true;
+        } else {
+          if (providerRegistered) {
+            pi.registerProvider(DIRECT_PROVIDER_ID, {
+              name: 'Model Scheduler',
+              baseUrl: 'http://127.0.0.1:0/v1',
+              apiKey: '',
+              api: 'openai-completions',
+              models: [],
+            });
+            providerRegistered = false;
+          }
+          if (directGateway) {
+            await directGateway.stop();
+          }
+        }
+      } while (directSyncQueued && !disposed);
+    };
+    directSyncPromise = run().finally(() => {
+      directSyncPromise = null;
+    });
+    await directSyncPromise;
+  };
 
   const ensureReady = async () => {
     if (!service) {
@@ -322,6 +405,7 @@ export function createPiExtension({
 
         const svc = await ensureReady();
         await svc.reloadAndSync();
+        if (svc.store.config?.routing?.workflowEnabled === false) return undefined;
         const { createScript, uploadScript } = resolveBundledColabScripts();
         const injection = buildPiSystemPromptInjection(svc.store.config, {
           userOptedOut: false,
@@ -342,6 +426,7 @@ export function createPiExtension({
 
         const svc = await ensureReady();
         await svc.reloadAndSync();
+        if (svc.store.config?.routing?.workflowEnabled === false) return undefined;
         if (svc.store.config?.triggerMode !== 'global') return undefined;
 
         const eligibleImpl = countEligibleStageModels(
@@ -384,6 +469,29 @@ export function createPiExtension({
       });
 
       pi.on('session_shutdown', async () => {
+        disposed = true;
+        try {
+          if (offConfigChanged) {
+            offConfigChanged();
+            offConfigChanged = null;
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          if (directSyncPromise) {
+            await directSyncPromise.catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          if (directGateway && typeof directGateway.stop === 'function') {
+            await directGateway.stop();
+          }
+        } catch {
+          // ignore
+        }
         try {
           if (consoleServer && typeof consoleServer.stop === 'function') {
             await consoleServer.stop();
@@ -399,6 +507,21 @@ export function createPiExtension({
           // ignore
         }
       });
+    }
+
+    if (!isNestedOrDisabled() && typeof pi?.registerProvider === 'function') {
+      return ensureReady()
+        .then(async (svc) => {
+          if (disposed) return;
+          await syncPiDirectProvider(pi, svc);
+          if (!disposed && !offConfigChanged && typeof svc.onConfigChanged === 'function') {
+            offConfigChanged = svc.onConfigChanged(() => {
+              if (disposed) return;
+              void syncPiDirectProvider(pi, svc).catch(() => {});
+            });
+          }
+        })
+        .catch(() => {});
     }
   };
 }

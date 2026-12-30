@@ -75,7 +75,7 @@ function normalizeResetIso(raw) {
   return null;
 }
 
-function extractAgyUsagePayload(rawOutput) {
+export function extractAgyUsagePayload(rawOutput) {
   const text = String(rawOutput ?? '').trim();
   if (!text) return null;
   try {
@@ -549,6 +549,8 @@ export const DEFAULT_AGY_STALE_MAX_AGE_SEC = 900;
 export const DEFAULT_AGY_STALE_MIN_REMAINING_PERCENT = 20;
 const AGY_ERROR_RETRY_TTL_SEC = 15;
 
+const PERSISTENT_AGY_AUTH_ERROR_CODES = new Set(['not_signed_in', 'cli_missing']);
+
 export class AgyQuotaCache {
   constructor(fetcher, { initialSnapshot = null, onUpdate = null } = {}) {
     this.fetcher = fetcher;
@@ -644,11 +646,13 @@ export class AgyQuotaCache {
             fetchedAt: new Date(fetchedAtMs).toISOString(),
             fetchedAtMs,
             nextRetryAtMs: 0,
+            errorCode: '',
             error: res.error || '',
           };
           this._notifyUpdate(this.snapshot);
         } else if (
           this.snapshot?.ok &&
+          !PERSISTENT_AGY_AUTH_ERROR_CODES.has(String(res?.errorCode || '')) &&
           ((Array.isArray(this.snapshot.groups) && this.snapshot.groups.length > 0) ||
             this.snapshot.authMode === 'gemini_api_key' ||
             this.snapshot.authMode === 'adc')
@@ -662,6 +666,7 @@ export class AgyQuotaCache {
             cliCreditsEnabled: Boolean(this.snapshot.cliCreditsEnabled || toBooleanFlag(res?.cliCreditsEnabled)),
             overageEnabled: Boolean(this.snapshot.overageEnabled || toBooleanFlag(res?.overageEnabled)),
             credits: res?.credits ?? this.snapshot.credits ?? null,
+            errorCode: res?.errorCode || '',
             lastError: res?.error || 'agy usage failed',
             nextRetryAtMs: fetchedAtMs + retryDelayMs,
           };
@@ -676,6 +681,7 @@ export class AgyQuotaCache {
             fetchedAt: new Date(fetchedAtMs).toISOString(),
             fetchedAtMs,
             nextRetryAtMs: 0,
+            errorCode: res?.errorCode || '',
             error: res?.error || '',
           };
           this._notifyUpdate(this.snapshot);

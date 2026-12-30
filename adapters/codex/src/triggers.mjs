@@ -10,6 +10,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { sliceUtf16Safe } from '#core/redactor.mjs';
+import { normalizePathForCompare } from '#core/runners/base.mjs';
 import { buildStage1PromptBlock } from '#core/stage-prompts.mjs';
 import { buildScenarioPresetsIndexBlock } from '#core/scenario-presets.mjs';
 import {
@@ -78,6 +79,22 @@ export function buildSkillDescription(triggers, triggerMode = 'keywords') {
 }
 
 export function buildWorkflowSkillContent(config = {}, { driveUploadScript = '', createRuntimeScript = '' } = {}) {
+  const workflowEnabled = config?.routing?.workflowEnabled !== false;
+  if (!workflowEnabled) {
+    const pausedDesc = 'Model Scheduler multi-stage workflow is currently paused. Enable "Detail Planning & Implementation" in the console to resume.';
+    return [
+      '---',
+      'name: tri-model-workflow',
+      `description: ${JSON.stringify(pausedDesc)}`,
+      '---',
+      '',
+      '# Model Scheduler — Workflow Paused',
+      '',
+      'The multi-stage planning & implementation workflow is currently disabled in Model Scheduler settings.',
+      'Proceed normally without calling `run_detail_plan` or `run_code_implement`.',
+      '',
+    ].join('\n');
+  }
   const triggerMode = config?.triggerMode === 'global' ? 'global' : 'keywords';
   const phrases = getActiveTriggerPhrases(config?.triggers);
   const desc = buildSkillDescription(config?.triggers, triggerMode);
@@ -244,7 +261,8 @@ const skillSyncChains = new Map();
 export async function syncSkillTriggersIfWritable(pluginRoot, config = {}) {
   if (!pluginRoot) return { synced: false, reason: 'no_plugin_root' };
   const skillPath = join(pluginRoot, 'skills', 'tri-model-workflow', 'SKILL.md');
-  const prev = skillSyncChains.get(skillPath) || Promise.resolve();
+  const chainKey = normalizePathForCompare(skillPath);
+  const prev = skillSyncChains.get(chainKey) || Promise.resolve();
   const run = prev.catch(() => {}).then(async () => {
     const dirPath = dirname(skillPath);
     const content = buildWorkflowSkillContent(config, {
@@ -266,9 +284,9 @@ export async function syncSkillTriggersIfWritable(pluginRoot, config = {}) {
     }
   });
   const tail = run.catch(() => {});
-  skillSyncChains.set(skillPath, tail);
+  skillSyncChains.set(chainKey, tail);
   tail.then(() => {
-    if (skillSyncChains.get(skillPath) === tail) skillSyncChains.delete(skillPath);
+    if (skillSyncChains.get(chainKey) === tail) skillSyncChains.delete(chainKey);
   });
   return run;
 }

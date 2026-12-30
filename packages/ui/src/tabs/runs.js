@@ -807,7 +807,7 @@ export function createRunsTab(ctx) {
     const rawRetStr = byId('log-retention')?.value;
     const rawHours = rawRetStr === null || rawRetStr === undefined || String(rawRetStr).trim() === '' ? 72 : Number(rawRetStr);
     const retentionHours = Number.isFinite(rawHours) ? Math.max(1, Math.min(720, Math.round(rawHours))) : 72;
-    const dir = byId('log-dir')?.value.trim() || '';
+    const dir = (byId('log-dir')?.value.trim() || '').replace(/^"(.*)"$/u, '$1').trim();
     await runMutation(ev.currentTarget, async (epoch) => {
       const res = await callTool('app_save_logging', { enabled, level, retentionHours, dir });
       if (epoch !== uiState.stateEpoch) return;

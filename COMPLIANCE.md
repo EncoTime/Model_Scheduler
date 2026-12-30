@@ -6,16 +6,17 @@
 
 ```text
 packages/
-  core/        Shared domain engine (router, runners, store factory, host-service, loopback-console-server, quotas, CLI/Colab ops)
-  ui/          Shared 9-tab console controller, DOM scoping helper, layered base CSS, core 6-locale dicts
-  compliance/  Automated 6-platform boundary, style-rule, and locale parity validators
+  core/           Shared domain engine (router, runners, store factory, host-service, loopback-console-server, quotas, CLI/Colab ops)
+  direct-gateway/ Optional main-chat direct failover gateway (`#direct-gateway/*`, strictly isolated from core/ui/AGY; used by DSH/OpenCode/Codex/Pi/Hermes)
+  ui/             Shared 10-tab console controller (Quotas, Routing, Providers, Keys, CLIs, Colab, Triggers, Backup, Runs, Language), DOM scoping helper, layered base CSS, core 6-locale dicts
+  compliance/     Automated 6-platform boundary, style-rule, and locale parity validators
 adapters/
-  agy/         Google Antigravity MCP server, Hooks, Marketplace-aware updater, Orchestrator yield UI overlay
-  dsh/         DeepSeek Harness Cordis bundle, owner-only RPC, optional LlmAdapter, pnpm updater, DSH UI overlay
-  opencode/    OpenCode v2 plugin (`dist/{server,rpc,tui}.js`), Contract 1.22 GUI embed, loopback console wrapper
-  codex/       OpenAI Codex portable Agent Plugins package & local marketplace, stdio MCP server, lifecycle hooks
-  pi/          Pi Coding Agent extension package (`dist/extension.js`), loopback console wrapper, lifecycle hooks
-  hermes/      Hermes Agent plugin (`plugin.yaml` v2 + zero-dep Python `hermes_sdk` shell + Node NDJSON stdio bridge)
+  agy/            Google Antigravity MCP server, Hooks, Marketplace-aware updater, Orchestrator yield UI overlay
+  dsh/            DeepSeek Harness Cordis bundle, owner-only RPC, decoupled dual-switch LlmAdapter, pnpm updater, DSH UI overlay
+  opencode/       OpenCode v2 plugin (`dist/{server,rpc,tui}.js`), Contract 1.22 GUI embed, direct provider gateway, loopback console wrapper
+  codex/          OpenAI Codex portable Agent Plugins package & local marketplace, stdio MCP server, `/v1/responses` direct gateway & opt-in config sync, Codex quota card, lifecycle hooks
+  pi/             Pi Coding Agent extension package (`dist/extension.js`), direct provider gateway, loopback console wrapper, lifecycle hooks
+  hermes/         Hermes Agent plugin (`plugin.yaml` v2 + zero-dep Python `hermes_sdk` shell + Node NDJSON stdio bridge), direct gateway & opt-in config sync
 scripts/
   build.mjs                AGY single-file server & CSP-compliant UI bundler (+ --deploy / --pack)
   pack-all.mjs             Unified 6-platform packer and combined SHA256SUMS.txt generator
@@ -27,7 +28,7 @@ scripts/
 ## 2. Hard Isolation Rules
 
 ### AGY Compliance Redlines (`A1`–`A6`)
-- **A1**: No main-chat takeover or LLM adapter hijacking (`registerAdapter`, `workflowEnabled`, `routing.direct`, `llm-stream`, `llm-adapter`) inside `packages/core/`, `packages/ui/`, or `adapters/agy/`.
+- **A1**: No main-chat takeover or LLM adapter hijacking (`registerAdapter`, `workflowEnabled`, `directModelEnabled`, `routing.direct`, `DirectGatewayServer`, `direct-gateway`, `llm-stream`, `llm-adapter`) inside `packages/core/`, `packages/ui/`, or `adapters/agy/`.
 - **A2**: No undocumented host RPCs or self-restart hacks (`RefreshMcpServers`, `JetboxWriteState`, `DeletePlugin`, `InstallCustomization`, `pluginManager`, `hmr.reconcileProfile`).
 - **A3**: Preserve Antigravity native `Orchestrator` dual-mode auto-yield and `PreToolUse` hard guardrails in `adapters/agy/`.
 - **A4**: Preserve official Antigravity Marketplace managed/read-only detection and never overwrite `${PLUGIN_ROOT}` when Marketplace-managed or when `agy plugin list` fails to respond.

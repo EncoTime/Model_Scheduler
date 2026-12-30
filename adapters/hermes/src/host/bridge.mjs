@@ -10,15 +10,20 @@
  *   - Routes all diagnostic logs to stderr so stdout remains pure NDJSON.
  */
 
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, readlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { openLoopbackUrlInBrowser } from '#core/loopback-console-server.mjs';
 import { redactSecrets } from '#core/redactor.mjs';
-import { isSameEntryPath } from '#core/runners/base.mjs';
+import {
+  isSameEntryPath,
+  normalizePathForCompare,
+  realpathNativeSync,
+  resolveSafeHomedir,
+  stripWinExtendedPrefix,
+} from '#core/runners/base.mjs';
 import {
   detectUserOptOut,
   isProseDocPath,
@@ -114,18 +119,11 @@ function extractResultText(result) {
 function expandHome(rawPath) {
   const s = String(rawPath || '').trim();
   if (!s) return s;
-  if (s === '~') return homedir();
+  const home = resolveSafeHomedir();
+  if (s === '~') return home || s;
   if (s.startsWith('~/') || s.startsWith('~\\')) {
-    return join(homedir(), s.slice(2));
+    return home ? join(home, s.slice(2)) : s;
   }
-  return s;
-}
-
-function stripWinExtendedPrefix(p) {
-  const s = String(p || '');
-  if (process.platform !== 'win32') return s;
-  if (s.startsWith('\\\\?\\UNC\\')) return `\\\\${s.slice(8)}`;
-  if (s.startsWith('\\\\?\\')) return s.slice(4);
   return s;
 }
 
@@ -182,12 +180,19 @@ export function extractPatchTargets(args = {}) {
             newRem = mHunk[4] === undefined ? 1 : Number(mHunk[4]);
             continue;
           }
-          const mOld = /^---\s+(?:[ab]\/)?([^\t\r\n]+?)(?:\t.*)?$/u.exec(line);
+          const stripDiffPrefix = (p) => {
+            let s = String(p || '').trim();
+            if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+              s = s.slice(1, -1);
+            }
+            return s.replace(/^[ab][\\/]/u, '').trim();
+          };
+          const mOld = /^---\s+([^\t\r\n]+?)(?:\t.*)?$/u.exec(line);
           if (mOld && i + 1 < lines.length) {
-            const mNew = /^\+\+\+\s+(?:[ab]\/)?([^\t\r\n]+?)(?:\t.*)?$/u.exec(lines[i + 1]);
+            const mNew = /^\+\+\+\s+([^\t\r\n]+?)(?:\t.*)?$/u.exec(lines[i + 1]);
             if (mNew) {
-              const pOld = mOld[1].trim();
-              const pNew = mNew[1].trim();
+              const pOld = stripDiffPrefix(mOld[1]);
+              const pNew = stripDiffPrefix(mNew[1]);
               if (pOld && pOld !== '/dev/null' && pOld !== 'dev/null') targets.push(pOld);
               if (pNew && pNew !== '/dev/null' && pNew !== 'dev/null') targets.push(pNew);
               i += 1;
@@ -220,8 +225,36 @@ function splitSegments(rawPath) {
  * Returns `null` when symlink hops exceed MAX_SYMLINK_HOPS (caller must fail closed).
  */
 function safeRealpath(targetPath, baseDir = '') {
-  const expanded = expandHome(targetPath);
+  let expanded = stripWinExtendedPrefix(expandHome(targetPath));
   if (!expanded) return null;
+
+  const resolveBase = () => {
+    if (baseDir) return safeRealpath(baseDir, '');
+    const procCwd = stripWinExtendedPrefix(process.cwd());
+    try {
+      return realpathNativeSync(procCwd);
+    } catch (err) {
+      return err?.code === 'ENOENT' ? procCwd : null;
+    }
+  };
+  let physBase = null;
+  if (process.platform === 'win32') {
+    if (/^[\\/](?![\\/])/u.test(expanded)) {
+      physBase = resolveBase();
+      if (!physBase) return null;
+      const baseRoot = parse(physBase).root;
+      if (/^[A-Za-z]:[\\/]/u.test(baseRoot)) {
+        expanded = `${baseRoot.slice(0, 2)}${expanded}`;
+      }
+    } else if (/^[A-Za-z]:(?![\\/])/u.test(expanded)) {
+      physBase = resolveBase();
+      if (!physBase) return null;
+      const targetDrive = expanded[0].toLowerCase();
+      const baseDrive = /^[A-Za-z]:/u.test(physBase) ? physBase[0].toLowerCase() : '';
+      if (!baseDrive || targetDrive !== baseDrive) return null;
+      expanded = join(physBase, expanded.slice(2));
+    }
+  }
 
   let cur;
   let queue;
@@ -230,7 +263,7 @@ function safeRealpath(targetPath, baseDir = '') {
     cur = parsed.root || sep;
     queue = splitSegments(expanded.slice(cur.length));
   } else {
-    const physBase = baseDir ? safeRealpath(baseDir) : safeRealpath(process.cwd());
+    physBase = physBase || resolveBase();
     if (!physBase) return null;
     cur = physBase;
     queue = splitSegments(expanded);
@@ -248,9 +281,12 @@ function safeRealpath(targetPath, baseDir = '') {
     let lst = null;
     try {
       lst = lstatSync(next);
-    } catch {
-      cur = next;
-      continue;
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        cur = next;
+        continue;
+      }
+      return null;
     }
     if (lst.isSymbolicLink()) {
       hops += 1;
@@ -259,9 +295,15 @@ function safeRealpath(targetPath, baseDir = '') {
       }
       let linkTarget;
       try {
-        linkTarget = readlinkSync(next);
+        linkTarget = stripWinExtendedPrefix(readlinkSync(next));
       } catch {
         return null;
+      }
+      if (process.platform === 'win32' && /^[\\/](?![\\/])/u.test(linkTarget)) {
+        const curRoot = parse(cur).root;
+        if (/^[A-Za-z]:[\\/]/u.test(curRoot)) {
+          linkTarget = `${curRoot.slice(0, 2)}${linkTarget}`;
+        }
       }
       if (isAbsolute(linkTarget)) {
         const parsedLink = parse(linkTarget);
@@ -276,17 +318,15 @@ function safeRealpath(targetPath, baseDir = '') {
   }
 
   try {
-    return realpathSync(cur);
-  } catch {
-    return cur;
+    return realpathNativeSync(cur);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return cur;
+    return null;
   }
 }
 
 function normalizeForCompare(p) {
-  const stripped = stripWinExtendedPrefix(p);
-  return process.platform === 'darwin' || process.platform === 'win32'
-    ? stripped.toLowerCase()
-    : stripped;
+  return normalizePathForCompare(p);
 }
 
 function isInsidePhysicalWorkspace(physTarget, physCwd) {
@@ -341,7 +381,7 @@ export function createHermesBridgeHandler({
       // Ephemeral state when host omitted sessionId — prevents cross-session bleed.
       return { optedOut: false, implementedThisTurn: false };
     }
-    const key = `${dataDir}::${sid}`;
+    const key = `${normalizePathForCompare(dataDir)}::${sid}`;
     let st = sessions.get(key);
     if (st) {
       // Refresh LRU order.
@@ -360,17 +400,18 @@ export function createHermesBridgeHandler({
 
   const getProfileEntry = async (rawDataDir = '') => {
     const { canonicalDataDir } = resolveHostDataSurface(String(rawDataDir || ''), { env });
-    let entry = profiles.get(canonicalDataDir);
+    const mapKey = normalizePathForCompare(canonicalDataDir);
+    let entry = profiles.get(mapKey);
     if (!entry) {
       const service = serviceFactory
         ? serviceFactory({ dataDir: canonicalDataDir, env, fetchImpl })
         : new ModelSchedulerHermesService({ dataDir: canonicalDataDir, env, fetchImpl });
       const initPromise = Promise.resolve(service.init()).catch((err) => {
-        profiles.delete(canonicalDataDir);
+        profiles.delete(mapKey);
         throw err;
       });
-      entry = { dataDir: canonicalDataDir, service, initPromise, consoleServer: null };
-      profiles.set(canonicalDataDir, entry);
+      entry = { dataDir: canonicalDataDir, mapKey, service, initPromise, consoleServer: null };
+      profiles.set(mapKey, entry);
     }
     await entry.initPromise;
     return entry;
@@ -378,11 +419,12 @@ export function createHermesBridgeHandler({
 
   const disposeProfile = async (rawDataDir = '') => {
     const { canonicalDataDir } = resolveHostDataSurface(String(rawDataDir || ''), { env });
-    const entry = profiles.get(canonicalDataDir);
+    const mapKey = normalizePathForCompare(canonicalDataDir);
+    const entry = profiles.get(mapKey);
     if (!entry) return;
-    profiles.delete(canonicalDataDir);
+    profiles.delete(mapKey);
     for (const key of [...sessions.keys()]) {
-      if (key.startsWith(`${canonicalDataDir}::`)) {
+      if (key.startsWith(`${mapKey}::`)) {
         sessions.delete(key);
       }
     }
@@ -536,6 +578,7 @@ export function createHermesBridgeHandler({
         if (isNestedOrDisabled()) return { context: null };
         const { dataDir, service } = await getProfileEntry(rawDataDir);
         await service.reloadAndSync();
+        if (service.store.config?.routing?.workflowEnabled === false) return { context: null };
         const st = getSessionState(dataDir, params.sessionId);
         st.implementedThisTurn = false;
         const userText = extractUserMessageText(params.userMessage);
@@ -559,6 +602,7 @@ export function createHermesBridgeHandler({
 
         const { dataDir, service } = await getProfileEntry(rawDataDir);
         await service.reloadAndSync();
+        if (service.store.config?.routing?.workflowEnabled === false) return { block: null };
         const st = getSessionState(dataDir, params.sessionId);
         if (st.optedOut || st.implementedThisTurn) return { block: null };
         if (service.store.config?.triggerMode !== 'global') return { block: null };

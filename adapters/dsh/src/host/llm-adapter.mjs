@@ -1,6 +1,7 @@
 /**
  * Native DeepSeek Harness `LlmAdapter` for Model Scheduler (DeepSeek Harness adapter).
- * Active whenever "Detail Planning & Implementation" (`config.routing.workflowEnabled`) is `false`:
+ * Active whenever Direct Main-Chat Model Integration (`config.routing.directModelEnabled`,
+ * or legacy `config.routing.workflowEnabled === false`) is enabled:
  *   - Surfaces `auto` ("Auto Failover") and all configured third-party models in DSH's composer dropdown.
  *   - Rotates healthy API keys per provider and automatically fails over across models/providers
  *     on 429 / 401 / 403 / 5xx / quota exhaustion / network errors before any output chunk is emitted.
@@ -8,6 +9,7 @@
  */
 
 import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
+import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
 import { getDshAttributionHeaders, streamWireProvider } from '#dsh/llm-stream.mjs';
 import {
   getAlternatePackyEndpoint,
@@ -691,6 +693,7 @@ export function createModelSchedulerLlmAdapter(
                 status: err?.status ?? null,
                 headers: retryAfterHeaders,
                 message: err?.message || String(err),
+                timedOut: err?.code === 'TIMEOUT',
                 secrets,
               },
               failover,
@@ -720,18 +723,18 @@ export function createModelSchedulerLlmAdapter(
           attemptErrors.push(
             `${candidate.label}/${candidate.model}: ${safeShortMessage(keyFailed.err?.message || 'failed', secrets, 120)}`,
           );
+          if (keyFailed.failure.providerOutage) {
+            service.store.setProviderCooldown(cdKey, {
+              status: keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
+              resetAt: keyFailed.failure.resetAt,
+              cooldownMs: keyFailed.failure.cooldownMs,
+              reason: keyFailed.failure.summary,
+            });
+            break;
+          }
           if (keyFailed.failure.kind === FAILURE_KINDS.RATE_LIMITED || keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED) {
             rateOrQuotaFailures++;
             lastRateOrQuotaFailure = keyFailed.failure;
-            if (keyFailed.failure.providerOutage) {
-              service.store.setProviderCooldown(cdKey, {
-                status: keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED ? 'exhausted' : 'cooldown',
-                resetAt: keyFailed.failure.resetAt,
-                cooldownMs: keyFailed.failure.cooldownMs,
-                reason: keyFailed.failure.summary,
-              });
-              break;
-            }
           } else if (keyFailed.failure.kind === FAILURE_KINDS.CLIENT_ERROR) {
             // Bad request payload won't succeed by rotating keys on the same model/provider
             break;
@@ -818,7 +821,7 @@ export function registerSchedulerLlmAdapter(ctx, service, adapterOpts = {}) {
     let handle = null;
     let active = false;
 
-    const initialWantActive = service.store.config?.routing?.workflowEnabled === false;
+    const initialWantActive = isDirectModelActive(service.store.config);
     try {
       // Register eagerly during fiber activation so Cordis binds the effect synchronously
       // and later toggles only swap routes via `handle.replace(...)`.
@@ -843,7 +846,7 @@ export function registerSchedulerLlmAdapter(ctx, service, adapterOpts = {}) {
     }
 
     const sync = () => {
-      const wantActive = service.store.config?.routing?.workflowEnabled === false;
+      const wantActive = isDirectModelActive(service.store.config);
       try {
         if (wantActive) {
           if (!handle) {

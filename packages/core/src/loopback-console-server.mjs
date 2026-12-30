@@ -43,7 +43,10 @@ export function openLoopbackUrlInBrowser(url) {
     if (process.platform === 'darwin') {
       child = spawn('open', [safe], { detached: true, stdio: 'ignore' });
     } else if (process.platform === 'win32') {
-      child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', safe], {
+      const sysRoot = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+      const rundll32 = join(sysRoot, 'System32', 'rundll32.exe');
+      const bin = existsSync(rundll32) ? rundll32 : 'rundll32.exe';
+      child = spawn(bin, ['url.dll,FileProtocolHandler', safe], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,

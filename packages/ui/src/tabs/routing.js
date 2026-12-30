@@ -25,6 +25,16 @@ import {
   parseScenarioPresetsImportJson,
   validateStrictScenarioPresetInput,
 } from '#core/shared/scenario-presets-format.mjs';
+import {
+  applyVisibleProviderQuotaOrder,
+  applyVisibleQuotaCardOrder,
+  resolveProviderQuotaOrder,
+  resolveQuotaCardOrder,
+} from '#core/shared/quota-card-order.mjs';
+import {
+  PROVIDER_QUOTA_LAYOUT_RULES,
+  computeProviderQuotaLayout,
+} from '#core/shared/provider-quota-layout.mjs';
 
 export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {}, routingContext = null) {
   const cur = normalizeStagePrompts(currentStagePrompts);
@@ -606,6 +616,7 @@ export function createRoutingTab(ctx) {
     runnerDisplayName,
     selectCopyShortcutToast,
     setActivePointerDragCleanup,
+    setProviderQuotaLayoutCleanup,
     showToast,
     syncActiveRunsAfterLockError,
     syncHeaderHealth,
@@ -614,7 +625,65 @@ export function createRoutingTab(ctx) {
     uiState,
   } = ctx;
 
-  function renderRoutingTab() {
+  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null, toastVars = null) => {
+    if (uiState.routingSaving) return false;
+    const startTab = uiState.tab;
+    uiState.routingSaving = true;
+    const epoch = bumpStateEpoch();
+    uiState.pendingToolResult = null;
+    uiState.pendingRenderAfterEdit = false;
+    uiState.inFlightMutations++;
+    if (triggerBtn) triggerBtn.disabled = true;
+    const lockedSelects = [...panelRoot.querySelectorAll('[data-stage-mode], [data-stage-concurrency]')];
+    lockedSelects.forEach((s) => {
+      s.disabled = true;
+    });
+    try {
+      const args = payload && (payload.routing || payload.failover) ? payload : { routing: payload };
+      const res = await callTool('app_save_routing', args);
+      if (epoch !== uiState.stateEpoch) return false;
+      uiState.pendingToolResult = null;
+      uiState.data.config = res.config;
+      if (typeof extensions !== 'undefined') extensions?.syncExtraStateFromPayload?.(res, uiState);
+      if (args.routing) uiState.editingSlot = null;
+      uiState.routingSaving = false;
+      showToast(toastVars ? tr(toastKey, toastVars) : tr(toastKey));
+      renderAfterMutation(startTab, { preserveView: false });
+      return true;
+    } catch (e) {
+      if (epoch !== uiState.stateEpoch) return false;
+      showToast(e?.message || tr('actionFailed'));
+      if (isConfigLockedError(e)) await syncActiveRunsAfterLockError(e);
+      return false;
+    } finally {
+      uiState.inFlightMutations = Math.max(0, uiState.inFlightMutations - 1);
+      uiState.routingSaving = false;
+      const lockedByRun = isConfigLockedByActiveRun();
+      if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = lockedByRun;
+      panelRoot
+        .querySelectorAll('[data-stage-mode], [data-stage-concurrency], [data-stage-prompt-toggle], [data-scenario-toggle]')
+        .forEach((s) => {
+          s.disabled = lockedByRun;
+        });
+      if (typeof byId === 'function') {
+        for (const id of ['toggle-workflow-enabled', 'toggle-direct-model-enabled', 'btn-save-stage-prompts']) {
+          const el = byId(id);
+          if (el) el.disabled = lockedByRun;
+        }
+      }
+      if (
+        uiState.inFlightMutations === 0 &&
+        (uiState.pendingRenderAfterEdit || uiState.pendingToolResult) &&
+        !uiState.dragging &&
+        !uiState.editingSlot &&
+        !isEditingFormInput()
+      ) {
+        flushDeferredEditUpdates();
+      }
+    }
+  };
+
+  function renderQuotasTab() {
     const { config, agyQuota, clis } = uiState.data;
     const configLocked = isConfigLockedByActiveRun();
     const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
@@ -689,6 +758,535 @@ export function createRoutingTab(ctx) {
         .join('')}</div>`;
     }
 
+    const quotaTime = formatQueryTime(agyQuota?.fetchedAt);
+
+    const rawPaygProviders = Object.values(config.providers || {}).filter((p) => p && p.kind === 'payg' && p.enabled);
+    const paygProviders = resolveProviderQuotaOrder(config.routing?.providerQuotaOrder, rawPaygProviders);
+    const providerQuotas = uiState.data.providerQuotas || {};
+    let providerQuotaCard = '';
+    if (paygProviders.length > 0) {
+      const canReorderProviders = paygProviders.length > 1;
+      const providerDragHint = tr('providerQuotaDragHint');
+      const activePqFilter = uiState.providerQuotaFilter === 'attention' ? 'attention' : 'all';
+      const activePqSearch = String(uiState.providerQuotaSearch || '').trim().toLowerCase();
+      const hasActivePqFilter = activePqFilter === 'attention' || activePqSearch.length > 0;
+      const renderProviderQuotaHandle = (p, idx) => {
+        if (!canReorderProviders) return '';
+        const handleLabel = `${p.name} · ${providerDragHint}`;
+        return `<button type="button" class="drag-handle provider-quota-drag-handle" data-provider-quota-drag-idx="${idx}" data-provider-quota-drag-id="${esc(p.id)}" title="${esc(providerDragHint)}" aria-label="${esc(handleLabel)}"${configLocked ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>`;
+      };
+      const isProviderQuotaAttention = (q, keyList) => {
+        if (keyList.length === 0) return true;
+        if (q && (!q.ok || !q.summary) && q.errorCode !== 'unsupported') return true;
+        if (
+          q?.ok &&
+          q?.summary &&
+          typeof q.summary.remainingPercent === 'number' &&
+          Number.isFinite(q.summary.remainingPercent) &&
+          clampPct(q.summary.remainingPercent) <= Math.max(reservePct, 25)
+        ) {
+          return true;
+        }
+        return false;
+      };
+      const buildPqSearchText = (p, keyList) => {
+        const parts = [p.name || '', p.id || '', p.baseUrl || p.defaultBaseUrl || ''];
+        for (const k of keyList) {
+          if (k.groupSource === 'inferred') continue;
+          const kGroups =
+            Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
+              ? k.tokenGroups
+              : k.tokenGroup
+                ? [k.tokenGroup]
+                : [];
+          for (const rawG of kGroups) {
+            const g = String(rawG || '').trim().toLowerCase();
+            if (g) parts.push(g);
+          }
+        }
+        return parts.join(' ').toLowerCase();
+      };
+      let attentionCount = 0;
+      let visibleCount = 0;
+      const pqBoxes = paygProviders
+        .map((p, idx) => {
+          const q = Object.hasOwn(providerQuotas, p.id) ? providerQuotas[p.id] : null;
+          const keyList =
+            uiState.data.keys && Object.hasOwn(uiState.data.keys, p.id) && Array.isArray(uiState.data.keys[p.id])
+              ? uiState.data.keys[p.id].filter((k) => k && typeof k === 'object')
+              : [];
+          const isAttention = isProviderQuotaAttention(q, keyList);
+          if (isAttention) attentionCount++;
+          const searchText = buildPqSearchText(p, keyList);
+          const isHiddenByFilter =
+            (activePqFilter === 'attention' && !isAttention) ||
+            (activePqSearch.length > 0 && !searchText.includes(activePqSearch));
+          if (!isHiddenByFilter) visibleCount++;
+          const itemAttrs = `class="quota-box provider-quota-item" data-provider-quota-id="${esc(p.id)}" data-provider-quota-idx="${idx}" data-pq-attention="${isAttention ? '1' : '0'}" data-pq-search-text="${esc(searchText)}"${isHiddenByFilter ? ' hidden' : ''}`;
+          if (keyList.length === 0) {
+            const noKeyLabel = tr('noKeyConfigured');
+            return `
+              <div ${itemAttrs}>
+                <div class="provider-quota-head">
+                  ${renderProviderQuotaHandle(p, idx)}
+                  <strong class="provider-quota-name" title="${esc(p.name)}">${esc(p.name)}</strong>
+                  <span class="badge badge-warn provider-quota-badge" title="${esc(noKeyLabel)}">${esc(noKeyLabel)}</span>
+                </div>
+                <div class="muted provider-quota-sub"><button type="button" class="tab-footer-link" data-goto-tab="keys" data-goto-key-pool="${esc(p.id)}">${esc(tr('gotoKeys'))}</button></div>
+              </div>`;
+          }
+          if (!q) {
+            const statusText = uiState.providerQuotaLoading ? tr('queryingBalance') : tr('keyUnknown');
+            const subNotQueried = tr('balanceNotQueried');
+            return `
+              <div ${itemAttrs}>
+                <div class="provider-quota-head">
+                  ${renderProviderQuotaHandle(p, idx)}
+                  <strong class="provider-quota-name" title="${esc(p.name)}">${esc(p.name)}</strong>
+                  <span class="badge badge-muted provider-quota-badge" title="${esc(statusText)}">${esc(statusText)}</span>
+                </div>
+                <div class="muted provider-quota-sub" title="${esc(subNotQueried)}">${esc(subNotQueried)}</div>
+              </div>`;
+          }
+          if (!q.ok || !q.summary) {
+            const reason =
+              q.errorCode === 'needs_system_token'
+                ? tr('balanceNeedsSystemToken')
+                : q.errorCode === 'unsupported'
+                  ? tr('balanceUnsupported')
+                  : q.errorCode === 'auth_failed'
+                    ? tr('balanceAuthFailed')
+                    : translateServerMessage(uiState.lang, q.error) || tr('balanceQueryFailed');
+            const badgeCls = q.errorCode === 'unsupported' ? 'badge-muted' : 'badge-warn';
+            const fallbackUrl = p.baseUrl || p.defaultBaseUrl || '';
+            return `
+              <div ${itemAttrs}>
+                <div class="provider-quota-head">
+                  ${renderProviderQuotaHandle(p, idx)}
+                  <strong class="provider-quota-name" title="${esc(p.name)}">${esc(p.name)}</strong>
+                  <span class="badge ${badgeCls} provider-quota-badge" title="${esc(reason)}">${esc(reason)}</span>
+                </div>
+                <div class="muted mono provider-quota-sub"${q.errorCode !== 'needs_system_token' && fallbackUrl ? ` title="${esc(fallbackUrl)}"` : ''}>
+                  ${
+                    q.errorCode === 'needs_system_token'
+                      ? `<button type="button" class="tab-footer-link" data-goto-provider="${esc(p.id)}">${esc(tr('packyBalanceAuthTitle'))}</button>`
+                      : esc(fallbackUrl)
+                  }
+                </div>
+              </div>`;
+          }
+          const s = q.summary;
+          const hasNum = (v) => typeof v === 'number' && Number.isFinite(v);
+          const badgeText = s.unlimited
+            ? tr('balanceUnlimited')
+            : hasNum(s.remaining)
+              ? formatMoney(s.remaining, s.currency)
+              : hasNum(s.used)
+                ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
+                : tr('ready');
+          const pct = hasNum(s.remainingPercent) ? clampPct(s.remainingPercent) : null;
+          const barCls = pct !== null ? (pct <= reservePct ? 'low' : pct <= 25 ? 'warn' : '') : '';
+          const badgeCls = pct !== null && pct <= reservePct ? 'badge-err' : pct !== null && pct <= 25 ? 'badge-warn' : 'badge-ok';
+          const subText =
+            hasNum(s.used) && hasNum(s.total)
+              ? tr('balanceUsedOfTotal', { used: formatMoney(s.used, s.currency), total: formatMoney(s.total, s.currency) })
+              : hasNum(s.used)
+                ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
+                : hasNum(s.remaining)
+                  ? tr('balanceRemaining', { val: formatMoney(s.remaining, s.currency) })
+                  : '';
+          const isUniPacky = isUnifiedPackyProviderUi(p);
+          const groupCountsHtml = (() => {
+            if (!isUniPacky) return '';
+            const map = new Map();
+            for (const k of keyList) {
+              if (k.groupSource === 'inferred') continue;
+              const kGroups =
+                Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
+                  ? k.tokenGroups
+                  : k.tokenGroup
+                    ? [k.tokenGroup]
+                    : [];
+              for (const rawG of kGroups) {
+                const g = String(rawG || '').trim().toLowerCase();
+                if (!g) continue;
+                const entry = map.get(g) || { total: 0, healthy: 0 };
+                entry.total++;
+                if (k.enabled !== false && k.status !== 'invalid' && k.status !== 'exhausted') entry.healthy++;
+                map.set(g, entry);
+              }
+            }
+            if (map.size === 0) return '';
+            const entries = [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
+            const maxVisible = PROVIDER_QUOTA_LAYOUT_RULES.compactMaxVisibleTags;
+            const badgeMarkup = entries
+              .map(([g, c], gIdx) => {
+                const extraCls = gIdx >= maxVisible ? ' packy-group-extra' : '';
+                const label = `${g} · ${c.healthy}/${c.total}`;
+                return `<span class="badge badge-muted${extraCls}" title="${esc(label)}">${esc(label)}</span>`;
+              })
+              .join('');
+            let moreMarkup = '';
+            if (entries.length > maxVisible) {
+              const extraCount = entries.length - maxVisible;
+              const safeId = String(p.id || 'packy').replace(/[^A-Za-z0-9_-]/gu, '-');
+              const popId = domId(`tip-pq-groups-${safeId}`);
+              const allLabels = entries.map(([g, c]) => `${g} · ${c.healthy}/${c.total}`).join(' / ');
+              const popTitle = tr('providerQuotaMoreGroupsTitle', { name: p.name });
+              const popBadges = entries
+                .map(([g, c]) => `<span class="badge badge-muted">${esc(`${g} · ${c.healthy}/${c.total}`)}</span>`)
+                .join('');
+              moreMarkup = `<span class="packy-group-more-wrap">
+                <button
+                  type="button"
+                  class="badge badge-muted packy-group-more-btn"
+                  popovertarget="${esc(popId)}"
+                  data-info-tip-trigger="${esc(popId)}"
+                  aria-label="${esc(popTitle)}"
+                  aria-expanded="false"
+                  aria-controls="${esc(popId)}"
+                  title="${esc(allLabels)}"
+                >+${extraCount}</button>
+                <div
+                  id="${esc(popId)}"
+                  class="info-tip-popover packy-groups-popover"
+                  popover="auto"
+                  role="note"
+                  data-info-tip-popover="${esc(popId)}"
+                >
+                  <div class="info-tip-popover-head">
+                    <strong class="info-tip-popover-title">${esc(popTitle)}</strong>
+                    <button
+                      type="button"
+                      class="info-tip-close"
+                      popovertarget="${esc(popId)}"
+                      popovertargetaction="hide"
+                      data-info-tip-close="${esc(popId)}"
+                      aria-label="${esc(tr('infoTipClose'))}"
+                    >×</button>
+                  </div>
+                  <div class="info-tip-popover-body packy-groups-popover-list">${popBadges}</div>
+                </div>
+              </span>`;
+            }
+            return `<div class="packy-quota-groups">${badgeMarkup}${moreMarkup}</div>`;
+          })();
+          return `
+            <div ${itemAttrs}>
+              <div class="provider-quota-head">
+                ${renderProviderQuotaHandle(p, idx)}
+                <strong class="provider-quota-name" title="${esc(p.name)}">${esc(p.name)}</strong>
+                <span class="badge ${badgeCls} provider-quota-badge" title="${esc(badgeText)}">${esc(badgeText)}</span>
+              </div>
+              ${pct !== null ? `<div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
+              ${subText ? `<div class="muted provider-quota-sub" title="${esc(subText)}">${esc(subText)}</div>` : ''}
+              ${groupCountsHtml}
+            </div>`;
+        })
+        .join('');
+
+      const latestPqMs = paygProviders.reduce((acc, p) => {
+        const rec = Object.hasOwn(providerQuotas, p.id) ? providerQuotas[p.id] : null;
+        if (!rec || rec.errorCode === 'no_key' || !rec.checkedAt) return acc;
+        const tMs = Date.parse(rec.checkedAt);
+        return Number.isFinite(tMs) && tMs > acc ? tMs : acc;
+      }, 0);
+      const pqTime = latestPqMs > 0 ? formatQueryTime(latestPqMs) : '';
+
+      providerQuotaCard = `
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('providerQuotasTitle'))}</h2>
+              ${renderInfoTip({ id: 'provider-quotas-layout', title: tr('providerQuotasTitle'), text: tr('providerQuotasLayoutHint'), icon: 'question' })}
+              <span class="badge badge-muted">${paygProviders.length}</span>
+              ${pqTime ? `<span class="muted">${esc(pqTime)}</span>` : ''}
+            </div>
+            ${renderRefreshButtonMarkup({ id: 'btn-refresh-provider-quotas', key: 'providers' })}
+          </div>
+          <div class="provider-quota-toolbar" data-provider-quota-toolbar="1" role="region" aria-label="${esc(tr('providerQuotaFilterLabel'))}"${hasActivePqFilter ? '' : ' hidden'}>
+            <div class="provider-quota-filter-group">
+              <button type="button" class="provider-quota-filter-btn${activePqFilter === 'all' ? ' is-active' : ''}" data-pq-filter="all" aria-pressed="${activePqFilter === 'all' ? 'true' : 'false'}">
+                <span>${esc(tr('providerQuotaFilterAll'))}</span>
+                <span class="provider-quota-filter-count">${paygProviders.length}</span>
+              </button>
+              <button type="button" class="provider-quota-filter-btn${activePqFilter === 'attention' ? ' is-active' : ''}" data-pq-filter="attention" aria-pressed="${activePqFilter === 'attention' ? 'true' : 'false'}">
+                <span>${esc(tr('providerQuotaFilterAttention'))}</span>
+                <span class="provider-quota-filter-count">${attentionCount}</span>
+              </button>
+            </div>
+            <div class="provider-quota-search-wrap">
+              <input
+                type="search"
+                class="provider-quota-search"
+                data-pq-search="1"
+                value="${esc(uiState.providerQuotaSearch || '')}"
+                placeholder="${esc(tr('providerQuotaSearchPlaceholder'))}"
+                aria-label="${esc(tr('providerQuotaSearchPlaceholder'))}"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" class="provider-quota-search-clear" data-pq-search-clear="1" aria-label="${esc(tr('clear'))}"${activePqSearch ? '' : ' hidden'}>×</button>
+            </div>
+          </div>
+          <div class="provider-quota-grid-wrap" data-provider-quota-wrap="1">
+            <div class="provider-quota-grid" data-provider-quota-grid="1" data-scroll-id="provider-quota-grid">${pqBoxes}</div>
+            <div class="muted provider-quota-empty" data-pq-empty="1"${visibleCount > 0 ? ' hidden' : ''}>${esc(tr('providerQuotaNoMatches'))}</div>
+          </div>
+        </section>`;
+    }
+
+    const opencodeProviders = Object.values(config.providers || {}).filter((p) => p && p.cli === 'opencode' && p.enabled);
+    const opencodeQuota = uiState.data.opencodeQuota || null;
+    let opencodeQuotaCard = '';
+    const ocKeys =
+      opencodeProviders.length > 0
+        ? opencodeProviders.flatMap((p) =>
+            uiState.data.keys && Object.hasOwn(uiState.data.keys, p.id) && Array.isArray(uiState.data.keys[p.id])
+              ? uiState.data.keys[p.id].filter((k) => k && typeof k === 'object')
+              : [],
+          )
+        : [];
+    if (opencodeProviders.length > 0 && ocKeys.length > 0) {
+      const ocTime = formatQueryTime(opencodeQuota?.fetchedAt);
+      let ocBody = '';
+      if (uiState.opencodeQuotaLoading && !opencodeQuota) {
+        ocBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
+      } else if (!opencodeQuota) {
+        ocBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
+      } else if (!opencodeQuota.ok) {
+        const errMsg =
+          opencodeQuota.errorCode === 'no_subscription'
+            ? tr('opencodeQuotaNoSub')
+            : opencodeQuota.errorCode === 'auth_failed'
+              ? tr('balanceAuthFailed')
+              : translateServerMessage(uiState.lang, opencodeQuota.error) || tr('balanceQueryFailed');
+        ocBody = `<div class="notice warn"><span>${esc(errMsg)}</span></div>`;
+      } else {
+        const winLabel = (id) =>
+          id === 'rolling' ? tr('opencodeWinRolling') : id === 'weekly' ? tr('opencodeWinWeekly') : tr('opencodeWinMonthly');
+        const winBoxes = (Array.isArray(opencodeQuota.windows) ? opencodeQuota.windows : [])
+          .filter((w) => w && typeof w === 'object')
+          .map((w) => {
+            const pct = clampPct(w.remainingPercent);
+            const barCls = pct <= reservePct ? 'low' : pct <= 25 ? 'warn' : '';
+            const badgeCls = pct <= reservePct ? 'badge-err' : pct <= 25 ? 'badge-warn' : 'badge-ok';
+            const resetStr = formatResetCountdownI18n(uiState.lang, w.resetsAt);
+            const statusPart =
+              w.status === 'rate-limited'
+                ? tr('opencodeRateLimited')
+                : resetStr || (pct >= 100 ? tr('quotaFull') : '');
+            return `
+              <div class="quota-box">
+                <div class="card-header">
+                  <strong>${esc(winLabel(w.id))}</strong>
+                  <span class="badge ${badgeCls}">${pct}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>
+                <div class="muted">${esc(statusPart)}</div>
+              </div>`;
+          })
+          .join('');
+        ocBody = `<div class="quota-grid">${winBoxes}</div>`;
+      }
+
+      opencodeQuotaCard = `
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('opencodeQuotaTitle'))}</h2>
+              ${ocTime ? `<span class="muted">${esc(ocTime)}</span>` : ''}
+            </div>
+            ${renderRefreshButtonMarkup({ id: 'btn-refresh-opencode-quota', key: 'opencode', unavailable: ocKeys.length === 0 })}
+          </div>
+          ${ocBody}
+        </section>`;
+    }
+
+    const colabMonitorCfg = config.colabMonitor || { enabled: false, authMode: 'oauth2', lowBalanceThreshold: 0 };
+    const colabQuota = uiState.data.colabQuota || null;
+    let colabQuotaCard = '';
+    if (colabMonitorCfg.enabled) {
+      const colabInstalled = Boolean(clis?.colab?.installed);
+      const colabTime = formatQueryTime(colabQuota?.fetchedAt);
+      const authMode = colabMonitorCfg.authMode === 'adc' ? 'adc' : 'oauth2';
+      const lowBalThreshold = Number(colabMonitorCfg.lowBalanceThreshold) || 0;
+      const isLowBal = Boolean(
+        colabQuota?.ok &&
+          typeof colabQuota.balance === 'number' &&
+          lowBalThreshold > 0 &&
+          colabQuota.balance <= lowBalThreshold,
+      );
+      const loginCmd =
+        authMode === 'adc'
+          ? 'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory"'
+          : (() => {
+              const rawPath = String(clis?.colab?.displayPath || clis?.colab?.executable || '').trim();
+              if (!rawPath || clis?.colab?.inPath !== false) return 'colab usage';
+              if (/^(?:[a-zA-Z]:[\\/]|\\\\)/u.test(rawPath)) return `& '${rawPath.replace(/'/gu, "''")}' usage`;
+              return /^[A-Za-z0-9_./-]+$/u.test(rawPath) ? `${rawPath} usage` : `'${rawPath.replace(/'/gu, "'\\''")}' usage`;
+            })();
+      let colabBody = '';
+      if (!colabInstalled) {
+        colabBody = `
+          <div class="notice">
+            <span>${esc(tr('colabCliMissing'))}</span>
+            <button type="button" class="btn btn-sm" data-goto-tab="clis">${esc(tr('gotoInstall'))}</button>
+          </div>`;
+      } else if (uiState.colabQuotaLoading && !colabQuota) {
+        colabBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
+      } else if (!colabQuota) {
+        colabBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
+      } else if (!colabQuota.ok) {
+        if (colabQuota.errorCode === 'not_logged_in') {
+          colabBody = `
+            <div class="notice warn notice-stack">
+              <span>${esc(tr('colabNotLoggedIn'))}</span>
+              <div class="cmd-row">
+                <code class="mono cmd-code">${esc(loginCmd)}</code>
+                <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(loginCmd)}" data-colab-login-cmd="1">${esc(tr('copyCommand'))}</button>
+              </div>
+            </div>`;
+        } else {
+          const errMsg =
+            colabQuota.errorCode === 'auth_failed'
+              ? tr('colabAuthFailed')
+              : colabQuota.errorCode === 'keyring_error'
+                ? tr('colabKeyringError')
+                : translateServerMessage(uiState.lang, colabQuota.error) || tr('balanceQueryFailed');
+          colabBody = `<div class="notice warn"><span>${esc(errMsg)}</span></div>`;
+        }
+      } else {
+        const bal = typeof colabQuota.balance === 'number' && Number.isFinite(colabQuota.balance) ? colabQuota.balance : 0;
+        const rate = typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly) ? colabQuota.rateHourly : 0;
+        const count =
+          typeof colabQuota.assignmentsCount === 'number' && Number.isInteger(colabQuota.assignmentsCount)
+            ? colabQuota.assignmentsCount
+            : 0;
+        const estHrs =
+          typeof colabQuota.estimatedHoursRemaining === 'number' && Number.isFinite(colabQuota.estimatedHoursRemaining)
+            ? colabQuota.estimatedHoursRemaining
+            : null;
+        const balBadgeCls = bal <= 0 ? 'badge-err' : isLowBal ? 'badge-warn' : 'badge-ok';
+        const activeBadgeCls = count > 0 ? 'badge-info' : 'badge-muted';
+        const rateSub = estHrs !== null ? tr('colabEstHours', { hours: estHrs.toFixed(1) }) : tr('colabNoConsumption');
+        colabBody = `
+          <div class="quota-grid">
+            <div class="quota-box">
+              <div class="card-header">
+                <strong>${esc(tr('colabMetricBalance'))}</strong>
+                <span class="badge ${balBadgeCls}">${esc(bal.toFixed(2))} CU</span>
+              </div>
+            </div>
+            <div class="quota-box">
+              <div class="card-header">
+                <strong>${esc(tr('colabMetricRate'))}</strong>
+                <span class="badge badge-muted">${esc(rate.toFixed(2))} CU/hr</span>
+              </div>
+              <div class="muted">${esc(rateSub)}</div>
+            </div>
+            <div class="quota-box">
+              <div class="card-header">
+                <strong>${esc(tr('colabMetricActive'))}</strong>
+                <span class="badge ${activeBadgeCls}">${esc(String(count))}</span>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      colabQuotaCard = `
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(tr('colabQuotaTitle'))}</h2>
+              ${isLowBal ? `<span class="badge badge-warn">${esc(tr('colabLowBalanceBadge'))}</span>` : ''}
+              ${colabTime ? `<span class="muted">${esc(colabTime)}</span>` : ''}
+            </div>
+            <div class="slot-actions">
+              <button type="button" class="btn btn-sm" data-goto-tab="colab">${esc(tr('colabManageRuntimes'))}</button>
+              ${renderRefreshButtonMarkup({ id: 'btn-refresh-colab-quota', key: 'colab', unavailable: !colabInstalled })}
+            </div>
+          </div>
+          ${colabBody}
+        </section>`;
+    }
+
+    const topCardsHtml = routingExt?.renderTopCards ? routingExt.renderTopCards(extCtx) : '';
+    const isAgyHost = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
+    const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
+    const isAgyQuotaNotSignedIn = (q) =>
+      Boolean(
+        q &&
+          !q.ok &&
+          (q.errorCode === 'not_signed_in' ||
+            /please\s+sign\s+in|not\s+(?:signed|logged)\s+in|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in/iu.test(
+              String(q.error || ''),
+            )),
+      );
+    const renderAgyQuotaCard =
+      showAgyQuotaCard && (isAgyHost || (agyInstalled && agyQuota && !isAgyQuotaNotSignedIn(agyQuota)));
+    const agyQuotaCard = renderAgyQuotaCard ? `
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <h2 class="card-title">${esc(tr('agyQuotaTitle'))}</h2>
+            ${renderInfoTip({ id: 'agy-quota', title: tr('agyQuotaTitle'), text: tr('agyChannelInfoHint') })}
+            ${creditOverageActive ? `<span class="badge badge-info">${esc(tr('agyCreditOverageActiveBadge'))}</span>` : ''}
+            ${quotaTime ? `<span class="muted">${esc(quotaTime)}</span>` : ''}
+          </div>
+          ${renderRefreshButtonMarkup({ id: 'btn-refresh-quota', key: 'agy', unavailable: !agyInstalled })}
+        </div>
+        ${quotaBody}
+      </section>` : '';
+
+    const cardHtmlById = {
+      host: topCardsHtml.trim(),
+      agy: agyQuotaCard.trim(),
+      opencode: opencodeQuotaCard.trim(),
+      providers: providerQuotaCard.trim(),
+      colab: colabQuotaCard.trim(),
+    };
+    const effectiveQuotaOrder = resolveQuotaCardOrder(config.routing?.quotaCardOrder, isAgyHost);
+    const visibleQuotaCards = effectiveQuotaOrder
+      .map((id) => ({ id, html: cardHtmlById[id] || '' }))
+      .filter((item) => Boolean(item.html));
+    const quotaDragHint = tr('dragHint');
+    const quotaCardsStackHtml =
+      visibleQuotaCards.length > 0
+        ? `<div class="quota-card-stack" data-quota-card-list="1">
+            ${visibleQuotaCards
+              .map(
+                (item, idx) => `
+              <div class="quota-card-sortable" data-quota-card-id="${esc(item.id)}" data-quota-card-idx="${idx}">
+                <button type="button" class="drag-handle quota-card-drag-handle" data-quota-card-drag-idx="${idx}" title="${esc(quotaDragHint)}" aria-label="${esc(quotaDragHint)}"${configLocked || visibleQuotaCards.length <= 1 ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>
+                <div class="quota-card-content">
+                  ${item.html}
+                </div>
+              </div>`,
+              )
+              .join('')}
+          </div>`
+        : `<section class="card" ${idAttrs('quotas-empty-card')}>
+          <div class="muted">${esc(tr('quotasEmptyHint'))}</div>
+          <div class="inline-form mt-2">
+            <button type="button" class="btn btn-sm" data-goto-tab="providers">${esc(tr('tabProviders'))}</button>
+            <button type="button" class="btn btn-sm" data-goto-tab="routing">${esc(tr('tabRouting'))}</button>
+          </div>
+        </section>`;
+
+    return `
+      ${renderRunningLockBanner()}
+      ${quotaCardsStackHtml}`;
+  }
+
+  function renderRoutingTab() {
+    const { config, clis } = uiState.data;
+    const configLocked = isConfigLockedByActiveRun();
+    const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, formatMoney, formatQueryTime, renderRefreshButtonMarkup, renderInfoTip, isConfigLockedByActiveRun, openExternalUrl, panelRoot };
+    const isAgyHost = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
+    const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
+    const f = config.failover || {};
     const renderStageQueue = (stage, title) => {
       const routing = config.routing && typeof config.routing === 'object' ? config.routing : {};
       const slots = Array.isArray(routing[stage]) ? routing[stage] : [];
@@ -940,341 +1538,6 @@ export function createRoutingTab(ctx) {
           </details>
         </section>`;
     };
-
-    const f = config.failover || {};
-    const quotaTime = formatQueryTime(agyQuota?.fetchedAt);
-
-    const paygProviders = Object.values(config.providers || {}).filter((p) => p && p.kind === 'payg' && p.enabled);
-    const providerQuotas = uiState.data.providerQuotas || {};
-    let providerQuotaCard = '';
-    if (paygProviders.length > 0) {
-      const pqBoxes = paygProviders
-        .map((p) => {
-          const q = Object.hasOwn(providerQuotas, p.id) ? providerQuotas[p.id] : null;
-          const keyList =
-            uiState.data.keys && Object.hasOwn(uiState.data.keys, p.id) && Array.isArray(uiState.data.keys[p.id])
-              ? uiState.data.keys[p.id].filter((k) => k && typeof k === 'object')
-              : [];
-          if (keyList.length === 0) {
-            return `
-              <div class="quota-box">
-                <div class="card-header">
-                  <strong>${esc(p.name)}</strong>
-                  <span class="badge badge-warn">${esc(tr('noKeyConfigured'))}</span>
-                </div>
-                <div class="muted"><button type="button" class="tab-footer-link" data-goto-tab="keys" data-goto-key-pool="${esc(p.id)}">${esc(tr('gotoKeys'))}</button></div>
-              </div>`;
-          }
-          if (!q) {
-            return `
-              <div class="quota-box">
-                <div class="card-header">
-                  <strong>${esc(p.name)}</strong>
-                  <span class="badge badge-muted">${esc(uiState.providerQuotaLoading ? tr('queryingBalance') : tr('keyUnknown'))}</span>
-                </div>
-                <div class="muted">${esc(tr('balanceNotQueried'))}</div>
-              </div>`;
-          }
-          if (!q.ok || !q.summary) {
-            const reason =
-              q.errorCode === 'needs_system_token'
-                ? tr('balanceNeedsSystemToken')
-                : q.errorCode === 'unsupported'
-                  ? tr('balanceUnsupported')
-                  : q.errorCode === 'auth_failed'
-                    ? tr('balanceAuthFailed')
-                    : translateServerMessage(uiState.lang, q.error) || tr('balanceQueryFailed');
-            const badgeCls = q.errorCode === 'unsupported' ? 'badge-muted' : 'badge-warn';
-            return `
-              <div class="quota-box">
-                <div class="card-header">
-                  <strong>${esc(p.name)}</strong>
-                  <span class="badge ${badgeCls}">${esc(reason)}</span>
-                </div>
-                <div class="muted mono">
-                  ${
-                    q.errorCode === 'needs_system_token'
-                      ? `<button type="button" class="tab-footer-link" data-goto-provider="${esc(p.id)}">${esc(tr('packyBalanceAuthTitle'))}</button>`
-                      : esc(p.baseUrl || p.defaultBaseUrl || '')
-                  }
-                </div>
-              </div>`;
-          }
-          const s = q.summary;
-          const hasNum = (v) => typeof v === 'number' && Number.isFinite(v);
-          const badgeText = s.unlimited
-            ? tr('balanceUnlimited')
-            : hasNum(s.remaining)
-              ? formatMoney(s.remaining, s.currency)
-              : hasNum(s.used)
-                ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
-                : tr('ready');
-          const pct = hasNum(s.remainingPercent) ? clampPct(s.remainingPercent) : null;
-          const barCls = pct !== null ? (pct <= reservePct ? 'low' : pct <= 25 ? 'warn' : '') : '';
-          const badgeCls = pct !== null && pct <= reservePct ? 'badge-err' : pct !== null && pct <= 25 ? 'badge-warn' : 'badge-ok';
-          const subText =
-            hasNum(s.used) && hasNum(s.total)
-              ? tr('balanceUsedOfTotal', { used: formatMoney(s.used, s.currency), total: formatMoney(s.total, s.currency) })
-              : hasNum(s.used)
-                ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
-                : hasNum(s.remaining)
-                  ? tr('balanceRemaining', { val: formatMoney(s.remaining, s.currency) })
-                  : '';
-          const isUniPacky = isUnifiedPackyProviderUi(p);
-          const groupCountsHtml = (() => {
-            if (!isUniPacky) return '';
-            const map = new Map();
-            for (const k of keyList) {
-              if (k.groupSource === 'inferred') continue;
-              const kGroups =
-                Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
-                  ? k.tokenGroups
-                  : k.tokenGroup
-                    ? [k.tokenGroup]
-                    : [];
-              for (const rawG of kGroups) {
-                const g = String(rawG || '').trim().toLowerCase();
-                if (!g) continue;
-                const entry = map.get(g) || { total: 0, healthy: 0 };
-                entry.total++;
-                if (k.enabled !== false && k.status !== 'invalid' && k.status !== 'exhausted') entry.healthy++;
-                map.set(g, entry);
-              }
-            }
-            if (map.size === 0) return '';
-            return `<div class="packy-quota-groups">${[...map.entries()]
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([g, c]) => `<span class="badge badge-muted">${esc(`${g} · ${c.healthy}/${c.total}`)}</span>`)
-              .join('')}</div>`;
-          })();
-          return `
-            <div class="quota-box">
-              <div class="card-header">
-                <strong>${esc(p.name)}</strong>
-                <span class="badge ${badgeCls}">${esc(badgeText)}</span>
-              </div>
-              ${pct !== null ? `<div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
-              <div class="muted">${esc(subText)}</div>
-              ${groupCountsHtml}
-            </div>`;
-        })
-        .join('');
-
-      const latestPqMs = paygProviders.reduce((acc, p) => {
-        const rec = Object.hasOwn(providerQuotas, p.id) ? providerQuotas[p.id] : null;
-        if (!rec || rec.errorCode === 'no_key' || !rec.checkedAt) return acc;
-        const tMs = Date.parse(rec.checkedAt);
-        return Number.isFinite(tMs) && tMs > acc ? tMs : acc;
-      }, 0);
-      const pqTime = latestPqMs > 0 ? formatQueryTime(latestPqMs) : '';
-
-      providerQuotaCard = `
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-row">
-              <h2 class="card-title">${esc(tr('providerQuotasTitle'))}</h2>
-              ${pqTime ? `<span class="muted">${esc(pqTime)}</span>` : ''}
-            </div>
-            ${renderRefreshButtonMarkup({ id: 'btn-refresh-provider-quotas', key: 'providers' })}
-          </div>
-          <div class="quota-grid">${pqBoxes}</div>
-        </section>`;
-    }
-
-    const opencodeProviders = Object.values(config.providers || {}).filter((p) => p && p.cli === 'opencode' && p.enabled);
-    const opencodeQuota = uiState.data.opencodeQuota || null;
-    let opencodeQuotaCard = '';
-    if (opencodeProviders.length > 0) {
-      const ocKeys = opencodeProviders.flatMap((p) =>
-        uiState.data.keys && Object.hasOwn(uiState.data.keys, p.id) && Array.isArray(uiState.data.keys[p.id])
-          ? uiState.data.keys[p.id].filter((k) => k && typeof k === 'object')
-          : [],
-      );
-      const ocTime = formatQueryTime(opencodeQuota?.fetchedAt);
-      let ocBody = '';
-      if (ocKeys.length === 0) {
-        ocBody = `
-          <div class="notice">
-            <span>${esc(tr('opencodeQuotaNeedKey'))}</span>
-            <button type="button" class="btn btn-sm" data-goto-tab="keys" data-goto-key-pool="${esc(opencodeProviders[0].id)}">${esc(tr('gotoKeys'))}</button>
-          </div>`;
-      } else if (uiState.opencodeQuotaLoading && !opencodeQuota) {
-        ocBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
-      } else if (!opencodeQuota) {
-        ocBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
-      } else if (!opencodeQuota.ok) {
-        const errMsg =
-          opencodeQuota.errorCode === 'no_subscription'
-            ? tr('opencodeQuotaNoSub')
-            : opencodeQuota.errorCode === 'auth_failed'
-              ? tr('balanceAuthFailed')
-              : translateServerMessage(uiState.lang, opencodeQuota.error) || tr('balanceQueryFailed');
-        ocBody = `<div class="notice warn"><span>${esc(errMsg)}</span></div>`;
-      } else {
-        const winLabel = (id) =>
-          id === 'rolling' ? tr('opencodeWinRolling') : id === 'weekly' ? tr('opencodeWinWeekly') : tr('opencodeWinMonthly');
-        const winBoxes = (Array.isArray(opencodeQuota.windows) ? opencodeQuota.windows : [])
-          .filter((w) => w && typeof w === 'object')
-          .map((w) => {
-            const pct = clampPct(w.remainingPercent);
-            const barCls = pct <= reservePct ? 'low' : pct <= 25 ? 'warn' : '';
-            const badgeCls = pct <= reservePct ? 'badge-err' : pct <= 25 ? 'badge-warn' : 'badge-ok';
-            const resetStr = formatResetCountdownI18n(uiState.lang, w.resetsAt);
-            const statusPart =
-              w.status === 'rate-limited'
-                ? tr('opencodeRateLimited')
-                : resetStr || (pct >= 100 ? tr('quotaFull') : '');
-            return `
-              <div class="quota-box">
-                <div class="card-header">
-                  <strong>${esc(winLabel(w.id))}</strong>
-                  <span class="badge ${badgeCls}">${pct}%</span>
-                </div>
-                <div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>
-                <div class="muted">${esc(statusPart)}</div>
-              </div>`;
-          })
-          .join('');
-        ocBody = `<div class="quota-grid">${winBoxes}</div>`;
-      }
-
-      opencodeQuotaCard = `
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-row">
-              <h2 class="card-title">${esc(tr('opencodeQuotaTitle'))}</h2>
-              ${ocTime ? `<span class="muted">${esc(ocTime)}</span>` : ''}
-            </div>
-            ${renderRefreshButtonMarkup({ id: 'btn-refresh-opencode-quota', key: 'opencode', unavailable: ocKeys.length === 0 })}
-          </div>
-          ${ocBody}
-        </section>`;
-    }
-
-    const colabMonitorCfg = config.colabMonitor || { enabled: false, authMode: 'oauth2', lowBalanceThreshold: 0 };
-    const colabQuota = uiState.data.colabQuota || null;
-    let colabQuotaCard = '';
-    if (colabMonitorCfg.enabled) {
-      const colabInstalled = Boolean(clis?.colab?.installed);
-      const colabTime = formatQueryTime(colabQuota?.fetchedAt);
-      const authMode = colabMonitorCfg.authMode === 'adc' ? 'adc' : 'oauth2';
-      const lowBalThreshold = Number(colabMonitorCfg.lowBalanceThreshold) || 0;
-      const isLowBal = Boolean(
-        colabQuota?.ok &&
-          typeof colabQuota.balance === 'number' &&
-          lowBalThreshold > 0 &&
-          colabQuota.balance <= lowBalThreshold,
-      );
-      const loginCmd =
-        authMode === 'adc'
-          ? 'gcloud auth application-default login --scopes="openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory"'
-          : (() => {
-              const rawPath = String(clis?.colab?.displayPath || clis?.colab?.executable || '').trim();
-              if (!rawPath || clis?.colab?.inPath !== false) return 'colab usage';
-              if (/^[a-zA-Z]:[\\/]/u.test(rawPath)) return `& "${rawPath.replace(/"/gu, '`"')}" usage`;
-              return /^[A-Za-z0-9_./-]+$/u.test(rawPath) ? `${rawPath} usage` : `'${rawPath.replace(/'/gu, "'\\''")}' usage`;
-            })();
-      let colabBody = '';
-      if (!colabInstalled) {
-        colabBody = `
-          <div class="notice">
-            <span>${esc(tr('colabCliMissing'))}</span>
-            <button type="button" class="btn btn-sm" data-goto-tab="clis">${esc(tr('gotoInstall'))}</button>
-          </div>`;
-      } else if (uiState.colabQuotaLoading && !colabQuota) {
-        colabBody = `<div class="muted">${esc(tr('loadingQuota'))}</div>`;
-      } else if (!colabQuota) {
-        colabBody = `<div class="muted">${esc(tr('clickRefreshQuota'))}</div>`;
-      } else if (!colabQuota.ok) {
-        if (colabQuota.errorCode === 'not_logged_in') {
-          colabBody = `
-            <div class="notice warn notice-stack">
-              <span>${esc(tr('colabNotLoggedIn'))}</span>
-              <div class="cmd-row">
-                <code class="mono cmd-code">${esc(loginCmd)}</code>
-                <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(loginCmd)}" data-colab-login-cmd="1">${esc(tr('copyCommand'))}</button>
-              </div>
-            </div>`;
-        } else {
-          const errMsg =
-            colabQuota.errorCode === 'auth_failed'
-              ? tr('colabAuthFailed')
-              : colabQuota.errorCode === 'keyring_error'
-                ? tr('colabKeyringError')
-                : translateServerMessage(uiState.lang, colabQuota.error) || tr('balanceQueryFailed');
-          colabBody = `<div class="notice warn"><span>${esc(errMsg)}</span></div>`;
-        }
-      } else {
-        const bal = typeof colabQuota.balance === 'number' && Number.isFinite(colabQuota.balance) ? colabQuota.balance : 0;
-        const rate = typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly) ? colabQuota.rateHourly : 0;
-        const count =
-          typeof colabQuota.assignmentsCount === 'number' && Number.isInteger(colabQuota.assignmentsCount)
-            ? colabQuota.assignmentsCount
-            : 0;
-        const estHrs =
-          typeof colabQuota.estimatedHoursRemaining === 'number' && Number.isFinite(colabQuota.estimatedHoursRemaining)
-            ? colabQuota.estimatedHoursRemaining
-            : null;
-        const balBadgeCls = bal <= 0 ? 'badge-err' : isLowBal ? 'badge-warn' : 'badge-ok';
-        const activeBadgeCls = count > 0 ? 'badge-info' : 'badge-muted';
-        const rateSub = estHrs !== null ? tr('colabEstHours', { hours: estHrs.toFixed(1) }) : tr('colabNoConsumption');
-        colabBody = `
-          <div class="quota-grid">
-            <div class="quota-box">
-              <div class="card-header">
-                <strong>${esc(tr('colabMetricBalance'))}</strong>
-                <span class="badge ${balBadgeCls}">${esc(bal.toFixed(2))} CU</span>
-              </div>
-            </div>
-            <div class="quota-box">
-              <div class="card-header">
-                <strong>${esc(tr('colabMetricRate'))}</strong>
-                <span class="badge badge-muted">${esc(rate.toFixed(2))} CU/hr</span>
-              </div>
-              <div class="muted">${esc(rateSub)}</div>
-            </div>
-            <div class="quota-box">
-              <div class="card-header">
-                <strong>${esc(tr('colabMetricActive'))}</strong>
-                <span class="badge ${activeBadgeCls}">${esc(String(count))}</span>
-              </div>
-            </div>
-          </div>`;
-      }
-
-      colabQuotaCard = `
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-row">
-              <h2 class="card-title">${esc(tr('colabQuotaTitle'))}</h2>
-              ${isLowBal ? `<span class="badge badge-warn">${esc(tr('colabLowBalanceBadge'))}</span>` : ''}
-              ${colabTime ? `<span class="muted">${esc(colabTime)}</span>` : ''}
-            </div>
-            <div class="slot-actions">
-              <button type="button" class="btn btn-sm" data-goto-tab="colab">${esc(tr('colabManageRuntimes'))}</button>
-              ${renderRefreshButtonMarkup({ id: 'btn-refresh-colab-quota', key: 'colab', unavailable: !colabInstalled })}
-            </div>
-          </div>
-          ${colabBody}
-        </section>`;
-    }
-
-    const topCardsHtml = routingExt?.renderTopCards ? routingExt.renderTopCards(extCtx) : '';
-    const isAgyHost = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
-    const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
-    const agyQuotaCard = showAgyQuotaCard ? `
-      <section class="card">
-        <div class="card-header">
-          <div class="card-title-row">
-            <h2 class="card-title">${esc(tr('agyQuotaTitle'))}</h2>
-            ${renderInfoTip({ id: 'agy-quota', title: tr('agyQuotaTitle'), text: tr('agyChannelInfoHint') })}
-            ${creditOverageActive ? `<span class="badge badge-info">${esc(tr('agyCreditOverageActiveBadge'))}</span>` : ''}
-            ${quotaTime ? `<span class="muted">${esc(quotaTime)}</span>` : ''}
-          </div>
-          ${renderRefreshButtonMarkup({ id: 'btn-refresh-quota', key: 'agy', unavailable: !agyInstalled })}
-        </div>
-        ${quotaBody}
-      </section>` : '';
 
     const beforeQueuesHtml = routingExt?.renderBeforeQueues ? routingExt.renderBeforeQueues(extCtx) : '';
     const queuesSection = routingExt?.renderQueues
@@ -1718,16 +1981,8 @@ export function createRoutingTab(ctx) {
       </section>`
       : '';
 
-    const orderedQuotaCards = isAgyHost
-      ? `${agyQuotaCard}\n      ${opencodeQuotaCard}\n      ${providerQuotaCard}\n      ${colabQuotaCard}`
-      : `${opencodeQuotaCard}\n      ${providerQuotaCard}\n      ${agyQuotaCard}\n      ${colabQuotaCard}`;
-
     return `
       ${renderRunningLockBanner()}
-      ${topCardsHtml}
-
-      ${orderedQuotaCards}
-
       ${beforeQueuesHtml}
 
       ${queuesSection}
@@ -1789,10 +2044,9 @@ export function createRoutingTab(ctx) {
   }
 
 
-  function bindRoutingTabEvents() {
-  // ---- TAB 1 EVENTS ----
-  const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
-  const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, showToast, openExternalUrl, getRefreshCooldownMs, panelRoot };
+  function bindQuotasTabEvents() {
+    const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
+    const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, showToast, openExternalUrl, getRefreshCooldownMs, panelRoot };
   const refreshQuotaBtn = byId('btn-refresh-quota');
   if (refreshQuotaBtn) {
     refreshQuotaBtn.addEventListener('click', () => {
@@ -1837,6 +2091,550 @@ export function createRoutingTab(ctx) {
     fetchProviderQuotas({ providerId: uiState.selectedKeyPool, forceRefresh: true, silent: false });
   });
 
+  // Quota card drag & keyboard reorder
+  panelRoot.querySelectorAll('[data-quota-card-drag-idx]').forEach((handle) => {
+    const readVisibleIds = (listEl) =>
+      [...listEl.querySelectorAll('[data-quota-card-id]')]
+        .map((el) => String(el.dataset.quotaCardId || '').trim())
+        .filter(Boolean);
+    const isAgyHostFlag = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
+
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || uiState.dragging || uiState.routingSaving || isConfigLockedByActiveRun()) return;
+      const fromIdx = Number(handle.dataset.quotaCardDragIdx);
+      const listEl = panelRoot.querySelector('[data-quota-card-list="1"]');
+      if (!listEl) return;
+      const rowEls = [...listEl.querySelectorAll('[data-quota-card-idx]')];
+      if (rowEls.length <= 1 || !Number.isInteger(fromIdx) || fromIdx < 0 || fromIdx >= rowEls.length) return;
+      ev.preventDefault();
+      let captured = false;
+      try {
+        handle.setPointerCapture(ev.pointerId);
+        captured = Boolean(handle.hasPointerCapture?.(ev.pointerId));
+      } catch {
+        // fallback to window
+      }
+      const moveTarget = captured ? handle : window;
+      uiState.dragging = true;
+      const sourceRow = rowEls[fromIdx];
+      sourceRow?.classList.add('is-dragging');
+      const rowMids = rowEls.map((r) => {
+        const rect = r.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      });
+      let insertIdx = fromIdx;
+      const clearMarkers = () => rowEls.forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+      const onMove = (moveEv) => {
+        if (moveEv.pointerId !== ev.pointerId) return;
+        clearMarkers();
+        const y = moveEv.clientY;
+        let computed = rowEls.length - 1;
+        for (let i = 0; i < rowMids.length; i++) {
+          if (y < rowMids[i]) {
+            computed = i;
+            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
+            insertIdx = i > fromIdx ? i - 1 : i;
+            return;
+          }
+        }
+        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
+        insertIdx = computed;
+      };
+      let cleaned = false;
+      const cleanup = ({ flush = true } = {}) => {
+        if (cleaned) return;
+        cleaned = true;
+        clearActivePointerDragCleanup(abortDrag);
+        uiState.dragging = false;
+        clearMarkers();
+        sourceRow?.classList.remove('is-dragging');
+        moveTarget.removeEventListener('pointermove', onMove);
+        moveTarget.removeEventListener('pointerup', onUp);
+        moveTarget.removeEventListener('pointercancel', onCancel);
+        if (captured) handle.removeEventListener('lostpointercapture', onCancel);
+        try {
+          if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        if (flush) flushDeferredDragUpdates();
+      };
+      const abortDrag = () => cleanup({ flush: false });
+      setActivePointerDragCleanup(abortDrag);
+      const onCancel = (cancelEv) => {
+        if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
+        cleanup();
+      };
+      const onUp = async (upEv) => {
+        if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
+        const visibleIds = readVisibleIds(listEl);
+        const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < visibleIds.length;
+        if (didMove) {
+          uiState.pendingToolResult = null;
+          uiState.pendingRenderAfterDrag = false;
+        }
+        cleanup({ flush: !didMove });
+        if (!didMove) return;
+        const nextVisibleIds = [...visibleIds];
+        const [moved] = nextVisibleIds.splice(fromIdx, 1);
+        nextVisibleIds.splice(insertIdx, 0, moved);
+        const nextOrder = applyVisibleQuotaCardOrder(
+          uiState.data.config?.routing?.quotaCardOrder,
+          nextVisibleIds,
+          isAgyHostFlag,
+        );
+        await saveRoutingLocked({ routing: { quotaCardOrder: nextOrder } }, 'toastPrioritySaved');
+      };
+      moveTarget.addEventListener('pointermove', onMove);
+      moveTarget.addEventListener('pointerup', onUp);
+      moveTarget.addEventListener('pointercancel', onCancel);
+      if (captured) handle.addEventListener('lostpointercapture', onCancel);
+    });
+
+    handle.addEventListener('keydown', async (ev) => {
+      if (uiState.routingSaving || isConfigLockedByActiveRun() || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return;
+      const listEl = panelRoot.querySelector('[data-quota-card-list="1"]');
+      if (!listEl) return;
+      const visibleIds = readVisibleIds(listEl);
+      const idx = Number(handle.dataset.quotaCardDragIdx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= visibleIds.length) return;
+      const target = ev.key === 'ArrowUp' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= visibleIds.length) return;
+      ev.preventDefault();
+      const movedId = visibleIds[idx];
+      const nextVisibleIds = [...visibleIds];
+      [nextVisibleIds[idx], nextVisibleIds[target]] = [nextVisibleIds[target], nextVisibleIds[idx]];
+      const nextOrder = applyVisibleQuotaCardOrder(
+        uiState.data.config?.routing?.quotaCardOrder,
+        nextVisibleIds,
+        isAgyHostFlag,
+      );
+      const ok = await saveRoutingLocked({ routing: { quotaCardOrder: nextOrder } }, 'toastPrioritySaved');
+      if (ok) {
+        panelRoot.querySelector(`[data-quota-card-id="${movedId}"] [data-quota-card-drag-idx]`)?.focus();
+      }
+    });
+  });
+
+  // PAYG provider tile 2D grid drag, keyboard reorder, rule-driven layout observer & filter/search
+  const pqWrapEl = panelRoot.querySelector('[data-provider-quota-wrap="1"]');
+  const pqGridEl = panelRoot.querySelector('[data-provider-quota-grid="1"]');
+  const pqToolbarEl = panelRoot.querySelector('[data-provider-quota-toolbar="1"]');
+  const pqEmptyEl = panelRoot.querySelector('[data-pq-empty="1"]');
+  const pqSearchInput = panelRoot.querySelector('[data-pq-search="1"]');
+  const pqSearchClearBtn = panelRoot.querySelector('[data-pq-search-clear="1"]');
+
+  const readVisibleProviderQuotaTiles = (gridEl) =>
+    [...gridEl.querySelectorAll('[data-provider-quota-id]')].filter((el) => !el.hidden);
+
+  const readVisibleProviderQuotaIds = (gridEl) =>
+    readVisibleProviderQuotaTiles(gridEl)
+      .map((el) => String(el.dataset.providerQuotaId || '').trim())
+      .filter(Boolean);
+
+  const readAllProviderQuotaIds = (gridEl) =>
+    [...gridEl.querySelectorAll('[data-provider-quota-id]')]
+      .map((el) => String(el.dataset.providerQuotaId || '').trim())
+      .filter(Boolean);
+
+  const mergeVisibleOrderIntoAll = (gridEl, nextVisibleIds) => {
+    const allDomIds = readAllProviderQuotaIds(gridEl);
+    const visibleSet = new Set(nextVisibleIds);
+    const merged = [...allDomIds];
+    let cursor = 0;
+    for (let i = 0; i < merged.length; i++) {
+      if (visibleSet.has(merged[i]) && cursor < nextVisibleIds.length) {
+        merged[i] = nextVisibleIds[cursor++];
+      }
+    }
+    return merged;
+  };
+
+  if (pqWrapEl && pqGridEl) {
+    const updateScrollEdges = () => {
+      const overflowing = pqGridEl.scrollHeight > pqGridEl.clientHeight + 2;
+      pqGridEl.dataset.overflowing = overflowing ? '1' : '0';
+      pqWrapEl.dataset.scrollTop = pqGridEl.scrollTop > 2 ? '1' : '0';
+      pqWrapEl.dataset.scrollBottom =
+        pqGridEl.scrollHeight - pqGridEl.clientHeight - pqGridEl.scrollTop > 2 ? '1' : '0';
+      return overflowing;
+    };
+
+    const applyFilterAndLayout = () => {
+      const filter = uiState.providerQuotaFilter === 'attention' ? 'attention' : 'all';
+      const query = String(uiState.providerQuotaSearch || '').trim().toLowerCase();
+      const hasActiveFilter = filter === 'attention' || query.length > 0;
+      if (pqSearchClearBtn) pqSearchClearBtn.hidden = query.length === 0;
+      panelRoot.querySelectorAll('[data-pq-filter]').forEach((btn) => {
+        const active = btn.dataset.pqFilter === filter;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+
+      const allTiles = [...pqGridEl.querySelectorAll('[data-provider-quota-id]')];
+      let visibleCount = 0;
+      for (const tile of allTiles) {
+        const isAttention = tile.dataset.pqAttention === '1';
+        const hay = String(tile.dataset.pqSearchText || '');
+        const hide =
+          (filter === 'attention' && !isAttention) ||
+          (query.length > 0 && !hay.includes(query));
+        tile.hidden = hide;
+        if (!hide) visibleCount++;
+      }
+      if (pqEmptyEl) pqEmptyEl.hidden = visibleCount > 0;
+      pqGridEl.hidden = visibleCount === 0;
+
+      const wrapWidth =
+        pqWrapEl.getBoundingClientRect?.().width || pqWrapEl.clientWidth || pqGridEl.clientWidth || 0;
+      const layout = computeProviderQuotaLayout({
+        containerWidth: wrapWidth,
+        itemCount: Math.max(visibleCount, 1),
+      });
+      if (layout.cols !== null) {
+        pqGridEl.style.setProperty('--pq-cols', String(layout.cols));
+        pqGridEl.dataset.pqCols = String(layout.cols);
+      } else {
+        pqGridEl.style.removeProperty('--pq-cols');
+        delete pqGridEl.dataset.pqCols;
+      }
+      pqGridEl.dataset.density = layout.density;
+
+      const overflowing = visibleCount > 0 ? updateScrollEdges() : false;
+      if (!overflowing) {
+        pqWrapEl.dataset.scrollTop = '0';
+        pqWrapEl.dataset.scrollBottom = '0';
+      }
+      if (pqToolbarEl) {
+        pqToolbarEl.hidden = !(overflowing || hasActiveFilter);
+      }
+    };
+
+    applyFilterAndLayout();
+    const onPqScroll = () => updateScrollEdges();
+    pqGridEl.addEventListener('scroll', onPqScroll, { passive: true });
+    let pqResizeObserver = null;
+    if (typeof ResizeObserver === 'function') {
+      let lastWidth = -1;
+      pqResizeObserver = new ResizeObserver((entries) => {
+        const nextWidth = Math.round(entries?.[0]?.contentRect?.width ?? pqWrapEl.clientWidth ?? 0);
+        if (nextWidth === lastWidth) return;
+        lastWidth = nextWidth;
+        applyFilterAndLayout();
+      });
+      pqResizeObserver.observe(pqWrapEl);
+    }
+    setProviderQuotaLayoutCleanup?.(() => {
+      pqGridEl.removeEventListener('scroll', onPqScroll);
+      pqResizeObserver?.disconnect();
+    });
+
+    panelRoot.querySelectorAll('[data-pq-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.providerQuotaFilter = btn.dataset.pqFilter === 'attention' ? 'attention' : 'all';
+        pqGridEl.scrollTop = 0;
+        applyFilterAndLayout();
+      });
+    });
+    pqSearchInput?.addEventListener('input', () => {
+      uiState.providerQuotaSearch = String(pqSearchInput.value || '');
+      pqGridEl.scrollTop = 0;
+      applyFilterAndLayout();
+    });
+    pqSearchInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && pqSearchInput.value) {
+        ev.preventDefault();
+        pqSearchInput.value = '';
+        uiState.providerQuotaSearch = '';
+        pqGridEl.scrollTop = 0;
+        applyFilterAndLayout();
+      }
+    });
+    pqSearchClearBtn?.addEventListener('click', () => {
+      if (pqSearchInput) pqSearchInput.value = '';
+      uiState.providerQuotaSearch = '';
+      pqGridEl.scrollTop = 0;
+      applyFilterAndLayout();
+      pqSearchInput?.focus({ preventScroll: true });
+    });
+  }
+
+  const buildVisualRows = (tileEls) => {
+    const rows = [];
+    tileEls.forEach((el, idx) => {
+      const rect = el.getBoundingClientRect();
+      let row = null;
+      for (const candidate of rows) {
+        const tol = Math.max(12, Math.min(rect.height, candidate.avgHeight) * 0.5);
+        if (Math.abs(rect.top - candidate.top) <= tol) {
+          row = candidate;
+          break;
+        }
+      }
+      if (!row) {
+        row = {
+          top: rect.top,
+          bottom: rect.bottom,
+          avgHeight: rect.height || 1,
+          items: [],
+        };
+        rows.push(row);
+      } else {
+        row.top = Math.min(row.top, rect.top);
+        row.bottom = Math.max(row.bottom, rect.bottom);
+        row.avgHeight = (row.avgHeight * row.items.length + (rect.height || 1)) / (row.items.length + 1);
+      }
+      row.items.push({ idx, rect, el });
+    });
+    rows.sort((a, b) => a.top - b.top);
+    for (const row of rows) {
+      row.items.sort((a, b) => a.rect.left - b.rect.left);
+    }
+    return rows;
+  };
+
+  panelRoot.querySelectorAll('[data-provider-quota-drag-idx]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || uiState.dragging || uiState.routingSaving || isConfigLockedByActiveRun()) return;
+      const gridEl = panelRoot.querySelector('[data-provider-quota-grid="1"]');
+      if (!gridEl) return;
+      const tileEls = readVisibleProviderQuotaTiles(gridEl);
+      const sourceTile = handle.closest('[data-provider-quota-id]');
+      const fromIdx = sourceTile ? tileEls.indexOf(sourceTile) : -1;
+      if (tileEls.length <= 1 || fromIdx < 0 || fromIdx >= tileEls.length) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      let captured = false;
+      try {
+        handle.setPointerCapture(ev.pointerId);
+        captured = Boolean(handle.hasPointerCapture?.(ev.pointerId));
+      } catch {
+        // fallback to window
+      }
+      const moveTarget = captured ? handle : window;
+      uiState.dragging = true;
+      sourceTile?.classList.add('is-dragging');
+      let insertIdx = fromIdx;
+      let lastClientX = ev.clientX;
+      let lastClientY = ev.clientY;
+      let autoScrollRaf = null;
+      const clearMarkers = () =>
+        tileEls.forEach((el) => el.classList.remove('drop-before-inline', 'drop-after-inline'));
+
+      const compute2dDropTarget = (clientX, clientY) => {
+        clearMarkers();
+        const rows = buildVisualRows(tileEls);
+        if (rows.length === 0) {
+          insertIdx = fromIdx;
+          return;
+        }
+        let targetRow = rows.find((r) => clientY >= r.top && clientY <= r.bottom) || null;
+        if (!targetRow) {
+          let bestDist = Infinity;
+          for (const r of rows) {
+            const midY = (r.top + r.bottom) / 2;
+            const d = Math.abs(clientY - midY);
+            if (d < bestDist) {
+              bestDist = d;
+              targetRow = r;
+            }
+          }
+        }
+        if (!targetRow || targetRow.items.length === 0) {
+          insertIdx = fromIdx;
+          return;
+        }
+        let slotIdx = null;
+        for (const item of targetRow.items) {
+          const midX = item.rect.left + item.rect.width / 2;
+          if (clientX < midX) {
+            slotIdx = item.idx;
+            if (item.idx !== fromIdx && item.idx !== fromIdx + 1) {
+              item.el.classList.add('drop-before-inline');
+            }
+            break;
+          }
+        }
+        if (slotIdx === null) {
+          const lastItem = targetRow.items[targetRow.items.length - 1];
+          slotIdx = lastItem.idx + 1;
+          if (lastItem.idx !== fromIdx && lastItem.idx !== fromIdx - 1) {
+            lastItem.el.classList.add('drop-after-inline');
+          }
+        }
+        insertIdx = slotIdx > fromIdx ? slotIdx - 1 : slotIdx;
+      };
+
+      const stopAutoScroll = () => {
+        if (autoScrollRaf !== null) {
+          cancelAnimationFrame(autoScrollRaf);
+          autoScrollRaf = null;
+        }
+      };
+
+      const maybeAutoScroll = () => {
+        if (gridEl.scrollHeight <= gridEl.clientHeight + 1) {
+          stopAutoScroll();
+          return;
+        }
+        const rect = gridEl.getBoundingClientRect();
+        const edge = 36;
+        let delta = 0;
+        if (lastClientY < rect.top + edge) {
+          const intensity = Math.min(1, Math.max(0.2, (rect.top + edge - lastClientY) / edge));
+          delta = -Math.round(6 + 6 * intensity);
+        } else if (lastClientY > rect.bottom - edge) {
+          const intensity = Math.min(1, Math.max(0.2, (lastClientY - (rect.bottom - edge)) / edge));
+          delta = Math.round(6 + 6 * intensity);
+        }
+        if (delta === 0) {
+          stopAutoScroll();
+          return;
+        }
+        const prev = gridEl.scrollTop;
+        gridEl.scrollTop = prev + delta;
+        if (gridEl.scrollTop !== prev) {
+          compute2dDropTarget(lastClientX, lastClientY);
+          autoScrollRaf = requestAnimationFrame(maybeAutoScroll);
+        } else {
+          stopAutoScroll();
+        }
+      };
+
+      const onMove = (moveEv) => {
+        if (moveEv.pointerId !== ev.pointerId) return;
+        lastClientX = moveEv.clientX;
+        lastClientY = moveEv.clientY;
+        compute2dDropTarget(lastClientX, lastClientY);
+        if (autoScrollRaf === null && gridEl.scrollHeight > gridEl.clientHeight + 1) {
+          autoScrollRaf = requestAnimationFrame(maybeAutoScroll);
+        }
+      };
+
+      let cleaned = false;
+      const cleanup = ({ flush = true } = {}) => {
+        if (cleaned) return;
+        cleaned = true;
+        stopAutoScroll();
+        clearActivePointerDragCleanup(abortDrag);
+        uiState.dragging = false;
+        clearMarkers();
+        sourceTile?.classList.remove('is-dragging');
+        moveTarget.removeEventListener('pointermove', onMove);
+        moveTarget.removeEventListener('pointerup', onUp);
+        moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
+        if (captured) handle.removeEventListener('lostpointercapture', onCancel);
+        try {
+          if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        if (flush) flushDeferredDragUpdates();
+      };
+      const abortDrag = () => cleanup({ flush: false });
+      setActivePointerDragCleanup(abortDrag);
+      const onCancel = (cancelEv) => {
+        if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
+        cleanup();
+      };
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
+      };
+      const onUp = async (upEv) => {
+        if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
+        const visibleIds = readVisibleProviderQuotaIds(gridEl);
+        const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < visibleIds.length;
+        if (didMove) {
+          uiState.pendingToolResult = null;
+          uiState.pendingRenderAfterDrag = false;
+        }
+        cleanup({ flush: !didMove });
+        if (!didMove) return;
+        const nextVisibleIds = [...visibleIds];
+        const [moved] = nextVisibleIds.splice(fromIdx, 1);
+        nextVisibleIds.splice(insertIdx, 0, moved);
+        const nextAllIds = mergeVisibleOrderIntoAll(gridEl, nextVisibleIds);
+        const nextOrder = applyVisibleProviderQuotaOrder(
+          uiState.data.config?.routing?.providerQuotaOrder,
+          nextAllIds,
+          Object.keys(uiState.data.config?.providers || {}),
+        );
+        await saveRoutingLocked({ routing: { providerQuotaOrder: nextOrder } }, 'toastPrioritySaved');
+      };
+      moveTarget.addEventListener('pointermove', onMove);
+      moveTarget.addEventListener('pointerup', onUp);
+      moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
+      if (captured) handle.addEventListener('lostpointercapture', onCancel);
+    });
+
+    handle.addEventListener('keydown', async (ev) => {
+      if (
+        uiState.routingSaving ||
+        isConfigLockedByActiveRun() ||
+        (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')
+      ) {
+        return;
+      }
+      const gridEl = panelRoot.querySelector('[data-provider-quota-grid="1"]');
+      if (!gridEl) return;
+      const tileEls = readVisibleProviderQuotaTiles(gridEl);
+      const visibleIds = readVisibleProviderQuotaIds(gridEl);
+      const sourceTile = handle.closest('[data-provider-quota-id]');
+      const idx = sourceTile ? tileEls.indexOf(sourceTile) : -1;
+      if (idx < 0 || idx >= visibleIds.length) return;
+      let delta = 0;
+      if (ev.key === 'ArrowLeft') {
+        delta = -1;
+      } else if (ev.key === 'ArrowRight') {
+        delta = 1;
+      } else {
+        const curRect = tileEls[idx]?.getBoundingClientRect();
+        let cols = 1;
+        if (curRect) {
+          const tol = Math.max(12, curRect.height * 0.5);
+          cols = Math.max(
+            1,
+            tileEls.filter((el) => Math.abs(el.getBoundingClientRect().top - curRect.top) <= tol).length,
+          );
+        }
+        delta = ev.key === 'ArrowUp' ? -cols : cols;
+      }
+      const target = idx + delta;
+      if (target < 0 || target >= visibleIds.length) return;
+      ev.preventDefault();
+      const movedId = visibleIds[idx];
+      const nextVisibleIds = [...visibleIds];
+      const [moved] = nextVisibleIds.splice(idx, 1);
+      nextVisibleIds.splice(target, 0, moved);
+      const nextAllIds = mergeVisibleOrderIntoAll(gridEl, nextVisibleIds);
+      const nextOrder = applyVisibleProviderQuotaOrder(
+        uiState.data.config?.routing?.providerQuotaOrder,
+        nextAllIds,
+        Object.keys(uiState.data.config?.providers || {}),
+      );
+      const ok = await saveRoutingLocked({ routing: { providerQuotaOrder: nextOrder } }, 'toastPrioritySaved');
+      if (ok) {
+        const nextHandle = [...panelRoot.querySelectorAll('[data-provider-quota-drag-id]')].find(
+          (el) => el.dataset.providerQuotaDragId === movedId,
+        );
+        if (nextHandle) {
+          nextHandle.focus({ preventScroll: true });
+          nextHandle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      }
+    });
+  });
+
+  }
+
+  function bindRoutingTabEvents() {
+  const routingExt = typeof extensions !== 'undefined' ? extensions?.routing : null;
+  const extCtx = { byId, domId, idAttrs, qs, qsa, uiState, tr, esc, callTool, showToast, openExternalUrl, getRefreshCooldownMs, panelRoot };
   const activeStages = routingExt?.getActiveStages ? routingExt.getActiveStages(uiState.data?.config) : ['plan', 'implement'];
   for (const stage of activeStages) {
     const sel = panelRoot.querySelector(`.add-slot-provider[data-stage="${stage}"]`);
@@ -1871,55 +2669,6 @@ export function createRoutingTab(ctx) {
       }
     });
   });
-
-  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null, toastVars = null) => {
-    if (uiState.routingSaving) return false;
-    const startTab = uiState.tab;
-    uiState.routingSaving = true;
-    const epoch = bumpStateEpoch();
-    uiState.pendingToolResult = null;
-    uiState.pendingRenderAfterEdit = false;
-    uiState.inFlightMutations++;
-    if (triggerBtn) triggerBtn.disabled = true;
-    const lockedSelects = [...panelRoot.querySelectorAll('[data-stage-mode], [data-stage-concurrency]')];
-    lockedSelects.forEach((s) => {
-      s.disabled = true;
-    });
-    try {
-      const args = payload && (payload.routing || payload.failover) ? payload : { routing: payload };
-      const res = await callTool('app_save_routing', args);
-      if (epoch !== uiState.stateEpoch) return false;
-      uiState.pendingToolResult = null;
-      uiState.data.config = res.config;
-      if (args.routing) uiState.editingSlot = null;
-      uiState.routingSaving = false;
-      showToast(toastVars ? tr(toastKey, toastVars) : tr(toastKey));
-      renderAfterMutation(startTab, { preserveView: false });
-      return true;
-    } catch (e) {
-      if (epoch !== uiState.stateEpoch) return false;
-      showToast(e?.message || tr('actionFailed'));
-      if (isConfigLockedError(e)) await syncActiveRunsAfterLockError(e);
-      return false;
-    } finally {
-      uiState.inFlightMutations = Math.max(0, uiState.inFlightMutations - 1);
-      uiState.routingSaving = false;
-      const lockedByRun = isConfigLockedByActiveRun();
-      if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = lockedByRun;
-      panelRoot.querySelectorAll('[data-stage-mode], [data-stage-concurrency]').forEach((s) => {
-        s.disabled = lockedByRun;
-      });
-      if (
-        uiState.inFlightMutations === 0 &&
-        (uiState.pendingRenderAfterEdit || uiState.pendingToolResult) &&
-        !uiState.dragging &&
-        !uiState.editingSlot &&
-        !isEditingFormInput()
-      ) {
-        flushDeferredEditUpdates();
-      }
-    }
-  };
 
   panelRoot.querySelectorAll('[data-stage-mode]').forEach((sel) => {
     sel.addEventListener('change', async (ev) => {
@@ -3195,7 +3944,11 @@ export function createRoutingTab(ctx) {
       const onUp = async (upEv) => {
         if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
         const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < rowEls.length;
-        cleanup();
+        if (didMove) {
+          uiState.pendingToolResult = null;
+          uiState.pendingRenderAfterDrag = false;
+        }
+        cleanup({ flush: !didMove });
         if (!didMove) return;
         const nextList = getSavedScenarioPresets();
         if (fromIdx >= nextList.length || insertIdx >= nextList.length) return;
@@ -3227,5 +3980,5 @@ export function createRoutingTab(ctx) {
   routingExt?.bindEvents?.(extCtx, { saveRoutingLocked });
   }
 
-  return { renderRoutingTab, bindRoutingTabEvents };
+  return { renderQuotasTab, renderRoutingTab, bindQuotasTabEvents, bindRoutingTabEvents };
 }

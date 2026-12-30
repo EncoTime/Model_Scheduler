@@ -4,10 +4,10 @@
  * configuration isolated outside the shared core layer.
  */
 
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { resolveSafeHomedir, stripWinExtendedPrefix } from '#core/runners/base.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
 import {
   measureSkillDescriptionLength as agyMeasureSkillDescriptionLength,
@@ -16,11 +16,12 @@ import {
 
 export function resolveHostDataSurface(
   rawDataDir = '',
-  { env = process.env, home = homedir(), platform = process.platform } = {},
+  { env = process.env, home = null, platform = process.platform } = {},
 ) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : resolveSafeHomedir();
   const explicitSurface = String(env?.MODEL_SCHEDULER_SURFACE || '').trim().toLowerCase();
   const explicitOverride = String(env?.MODEL_SCHEDULER_DATA_DIR || '').trim();
-  const trimmedRaw = String(rawDataDir || '').trim();
+  const trimmedRaw = stripWinExtendedPrefix(String(rawDataDir || '').trim());
   const normRaw = trimmedRaw.replace(/\\/gu, '/').toLowerCase();
 
   let hostSurface = VALID_HOST_SURFACES.has(explicitSurface) ? explicitSurface : '';
@@ -38,13 +39,19 @@ export function resolveHostDataSurface(
     }
   }
 
-  const canonicalHomeDir = join(home, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  const canonicalHomeDir = effectiveHome
+    ? join(effectiveHome, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler')
+    : join('.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
   const caseInsensitive = platform === 'win32' || platform === 'darwin';
-  const normHome = resolve(home).replace(/\\/gu, '/').replace(/\/+$/u, '');
+  const normHome = effectiveHome
+    ? stripWinExtendedPrefix(resolve(effectiveHome)).replace(/\\/gu, '/').replace(/\/+$/u, '')
+    : '';
   const cmpHome = caseInsensitive ? normHome.toLowerCase() : normHome;
   const isDefaultSurfacePath = (candidate) => {
-    if (!candidate) return false;
-    const normAbs = resolve(candidate).replace(/\\/gu, '/').replace(/\/+$/u, '');
+    if (!candidate || !cmpHome) return false;
+    const normAbs = stripWinExtendedPrefix(resolve(stripWinExtendedPrefix(candidate)))
+      .replace(/\\/gu, '/')
+      .replace(/\/+$/u, '');
     const cmpAbs = caseInsensitive ? normAbs.toLowerCase() : normAbs;
     return ['antigravity', 'antigravity-cli', 'antigravity-ide'].some(
       (surfaceDir) => cmpAbs === `${cmpHome}/.gemini/${surfaceDir}/plugin_data/model-scheduler`,
@@ -81,7 +88,7 @@ export const AGY_STORE_PROFILE = {
   providerTemplates: PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-backup',
   defaultHostSurface: 'app',
-  defaultPluginVersion: '3.4.2',
+  defaultPluginVersion: '3.5.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'model-scheduler-plugin.zip',
   resolveHostDataSurface,

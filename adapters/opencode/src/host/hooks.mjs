@@ -116,6 +116,7 @@ export function createOpencodeHookController(service, { defaultCwd = '' } = {}) 
 
   function onPrompt(event) {
     if (isDisabled()) return;
+    if (service.store.config?.routing?.workflowEnabled === false) return;
     const sessionID = String(event?.sessionID || '').trim();
     if (!sessionID) return;
     const text = String(event?.prompt?.text || '');
@@ -134,6 +135,7 @@ export function createOpencodeHookController(service, { defaultCwd = '' } = {}) 
     if (!WRITE_ACTIONS.has(action)) return;
 
     const config = service.store.config;
+    if (config?.routing?.workflowEnabled === false) return;
     if (config?.triggerMode !== 'global') return;
 
     const sessionID = String(event.sessionID || '').trim();

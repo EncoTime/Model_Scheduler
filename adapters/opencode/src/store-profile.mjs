@@ -4,21 +4,29 @@
  * and optional `agy`/`dsh` subscription channels isolated inside `adapters/opencode/`.
  */
 
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { OPENCODE_PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import {
+  getEnvCaseInsensitive,
+  normalizePathForCompare,
+  resolveSafeHomedir,
+} from '#core/runners/base.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
+import { createDirectRoutingExtension } from '#direct-gateway/routing-extension.mjs';
 
 export function resolveHostDataSurface(
   rawDataDir = '',
-  { env = process.env, home = homedir(), hostProfile = '' } = {},
+  { env = process.env, home = null, hostProfile = '' } = {},
 ) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : resolveSafeHomedir();
   const explicitSurface = String(hostProfile || env?.MODEL_SCHEDULER_SURFACE || '').trim().toLowerCase();
   const explicitOverride = String(env?.MODEL_SCHEDULER_OPENCODE_DATA_DIR || env?.MODEL_SCHEDULER_DATA_DIR || '').trim();
   const trimmedRaw = String(rawDataDir || '').trim();
-  const xdgDataHome = String(env?.XDG_DATA_HOME || '').trim() || join(home, '.local', 'share');
-  const canonicalHomeDir = join(xdgDataHome, 'opencode', 'plugin_data', 'model-scheduler');
+  const xdgDataHome =
+    String(getEnvCaseInsensitive(env, 'XDG_DATA_HOME') || '').trim() ||
+    (effectiveHome ? join(effectiveHome, '.local', 'share') : join('.local', 'share'));
+  const canonicalHomeDir = resolve(join(xdgDataHome, 'opencode', 'plugin_data', 'model-scheduler'));
 
   const hostSurface = VALID_HOST_SURFACES.has(explicitSurface)
     ? explicitSurface
@@ -27,7 +35,7 @@ export function resolveHostDataSurface(
       : 'cli';
 
   if (explicitOverride) {
-    if (!trimmedRaw || resolve(trimmedRaw) === resolve(canonicalHomeDir)) {
+    if (!trimmedRaw || normalizePathForCompare(trimmedRaw) === normalizePathForCompare(canonicalHomeDir)) {
       return { canonicalDataDir: resolve(explicitOverride), hostSurface, rawDataDir: trimmedRaw };
     }
   }
@@ -52,12 +60,12 @@ export const OPENCODE_STORE_PROFILE = {
   providerTemplates: OPENCODE_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-opencode-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.4.2',
+  defaultPluginVersion: '3.5.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'opencode-model-scheduler.tgz',
   resolveHostDataSurface,
-  extraRoutingStages: [],
-  routingExtension: null,
+  extraRoutingStages: ['direct'],
+  routingExtension: createDirectRoutingExtension({ defaultDirectSlot: null }),
   emitSessionId: true,
   builtinErrorMessages: {
     bindBuiltin: 'Custom providers cannot bind the built-in opencode subscription CLI.',

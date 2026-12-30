@@ -93,7 +93,8 @@ export function mountConsole(rootEl, options = {}) {
       </header>
 
       <nav class="tabbar" role="tablist" aria-label="Model Scheduler Navigation">
-        <button type="button" class="tab-btn active" role="tab" ${idAttrs("tab-routing")} aria-controls="${domId("panel-root")}" aria-selected="true" tabindex="0" data-tab="routing">路由与额度</button>
+        <button type="button" class="tab-btn active" role="tab" ${idAttrs("tab-quotas")} aria-controls="${domId("panel-root")}" aria-selected="true" tabindex="0" data-tab="quotas">额度</button>
+        <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-routing")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="routing">路由</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-providers")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="providers">渠道与模型</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-keys")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="keys">密钥管理</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-clis")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="clis">CLI 环境</button>
@@ -104,7 +105,7 @@ export function mountConsole(rootEl, options = {}) {
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-language")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="language">语言/Language</button>
       </nav>
 
-      <main class="workspace" ${idAttrs("panel-root")} role="tabpanel" aria-labelledby="${domId("tab-routing")}">
+      <main class="workspace" ${idAttrs("panel-root")} role="tabpanel" aria-labelledby="${domId("tab-quotas")}">
         <div class="loading-box">正在连接 Model Scheduler 服务...</div>
       </main>
 
@@ -174,11 +175,13 @@ const uiState = {
     ),
     DEFAULT_FALLBACK_LANGUAGE,
   ) : initialLangPref,
-  tab: hostBridge.initialTab || 'routing',
+  tab: hostBridge.initialTab || 'quotas',
   selectedProvider: builtinProviderId,
   selectedKeyPool: null,
   providerPickerMode: null, // null | 'list' | 'form'
   providerPickerSearch: '',
+  providerQuotaFilter: 'all',
+  providerQuotaSearch: '',
   providerDraft: null, // { templateId, name, defaultBaseUrl, baseUrl, wireApi }
   modelSearch: '',
   diagnosticsText: '',
@@ -650,6 +653,7 @@ function syncStaticChrome({ force = false } = {}) {
   if (tabbarEl) tabbarEl.setAttribute('aria-label', tr('tabNavLabel'));
 
   const tabLabels = {
+    quotas: tr('tabQuotas'),
     routing: tr('tabRouting'),
     providers: tr('tabProviders'),
     keys: tr('tabKeys'),
@@ -725,7 +729,7 @@ async function fetchProviderQuotas({
   if (uiState.providerQuotaLoading && !forceRefresh) return false;
   const hasPayg = Object.values(uiState.data?.config?.providers || {}).some((p) => p && p.kind === 'payg' && p.enabled);
   if (!hasPayg && !providerId) return false;
-  const relevantTabs = ['routing', 'keys'];
+  const relevantTabs = ['quotas', 'keys'];
   const mySeq = (uiState.providerQuotaReqSeq = (uiState.providerQuotaReqSeq || 0) + 1);
   uiState.providerQuotaLoading = true;
   if (suppressRender) patchRefreshButtons();
@@ -810,7 +814,7 @@ async function fetchAgyQuota({
   onDone = null,
 } = {}) {
   if (!uiState.data?.clis?.agy?.installed || (uiState.quotaLoading && !forceRefresh)) return false;
-  const relevantTabs = ['routing'];
+  const relevantTabs = ['quotas', 'routing'];
   const mySeq = (uiState.agyQuotaReqSeq = (uiState.agyQuotaReqSeq || 0) + 1);
   uiState.quotaLoading = true;
   if (suppressRender) patchRefreshButtons();
@@ -876,7 +880,7 @@ async function fetchOpencodeQuota({
     (p) => p && p.cli === 'opencode' && p.enabled,
   );
   if (!hasOpencode) return false;
-  const relevantTabs = ['routing'];
+  const relevantTabs = ['quotas', 'routing'];
   const mySeq = (uiState.opencodeQuotaReqSeq = (uiState.opencodeQuotaReqSeq || 0) + 1);
   uiState.opencodeQuotaLoading = true;
   if (suppressRender) patchRefreshButtons();
@@ -941,7 +945,7 @@ async function fetchColabQuota({
   const colabEnabled = Boolean(uiState.data?.config?.colabMonitor?.enabled);
   const colabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
   if (!colabEnabled || !colabInstalled) return false;
-  const relevantTabs = ['routing'];
+  const relevantTabs = ['quotas'];
   const mySeq = (uiState.colabQuotaReqSeq = (uiState.colabQuotaReqSeq || 0) + 1);
   uiState.colabQuotaLoading = true;
   if (suppressRender) patchRefreshButtons();
@@ -1286,7 +1290,7 @@ async function probeColabStatus({ forceRefresh = false, bypassBurstGuard = false
       if (uiState.tab === 'colab') {
         void fetchColabOverview({ forceRefresh: false, silent: true });
       } else {
-        deferOrRenderForTabs(['routing', 'colab']);
+        deferOrRenderForTabs(['quotas', 'colab']);
       }
       return true;
     }
@@ -1297,7 +1301,7 @@ async function probeColabStatus({ forceRefresh = false, bypassBurstGuard = false
         error: nextQuota.error || '',
         errorCode: nextQuota.errorCode || '',
       });
-      deferOrRenderForTabs(['routing', 'colab']);
+      deferOrRenderForTabs(['quotas', 'colab']);
       if (COLAB_AUTH_WAIT_ERROR_CODES.has(nextQuota.errorCode)) {
         armColabAuthWatch();
       } else {
@@ -1317,7 +1321,7 @@ async function probeColabStatus({ forceRefresh = false, bypassBurstGuard = false
         if (uiState.tab === 'colab' && nextQuota.assignmentsCount !== prevQuota?.assignmentsCount) {
           void fetchColabOverview({ forceRefresh: false, silent: true });
         } else {
-          deferOrRenderForTabs(['routing', 'colab']);
+          deferOrRenderForTabs(['quotas', 'colab']);
         }
       }
       return false;
@@ -1326,7 +1330,7 @@ async function probeColabStatus({ forceRefresh = false, bypassBurstGuard = false
     const nextErrCode = String(nextQuota.errorCode || '');
     if (nextErrCode !== prevErrorCode) {
       uiState.data.colabQuota = nextQuota;
-      deferOrRenderForTabs(['routing', 'colab']);
+      deferOrRenderForTabs(['quotas', 'colab']);
     }
     if (!COLAB_AUTH_WAIT_ERROR_CODES.has(nextErrCode)) {
       stopColabAuthPolling();
@@ -1351,7 +1355,7 @@ function ensureColabAuthPolling() {
   const canPoll = Boolean(
     !document.hidden &&
       uiState.data &&
-      ['routing', 'colab'].includes(uiState.tab) &&
+      ['quotas', 'colab'].includes(uiState.tab) &&
       uiState.data?.config?.colabMonitor?.enabled &&
       uiState.data?.clis?.colab?.installed,
   );
@@ -1392,7 +1396,7 @@ function ensureColabAuthPolling() {
       if (
         document.hidden ||
         !uiState.data ||
-        !['routing', 'colab'].includes(uiState.tab) ||
+        !['quotas', 'colab'].includes(uiState.tab) ||
         !uiState.data?.config?.colabMonitor?.enabled ||
         !uiState.data?.clis?.colab?.installed
       ) {
@@ -1584,7 +1588,7 @@ function handleColabReturnFocus() {
     void fetchColabDriveStatus({ silent: true, forceRefresh: driveWatching });
   }
   const activeAuthWatch = isColabFastAuthPolling() && uiState.colabAuthWatchUntilMs > now;
-  if (!['routing', 'colab'].includes(uiState.tab) && !activeAuthWatch) return;
+  if (!['quotas', 'colab'].includes(uiState.tab) && !activeAuthWatch) return;
   if (now - (uiState.colabLastAutoCheckAtMs || 0) < COLAB_FOCUS_REFRESH_MIN_GAP_MS) return;
   if (!uiState.data?.clis?.colab?.installed) {
     uiState.colabLastAutoCheckAtMs = now;
@@ -1593,7 +1597,7 @@ function handleColabReturnFocus() {
       .then((det) => {
         if (epoch !== uiState.stateEpoch || !uiState.data || !det?.clis?.colab?.installed) return;
         uiState.data.clis = det.clis;
-        deferOrRenderForTabs(['clis', 'routing', 'colab']);
+        deferOrRenderForTabs(['clis', 'quotas', 'colab']);
         if (uiState.tab === 'colab') {
           void fetchColabOverview({ forceRefresh: false, silent: true });
         } else {
@@ -2112,7 +2116,7 @@ function ensureCliJobPolling() {
           if (!patchedLogs) {
             const needsRender =
               uiState.tab === 'clis' ||
-              (installedChanged && (uiState.tab === 'keys' || uiState.tab === 'routing' || uiState.tab === 'colab'));
+              (installedChanged && (uiState.tab === 'keys' || uiState.tab === 'quotas' || uiState.tab === 'routing' || uiState.tab === 'colab'));
             if (needsRender && !uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
               render({ preserveView: true });
             } else {
@@ -2158,7 +2162,7 @@ function ensureCliJobPolling() {
   }
 }
 
-const LOCKED_CONFIG_TABS = new Set(['routing', 'providers', 'keys', 'clis', 'backup']);
+const LOCKED_CONFIG_TABS = new Set(['quotas', 'routing', 'providers', 'keys', 'clis', 'colab', 'backup']);
 
 function getActiveRunsList(data = uiState.data) {
   if (!data) return [];
@@ -2463,7 +2467,7 @@ async function fetchColabOverview({
   const colabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
   if (!colabEnabled || !colabInstalled) return false;
   if (uiState.colabOverviewLoading && !forceRefresh) return false;
-  const relevantTabs = ['colab', 'routing'];
+  const relevantTabs = ['colab', 'quotas'];
   const mySeq = (uiState.colabOverviewReqSeq = (uiState.colabOverviewReqSeq || 0) + 1);
   uiState.colabOverviewLoading = true;
   if (suppressRender) patchRefreshButtons();
@@ -2616,7 +2620,7 @@ function setTab(tabName, { focusTab = false } = {}) {
   } else {
     ensureColabDriveAuthPolling();
   }
-  if (tabName === 'routing' && uiState.data?.config?.colabMonitor?.enabled && uiState.data?.clis?.colab?.installed) {
+  if (tabName === 'quotas' && uiState.data?.config?.colabMonitor?.enabled && uiState.data?.clis?.colab?.installed) {
     if (isColabFastAuthPolling()) {
       armColabAuthWatch();
       void probeColabStatus({ forceRefresh: false, bypassBurstGuard: false });
@@ -3207,6 +3211,7 @@ const GRIP_ICON_SVG = `<svg width="14" height="16" viewBox="0 0 14 16" fill="cur
 </svg>`;
 
 const INFO_TIP_ICON_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 2.2v4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="9.2" r="0.95" fill="currentColor"/></svg>`;
+const INFO_TIP_QUESTION_ICON_SVG = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.2 4.3a1.9 1.9 0 0 1 3.65.65c0 1.15-1.35 1.35-1.75 2.05-.07.12-.1.28-.1.45" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="9.55" r="0.9" fill="currentColor"/></svg>`;
 
 function formatInfoTipBodyHtml(cleanText) {
   const lines = String(cleanText ?? '')
@@ -3242,7 +3247,7 @@ function formatInfoTipBodyHtml(cleanText) {
   return parts.join('');
 }
 
-function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
+function renderInfoTip({ id, text, title = '', bodyId = '', label = '', icon = 'info' } = {}) {
   const cleanText = String(text ?? '').trim();
   if (!cleanText) return '';
   const safeId = String(id || 'info').replace(/[^A-Za-z0-9_-]/gu, '-');
@@ -3250,6 +3255,7 @@ function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
   const cleanTitle = String(title ?? '').trim();
   const displayTitle = cleanTitle || tr('infoTipLabel');
   const btnLabel = String(label || (cleanTitle ? `${tr('infoTipLabel')}: ${cleanTitle}` : tr('infoTipLabel')));
+  const iconSvg = icon === 'question' ? INFO_TIP_QUESTION_ICON_SVG : INFO_TIP_ICON_SVG;
   return `<span class="info-tip">
     <button
       type="button"
@@ -3259,7 +3265,7 @@ function renderInfoTip({ id, text, title = '', bodyId = '', label = '' } = {}) {
       aria-label="${esc(btnLabel)}"
       aria-expanded="false"
       aria-controls="${esc(popId)}"
-    >${INFO_TIP_ICON_SVG}</button>
+    >${iconSvg}</button>
     <div
       id="${esc(popId)}"
       class="info-tip-popover"
@@ -3435,7 +3441,7 @@ function ensurePackyCatalogLoaded() {
     .then((res) => {
       if (reqSeq === uiState.packyCatalogReqSeq && epoch === uiState.stateEpoch && res?.catalog) {
         uiState.packyCatalog = res.catalog;
-        if (['keys', 'providers', 'routing'].includes(uiState.tab) && !isEditingFormInput() && !uiState.dragging && !uiState.editingSlot) {
+        if (['keys', 'providers', 'quotas', 'routing'].includes(uiState.tab) && !isEditingFormInput() && !uiState.dragging && !uiState.editingSlot) {
           render({ preserveView: true });
         }
       }
@@ -3643,7 +3649,8 @@ if (typeof extensionsOption === 'function') {
     uiState, tr, esc, callTool, runMutation, showToast, render, renderAfterMutation,
     deferOrRenderForTabs, canSafeBackgroundRender, patchRefreshButtons, startRefreshCooldown,
     getRefreshCooldownMs, renderRefreshButtonMarkup, renderInfoTip, formatQueryTime, formatMoney,
-    formatLocalTimestamp, isConfigLockedByActiveRun, isEditingFormInput, openExternalUrl,
+    formatLocalTimestamp, formatQuotaWindowI18n, formatResetCountdownI18n,
+    isConfigLockedByActiveRun, isEditingFormInput, openExternalUrl,
     copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog,
     syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast,
     writeDismissedUpdateVersion, bumpStateEpoch, filterStaleIncomingCooldowns,
@@ -3764,6 +3771,7 @@ const tabCtx = {
   runnerDisplayName,
   selectCopyShortcutToast,
   setActivePointerDragCleanup,
+  setProviderQuotaLayoutCleanup,
   setTab,
   showToast,
   startRefreshCooldown,
@@ -4032,6 +4040,15 @@ function captureFocusSelector(root) {
   if (el.dataset?.keyDragIndex !== undefined) {
     return `.key-drag-handle[data-key-drag-index="${escapeAttrSelectorValue(el.dataset.keyDragIndex)}"]`;
   }
+  if (el.dataset?.providerQuotaDragId) {
+    return `[data-provider-quota-drag-id="${escapeAttrSelectorValue(el.dataset.providerQuotaDragId)}"]`;
+  }
+  if (el.dataset?.pqSearch) {
+    return `[data-pq-search="${escapeAttrSelectorValue(el.dataset.pqSearch)}"]`;
+  }
+  if (el.dataset?.pqFilter) {
+    return `[data-pq-filter="${escapeAttrSelectorValue(el.dataset.pqFilter)}"]`;
+  }
   if (el.dataset?.stageMode) return `[data-stage-mode="${escapeAttrSelectorValue(el.dataset.stageMode)}"]`;
   if (el.dataset?.stageConcurrency) return `[data-stage-concurrency="${escapeAttrSelectorValue(el.dataset.stageConcurrency)}"]`;
   if (el.dataset?.refreshKey) return `[data-refresh-key="${escapeAttrSelectorValue(el.dataset.refreshKey)}"]`;
@@ -4084,12 +4101,31 @@ function cleanupActivePointerDrag() {
   }
 }
 
+let providerQuotaLayoutCleanup = null;
+
+function setProviderQuotaLayoutCleanup(fn) {
+  cleanupProviderQuotaLayoutObserver();
+  providerQuotaLayoutCleanup = typeof fn === 'function' ? fn : null;
+}
+
+function cleanupProviderQuotaLayoutObserver() {
+  if (!providerQuotaLayoutCleanup) return;
+  const fn = providerQuotaLayoutCleanup;
+  providerQuotaLayoutCleanup = null;
+  try {
+    fn();
+  } catch {
+    // ignore
+  }
+}
+
 function render({ preserveView = false } = {}) {
   if (disposed) return;
   syncStaticChrome();
   patchRefreshButtons();
   if (!uiState.data) {
     cleanupActivePointerDrag();
+    cleanupProviderQuotaLayoutObserver();
     cleanupRunsTaskListOrientation();
     cleanupCustomVScrollbars();
     if (!byId('btn-retry-connect')) {
@@ -4149,9 +4185,11 @@ function render({ preserveView = false } = {}) {
   }
 
   cleanupActivePointerDrag();
+  cleanupProviderQuotaLayoutObserver();
   cleanupRunsTaskListOrientation();
   cleanupCustomVScrollbars();
-  if (uiState.tab === 'routing') panelRoot.innerHTML = routingTab.renderRoutingTab();
+  if (uiState.tab === 'quotas') panelRoot.innerHTML = routingTab.renderQuotasTab();
+  else if (uiState.tab === 'routing') panelRoot.innerHTML = routingTab.renderRoutingTab();
   else if (uiState.tab === 'providers') panelRoot.innerHTML = providersTab.renderProvidersTab();
   else if (uiState.tab === 'keys') panelRoot.innerHTML = keysTab.renderKeysTab();
   else if (uiState.tab === 'clis') panelRoot.innerHTML = clisTab.renderClisTab();
@@ -4569,7 +4607,7 @@ function closeAllFallbackInfoTips(exceptPopover = null) {
 if (!supportsNativePopoverApi()) {
   addDocListener('pointerdown', (ev) => {
     if (disposed) return;
-    if (ev.target?.closest?.('.info-tip')) return;
+    if (ev.target?.closest?.('.info-tip, .packy-group-more-wrap')) return;
     closeAllFallbackInfoTips();
   });
   addDocListener('keydown', (ev) => {
@@ -4706,6 +4744,7 @@ function bindPanelEvents() {
   });
 
   languageTab.bindLanguageTabEvents();
+  routingTab.bindQuotasTabEvents();
   routingTab.bindRoutingTabEvents();
   colabTab.bindColabTabEvents();
   backupTab.bindBackupTabEvents();
@@ -4874,8 +4913,8 @@ async function triggerBackgroundQuotaSync() {
     uiState.data?.colabQuota !== prevColab ||
     uiState.data?.providerQuotas !== prevPq;
   if (anyUpdated || snapshotChanged) {
-    deferOrRenderForTabs(['routing', 'keys']);
-  } else if (['routing', 'keys'].includes(uiState.tab)) {
+    deferOrRenderForTabs(['quotas', 'routing', 'keys']);
+  } else if (['quotas', 'routing', 'keys'].includes(uiState.tab)) {
     patchRefreshButtons();
   }
 }
@@ -4922,7 +4961,7 @@ topRefreshBtn?.addEventListener('click', async () => {
       forceRefresh: true,
       onTaskDone: () => {
         if (epoch !== uiState.stateEpoch) return;
-        deferOrRenderForTabs(['routing', 'keys']);
+        deferOrRenderForTabs(['quotas', 'routing', 'keys']);
         syncHeaderHealth();
       },
     });
@@ -4935,7 +4974,7 @@ topRefreshBtn?.addEventListener('click', async () => {
       succeededKeys = keys.filter((_, i) => settled[i]?.status === 'fulfilled' && settled[i].value === true);
     }
 
-    deferOrRenderForTabs(['routing', 'keys']);
+    deferOrRenderForTabs(['quotas', 'routing', 'keys']);
     syncHeaderHealth({ withChrome: true });
     ensureCliJobPolling();
     ensureUpdatePolling();
@@ -4993,6 +5032,7 @@ const cleanupTimers = () => {
 const cleanupPageResources = () => {
   cleanupTimers();
   cleanupActivePointerDrag();
+  cleanupProviderQuotaLayoutObserver();
   cleanupRunsTaskListOrientation();
   cleanupCustomVScrollbars();
 };
@@ -5038,8 +5078,10 @@ const syncOpenJsInfoTips = () => {
   openJs.forEach((pop) => {
     const isShowing = pop.classList.contains('is-open') || pop.matches?.(':popover-open');
     if (!isShowing) return;
-    const tipRoot = pop.closest?.('.info-tip');
-    const trig = tipRoot?.querySelector?.('.info-tip-btn');
+    const popId = pop.dataset?.infoTipPopover;
+    const trig = popId
+      ? panelRoot.querySelector(`[data-info-tip-trigger="${escapeAttrSelectorValue(popId)}"]`)
+      : pop.closest?.('.info-tip, .packy-group-more-wrap')?.querySelector?.('.info-tip-btn, .packy-group-more-btn');
     if (!trig || !trig.isConnected) return;
     const r = trig.getBoundingClientRect();
     if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
@@ -5118,7 +5160,7 @@ addDocListener("pointerdown", (ev) => {
 
 async function boot() {
   syncStaticChrome({ force: true });
-  if (uiState.tab && uiState.tab !== "routing") {
+  if (uiState.tab && uiState.tab !== "quotas") {
     qsa(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === uiState.tab;
       btn.classList.toggle("active", active);
@@ -5171,8 +5213,9 @@ async function boot() {
       if (uncached && !hostBridge.initialColabOverview) {
         const detectEpoch = uiState.stateEpoch;
         const detectSeq = ++uiState.cliDetectReqSeq;
-        const prevAgyInstalled = Boolean(uiState.data?.clis?.agy?.installed);
-        const prevColabInstalled = Boolean(uiState.data?.clis?.colab?.installed);
+        const prevClis = { ...(uiState.data?.clis || {}) };
+        const prevAgyInstalled = Boolean(prevClis.agy?.installed);
+        const prevColabInstalled = Boolean(prevClis.colab?.installed);
         void callTool("app_cli_detect", { checkLatest: false })
           .then((det) => {
             if (
@@ -5185,7 +5228,7 @@ async function boot() {
               return;
             }
             uiState.data.clis = det.clis;
-            deferOrRenderForTabs(["routing", "providers", "keys", "clis", "colab"]);
+            deferOrRenderForTabs(["quotas", "routing", "providers", "keys", "clis", "colab"]);
             const agyVisible = extensions?.routing?.isAgyQuotaVisible
               ? extensions.routing.isAgyQuotaVisible(uiState.data)
               : true;
@@ -5193,7 +5236,8 @@ async function boot() {
               (agyVisible && !prevAgyInstalled && Boolean(det.clis?.agy?.installed)) ||
               (!prevColabInstalled &&
                 Boolean(det.clis?.colab?.installed) &&
-                Boolean(uiState.data?.config?.colabMonitor?.enabled))
+                Boolean(uiState.data?.config?.colabMonitor?.enabled)) ||
+              Boolean(extensions?.shouldSyncExtraQuotaAfterCliDetect?.(prevClis, det.clis, uiState.data))
             ) {
               triggerBackgroundQuotaSync();
             }

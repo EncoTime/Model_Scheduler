@@ -3,12 +3,13 @@
  * DeepSeek Harness wrapper for compliant Google Colab runtime creation with bounded fallback retries.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabCreateCli } from '#core/colab-create-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
+const home = resolveSafeHomedir();
+const dshHome = String(process.env.DSH_HOME || '').trim() || (home ? join(home, '.dsh') : '.dsh');
 
 runColabCreateCli({
   defaultDataDirs: [

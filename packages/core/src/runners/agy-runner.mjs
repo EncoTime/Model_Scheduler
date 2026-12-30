@@ -7,10 +7,10 @@
 
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseAgyUsageDetails } from '../agy-quota.mjs';
+import { extractAgyUsagePayload, parseAgyUsageDetails } from '../agy-quota.mjs';
 import { parseAgyModelsOutput } from '../catalog.mjs';
 import { redactSecrets, safeShortMessage } from '../redactor.mjs';
 import {
@@ -27,6 +27,7 @@ import {
   hasMeaningfulErrorValue,
   nextRecursionDepth,
   resolveChildTimeoutBudget,
+  resolveSafeHomedir,
   runChildProcess,
 } from './base.mjs';
 
@@ -41,14 +42,17 @@ function parseBooleanSetting(value) {
   return Boolean(value);
 }
 
-export function readAgyCliSettings(homeDir = homedir(), env = process.env) {
+export function readAgyCliSettings(homeDir = '', env = process.env) {
   let parsed = {};
   try {
-    const settingsPath = join(homeDir || homedir(), '.gemini', 'antigravity-cli', 'settings.json');
-    const raw = readFileSync(settingsPath, 'utf8');
-    const json = JSON.parse(raw);
-    if (json && typeof json === 'object' && !Array.isArray(json)) {
-      parsed = json;
+    const resolvedHome = String(homeDir || '').trim() || resolveSafeHomedir();
+    if (resolvedHome) {
+      const settingsPath = join(resolvedHome, '.gemini', 'antigravity-cli', 'settings.json');
+      const raw = readFileSync(settingsPath, 'utf8');
+      const json = JSON.parse(raw);
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        parsed = json;
+      }
     }
   } catch {
     parsed = {};
@@ -109,6 +113,13 @@ export async function sweepStaleAgyTmp(dataDir, maxAgeMs = 24 * 60 * 60 * 1000) 
   }
 }
 
+const AGY_NOT_SIGNED_IN_RE =
+  /please\s+sign\s+in|not\s+(?:signed|logged)\s+in|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|sign\s+in\s+to\s+view\s+account\s+usage/iu;
+
+export function isAgyNotSignedInMessage(text) {
+  return AGY_NOT_SIGNED_IN_RE.test(String(text ?? ''));
+}
+
 export async function fetchAgyUsageFromCli(cliManager) {
   const cliSettings = readAgyCliSettings();
   const cliCreditsEnabled = Boolean(cliSettings.useG1Credits);
@@ -121,6 +132,7 @@ export async function fetchAgyUsageFromCli(cliManager) {
       cliCreditsEnabled,
       overageEnabled: false,
       credits: null,
+      errorCode: 'cli_missing',
       error: 'Antigravity CLI (agy) is not installed.',
     };
   }
@@ -132,6 +144,7 @@ export async function fetchAgyUsageFromCli(cliManager) {
       cliCreditsEnabled,
       overageEnabled: false,
       credits: null,
+      errorCode: '',
       error: '',
     };
   }
@@ -163,10 +176,12 @@ export async function fetchAgyUsageFromCli(cliManager) {
       cliCreditsEnabled,
       overageEnabled: false,
       credits: null,
+      errorCode: '',
       error: '',
     };
   }
   if (!res.ok) {
+    const errText = safeShortMessage(res.stderr || res.stdout || res.error || 'agy usage failed', agySecrets, 200);
     return {
       ok: false,
       groups: [],
@@ -174,10 +189,49 @@ export async function fetchAgyUsageFromCli(cliManager) {
       cliCreditsEnabled,
       overageEnabled: false,
       credits: null,
-      error: safeShortMessage(res.stderr || res.stdout || res.error || 'agy usage failed', agySecrets, 200),
+      errorCode: isAgyNotSignedInMessage(diagText) ? 'not_signed_in' : 'query_failed',
+      error: errText,
     };
   }
   const resolvedAuthMode = details.authMode || cliSettings.authMode;
+  const usagePayload = extractAgyUsagePayload(res.stdout);
+  const statusStr = String(usagePayload?.status ?? '').trim().toLowerCase();
+  const hasPayloadError = Boolean(
+    usagePayload &&
+      typeof usagePayload === 'object' &&
+      !Array.isArray(usagePayload) &&
+      (statusStr === 'error' ||
+        statusStr === 'failed' ||
+        usagePayload.is_error === true ||
+        hasMeaningfulErrorValue(usagePayload.error) ||
+        hasMeaningfulErrorValue(usagePayload.errors) ||
+        (extractDeepErrorStatus(usagePayload) ?? 0) >= 400 ||
+        (extractDeepErrorStatus(usagePayload.data) ?? 0) >= 400),
+  );
+  const exitZeroNotSignedIn =
+    details.groups.length === 0 &&
+    resolvedAuthMode !== 'gemini_api_key' &&
+    resolvedAuthMode !== 'adc' &&
+    isAgyNotSignedInMessage(diagText);
+  if (hasPayloadError || exitZeroNotSignedIn) {
+    const rawErr =
+      (usagePayload ? extractDeepErrorMessage(usagePayload) : '') ||
+      (hasMeaningfulErrorValue(usagePayload?.errors) ? extractErrorArrayText(usagePayload.errors) : '') ||
+      res.stderr ||
+      res.stdout ||
+      'agy usage failed';
+    const errText = safeShortMessage(rawErr, agySecrets, 200);
+    return {
+      ok: false,
+      groups: [],
+      authMode: resolvedAuthMode,
+      cliCreditsEnabled,
+      overageEnabled: false,
+      credits: null,
+      errorCode: isAgyNotSignedInMessage(`${rawErr}\n${diagText}`) ? 'not_signed_in' : 'query_failed',
+      error: errText,
+    };
+  }
   return {
     ok: true,
     groups: details.groups,
@@ -185,6 +239,7 @@ export async function fetchAgyUsageFromCli(cliManager) {
     cliCreditsEnabled,
     overageEnabled: Boolean(details.overageEnabled),
     credits: details.credits ?? null,
+    errorCode: '',
     error:
       details.groups.length === 0 && resolvedAuthMode === 'account'
         ? 'agy usage returned no quota rows (may be using Gemini API key mode).'
@@ -906,7 +961,7 @@ export async function runAgyTask({
       res.ok &&
       !parsedError &&
       !agyReportedTimeout &&
-      !(parsedInfo.agyError && parsedInfo.agyError.retryable === false) &&
+      !parsedInfo.agyError &&
       isOkStatus &&
       (stage === 'implement' || Boolean(output));
     const activeAgyError =

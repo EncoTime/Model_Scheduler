@@ -588,7 +588,13 @@ export class ModelSchedulerHostService {
     }
 
     if (res.ok) {
-      const uniqueModels = [...new Set((res.models || []).map((m) => String(m).trim()).filter(Boolean))];
+      const uniqueModels = [
+        ...new Set(
+          (res.models || [])
+            .map((m) => String(m ?? '').replace(/[\r\n\u0000-\u001F\u007F]+/gu, '').trim())
+            .filter(Boolean),
+        ),
+      ];
       res = { ...res, models: uniqueModels };
       if (this.router.getActiveRunsSummary().length === 0) {
         const latestProvider = this._getOwnProvider(providerId);
@@ -1767,6 +1773,7 @@ export class ModelSchedulerHostService {
         let latestPackyCatalog = null;
         if (args.forceRefresh !== false && (this.router?.getActiveRunsSummary?.().length || 0) === 0) {
           for (const provider of targets) {
+            if ((this.router?.getActiveRunsSummary?.().length || 0) !== 0) break;
             if (!isPackyCodeProvider(provider, this._getEffectiveBaseUrl(provider))) continue;
             const balanceAuth = this.store.getBalanceAuth(provider.id);
             if (!balanceAuth?.systemAccessToken || !balanceAuth?.userId) continue;
@@ -1782,6 +1789,7 @@ export class ModelSchedulerHostService {
               fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
               logger: this.logger,
               refreshConsoleSourced: Boolean(args.providerId),
+              canWrite: () => (this.router?.getActiveRunsSummary?.().length || 0) === 0,
             }).catch(() => null);
             if (syncRes?.ok && syncRes.matchedCount > 0) packyGroupSynced = true;
             if (syncRes?.packyCatalog) latestPackyCatalog = syncRes.packyCatalog;
@@ -1806,16 +1814,18 @@ export class ModelSchedulerHostService {
         const prevScenarioJson = JSON.stringify(prevSnapshot.scenarioPresets || []);
         const routingPatch = args.routing && typeof args.routing === 'object' ? args.routing : args;
         const updated = await this.store.updateRouting(routingPatch, args.failover);
-        this._onAfterSaveRouting({ routing: prevSnapshot }, this.store.config);
+        await this._onAfterSaveRouting({ routing: prevSnapshot }, this.store.config);
         const nextStage1 = getActiveStagePrompt(this.store.config, 'overall');
         const nextScenarioJson = JSON.stringify(this.store.config?.routing?.scenarioPresets || []);
         if (nextStage1 !== prevStage1 || nextScenarioJson !== prevScenarioJson) {
           this._emitTriggersChanged();
         }
         this._emitConfigChanged();
+        const extraFields = typeof this._getSaveRoutingExtras === 'function' ? this._getSaveRoutingExtras() : {};
         return {
           ok: true,
           ...updated,
+          ...(extraFields && typeof extraFields === 'object' ? extraFields : {}),
           config: this.store.getConfig(),
           cooldowns: this.store.getAllCooldowns(),
         };
@@ -1926,6 +1936,7 @@ export class ModelSchedulerHostService {
               fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
               logger: this.logger,
               refreshConsoleSourced: true,
+              canWrite: () => (this.router?.getActiveRunsSummary?.().length || 0) === 0,
             }).catch(() => null);
           }
         }
@@ -2004,6 +2015,7 @@ export class ModelSchedulerHostService {
             opencodeEffortsCache: this.opencodeEffortsCache,
             fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
             logger: this.logger,
+            canWrite: () => (this.router?.getActiveRunsSummary?.().length || 0) === 0,
           }).catch(() => null);
           if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
         } else if (action === 'bulk_import') {
@@ -2025,6 +2037,7 @@ export class ModelSchedulerHostService {
               opencodeEffortsCache: this.opencodeEffortsCache,
               fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
               logger: this.logger,
+              canWrite: () => (this.router?.getActiveRunsSummary?.().length || 0) === 0,
             }).catch(() => null);
             if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
           }
@@ -2133,6 +2146,8 @@ export class ModelSchedulerHostService {
           keyTokenGroups: keyGroups,
         });
 
+        const canWriteNow = () => (this.router?.getActiveRunsSummary?.().length || 0) === 0;
+        let writeSkipped = false;
         if (
           isUnifiedPacky ||
           packyCompliance.skipHttpProbe ||
@@ -2157,38 +2172,54 @@ export class ModelSchedulerHostService {
                 : tokenRes.directGroup
                   ? [tokenRes.directGroup]
                   : [];
-            if (tokenRes.ok && (tokenRes.tokenName || tokenRes.expiresAt || (directGroups.length > 0 && keyEntry.groupSource !== 'manual'))) {
-              await this.store.updateKeyMeta(providerId, keyId, {
-                ...(tokenRes.tokenName ? { tokenName: tokenRes.tokenName } : {}),
-                ...(tokenRes.expiresAt ? { expiresAt: tokenRes.expiresAt } : {}),
-                ...(directGroups.length > 0 && keyEntry.groupSource !== 'manual'
-                  ? { tokenGroup: directGroups[0], tokenGroups: directGroups, groupSource: 'api' }
-                  : {}),
-                ...(Array.isArray(tokenRes.directAutoGroups) && tokenRes.directAutoGroups.length > 0 && keyEntry.groupSource !== 'manual'
-                  ? { autoGroups: tokenRes.directAutoGroups }
-                  : {}),
-              }).catch(() => {});
+            if (
+              tokenRes.ok &&
+              (tokenRes.tokenName || tokenRes.expiresAt || (directGroups.length > 0 && keyEntry.groupSource !== 'manual'))
+            ) {
+              if (canWriteNow()) {
+                await this.store.updateKeyMeta(providerId, keyId, {
+                  ...(tokenRes.tokenName ? { tokenName: tokenRes.tokenName } : {}),
+                  ...(tokenRes.expiresAt ? { expiresAt: tokenRes.expiresAt } : {}),
+                  ...(directGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                    ? { tokenGroup: directGroups[0], tokenGroups: directGroups, groupSource: 'api' }
+                    : {}),
+                  ...(Array.isArray(tokenRes.directAutoGroups) && tokenRes.directAutoGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                    ? { autoGroups: tokenRes.directAutoGroups }
+                    : {}),
+                }).catch(() => {});
+              } else {
+                writeSkipped = true;
+              }
             }
             if (
               tokenRes.ok &&
               directGroups.length === 0 &&
-              keyEntry.groupSource !== 'manual' &&
-              (this.router?.getActiveRunsSummary?.().length || 0) === 0
+              keyEntry.groupSource !== 'manual'
             ) {
               const bAuth = this.store.getBalanceAuth(providerId);
               if (bAuth?.systemAccessToken && bAuth?.userId) {
-                await syncPackyConsoleGroups({
-                  store: this.store,
-                  providerId,
-                  providerBalanceCache: this.providerBalanceCache,
-                  fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
-                  logger: this.logger,
-                }).catch(() => null);
+                if (canWriteNow()) {
+                  const sRes = await syncPackyConsoleGroups({
+                    store: this.store,
+                    providerId,
+                    providerBalanceCache: this.providerBalanceCache,
+                    fetchModelsForProvider: (pid, sec) => this._fetchModelsForProvider(pid, sec),
+                    logger: this.logger,
+                    canWrite: canWriteNow,
+                  }).catch(() => null);
+                  if (sRes?.configWriteSkipped) writeSkipped = true;
+                } else {
+                  writeSkipped = true;
+                }
               }
             }
             const catRes = await this._fetchModelsForProvider(providerId);
             if (tokenRes.ok || cliReady) {
-              await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+              if (canWriteNow()) {
+                await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+              } else {
+                writeSkipped = true;
+              }
               if (tokenRes.ok) {
                 await this.providerBalanceCache
                   .refreshProvider({
@@ -2215,7 +2246,7 @@ export class ModelSchedulerHostService {
                 latencyMs,
                 modelCount: catRes.models?.length || 0,
                 ...(catRes.packyCatalog ? { packyCatalog: catRes.packyCatalog } : {}),
-                configWriteSkipped: Boolean(catRes.configWriteSkipped),
+                configWriteSkipped: Boolean(catRes.configWriteSkipped || writeSkipped || !canWriteNow()),
                 error: '',
                 keys: this.store.getPublicKeys(),
                 config: this.store.getConfig(),
@@ -2232,13 +2263,18 @@ export class ModelSchedulerHostService {
             },
             this.store.config.failover,
           );
-          await this._safeRecordKeyOutcome(providerId, keyId, { ok: false, latencyMs, failure });
+          if (canWriteNow()) {
+            await this._safeRecordKeyOutcome(providerId, keyId, { ok: false, latencyMs, failure });
+          } else {
+            writeSkipped = true;
+          }
           return {
             ok: false,
             skippedHttpProbe: true,
             requiredCli: packyCompliance.requiredCli,
             cliReady,
             latencyMs,
+            configWriteSkipped: Boolean(writeSkipped || !canWriteNow()),
             error: safeShortMessage(tokenRes.error || 'PackyCode key verification failed', [keyEntry.secret], 180),
             keys: this.store.getPublicKeys(),
             config: this.store.getConfig(),
@@ -2262,15 +2298,20 @@ export class ModelSchedulerHostService {
             },
             this.store.config.failover,
           );
-          await this._safeRecordKeyOutcome(providerId, keyId, {
-            ok: false,
-            latencyMs: authCheck.latencyMs,
-            failure,
-          });
+          if (canWriteNow()) {
+            await this._safeRecordKeyOutcome(providerId, keyId, {
+              ok: false,
+              latencyMs: authCheck.latencyMs,
+              failure,
+            });
+          } else {
+            writeSkipped = true;
+          }
           return {
             ok: false,
             latencyMs: authCheck.latencyMs,
             modelCount: 0,
+            configWriteSkipped: Boolean(writeSkipped || !canWriteNow()),
             error: safeShortMessage(authCheck.error, [keyEntry.secret], 180),
             keys: this.store.getPublicKeys(),
             config: this.store.getConfig(),
@@ -2297,14 +2338,17 @@ export class ModelSchedulerHostService {
         }
         const latencyMs = authCheck.checked && authCheck.ok ? authCheck.latencyMs || res.latencyMs : res.latencyMs;
         if (res.ok) {
-          await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+          if (canWriteNow()) {
+            await this._safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+          } else {
+            writeSkipped = true;
+          }
           const needsModelPersist =
             Array.isArray(res.models) &&
             res.models.length > 0 &&
             (!Array.isArray(provider.fetchedModels) || provider.fetchedModels.length === 0);
           if (needsModelPersist) {
-            const hasActiveRun = Boolean(this.router?.getActiveRunsSummary?.().length);
-            if (!hasActiveRun) {
+            if (canWriteNow()) {
               await this.store
                 .updateProvider(
                   providerId,
@@ -2317,6 +2361,8 @@ export class ModelSchedulerHostService {
                   { preserveCooldowns: true },
                 )
                 .catch(() => {});
+            } else {
+              writeSkipped = true;
             }
           }
           if (provider.kind === 'payg') {
@@ -2336,6 +2382,7 @@ export class ModelSchedulerHostService {
             ok: true,
             latencyMs,
             modelCount: res.models?.length || 0,
+            configWriteSkipped: Boolean(writeSkipped || !canWriteNow()),
             error: '',
             keys: this.store.getPublicKeys(),
             config: this.store.getConfig(),
@@ -2354,11 +2401,16 @@ export class ModelSchedulerHostService {
           },
           this.store.config.failover,
         );
-        await this._safeRecordKeyOutcome(providerId, keyId, { ok: false, latencyMs, failure });
+        if (canWriteNow()) {
+          await this._safeRecordKeyOutcome(providerId, keyId, { ok: false, latencyMs, failure });
+        } else {
+          writeSkipped = true;
+        }
         return {
           ok: false,
           latencyMs,
           modelCount: res.models?.length || 0,
+          configWriteSkipped: Boolean(writeSkipped || !canWriteNow()),
           error: safeShortMessage(res.error || 'Key verification failed', [keyEntry.secret], 180),
           keys: this.store.getPublicKeys(),
           config: this.store.getConfig(),
@@ -2498,7 +2550,7 @@ export class ModelSchedulerHostService {
         if (String(config.updater?.repo || '') !== prevRepo) {
           this._resetReleaseCheckerCache();
         }
-        this._onImportConfigReset();
+        await this._onImportConfigReset();
         const nextPreferHomebrew = config.preferHomebrew !== false;
         for (const cliId of Object.keys(CLI_SPECS)) {
           const prevPath = prevCliPaths[cliId] || '';

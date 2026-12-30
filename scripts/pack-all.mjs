@@ -60,7 +60,7 @@ async function pruneOldArtifacts(pattern) {
   const entries = await readdir(distDir);
   for (const name of entries) {
     if (pattern.test(name)) {
-      await rm(join(distDir, name), { force: true });
+      await rm(join(distDir, name), { force: true, maxRetries: 3, retryDelay: 100 });
     }
   }
 }
@@ -69,7 +69,7 @@ function packNpmTarball(targetDistDir) {
   const args = ['pack', '--pack-destination', '..', '--json'];
   let out = '';
   const npmExecPath = process.env.npm_execpath || '';
-  if (npmExecPath && existsSync(npmExecPath)) {
+  if (npmExecPath && existsSync(npmExecPath) && /npm-cli\.c?m?js$/iu.test(npmExecPath)) {
     out = execFileSync(process.execPath, [npmExecPath, ...args], {
       cwd: targetDistDir,
       encoding: 'utf8',

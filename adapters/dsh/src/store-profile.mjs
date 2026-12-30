@@ -4,22 +4,23 @@
  * and `$DSH_HOME/plugin_data/model-scheduler` resolver cleanly isolated inside `adapters/dsh/`.
  */
 
-import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-
 import { DSH_PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { normalizePathForCompare, resolveSafeHomedir } from '#core/runners/base.mjs';
 import { VALID_HOST_SURFACES } from '#core/store.mjs';
+import { createDirectRoutingExtension } from '#direct-gateway/routing-extension.mjs';
+
+import { join, resolve } from 'node:path';
 
 export function resolveHostDataSurface(
   rawDataDir = '',
-  { env = process.env, home = homedir(), hostProfile = '' } = {},
+  { env = process.env, home = null, hostProfile = '' } = {},
 ) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : resolveSafeHomedir();
   const explicitSurface = String(hostProfile || env?.MODEL_SCHEDULER_SURFACE || '').trim().toLowerCase();
   const explicitOverride = String(env?.MODEL_SCHEDULER_DSH_DATA_DIR || env?.MODEL_SCHEDULER_DATA_DIR || '').trim();
   const trimmedRaw = String(rawDataDir || '').trim();
-  const dshHome = String(env?.DSH_HOME || '').trim() || join(home, '.dsh');
-  const canonicalHomeDir = join(dshHome, 'plugin_data', 'model-scheduler');
+  const dshHome = String(env?.DSH_HOME || '').trim() || (effectiveHome ? join(effectiveHome, '.dsh') : '.dsh');
+  const canonicalHomeDir = resolve(join(dshHome, 'plugin_data', 'model-scheduler'));
 
   const hostSurface = VALID_HOST_SURFACES.has(explicitSurface)
     ? explicitSurface
@@ -28,7 +29,7 @@ export function resolveHostDataSurface(
       : 'web';
 
   if (explicitOverride) {
-    if (!trimmedRaw || resolve(trimmedRaw) === resolve(canonicalHomeDir)) {
+    if (!trimmedRaw || normalizePathForCompare(trimmedRaw) === normalizePathForCompare(canonicalHomeDir)) {
       return { canonicalDataDir: resolve(explicitOverride), hostSurface, rawDataDir: trimmedRaw };
     }
   }
@@ -50,7 +51,7 @@ export const DSH_STORE_PROFILE = {
   providerTemplates: DSH_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-dsh-backup',
   defaultHostSurface: 'web',
-  defaultPluginVersion: '3.4.2',
+  defaultPluginVersion: '3.5.0',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'dsh-model-scheduler.tgz',
   resolveHostDataSurface,
@@ -82,81 +83,16 @@ export const DSH_STORE_PROFILE = {
     noKeysSubscription: (providerId, name) =>
       `Provider "${providerId}" uses official ${name} CLI login and does not accept API keys.`,
   },
-  routingExtension: {
-    defaults: () => ({
-      workflowEnabled: true,
-      direct: [
-        {
-          id: 'direct-dsh-default',
-          providerId: 'dsh',
-          model: '',
-          label: 'DeepSeek Harness',
-          enabled: true,
-          quotaGroup: '',
-          runner: 'auto',
-          effort: '',
-        },
-      ],
-    }),
-    merge: (outRouting, incomingRouting) => {
-      if (typeof incomingRouting.workflowEnabled === 'boolean') {
-        outRouting.workflowEnabled = incomingRouting.workflowEnabled;
-      } else if (typeof outRouting.workflowEnabled !== 'boolean') {
-        outRouting.workflowEnabled = true;
-      }
+  routingExtension: createDirectRoutingExtension({
+    defaultDirectSlot: {
+      id: 'direct-dsh-default',
+      providerId: 'dsh',
+      model: '',
+      label: 'DeepSeek Harness',
+      enabled: true,
+      quotaGroup: '',
+      runner: 'auto',
+      effort: '',
     },
-    finalizeMerged: (outRouting, incomingRouting) => {
-      // Migrate older configs lacking `routing.direct` by cloning `routing.plan` priorities.
-      if (!Array.isArray(incomingRouting.direct)) {
-        if (
-          Array.isArray(outRouting.plan) &&
-          outRouting.plan.length > 0 &&
-          !incomingRouting._preserveDirect
-        ) {
-          outRouting.direct = outRouting.plan.map((item) => ({
-            ...item,
-            id:
-              item.id && item.id.startsWith('direct-')
-                ? item.id
-                : `direct-${item.id || randomUUID().slice(0, 8)}`,
-          }));
-        } else if (!Array.isArray(outRouting.direct)) {
-          outRouting.direct = [];
-        }
-      }
-    },
-    validatePatch: (routingPatch) => {
-      if (
-        'workflowEnabled' in routingPatch &&
-        routingPatch.workflowEnabled !== undefined &&
-        typeof routingPatch.workflowEnabled !== 'boolean'
-      ) {
-        throw new Error('配置参数错误');
-      }
-      if (
-        'direct' in routingPatch &&
-        routingPatch.direct !== undefined &&
-        !Array.isArray(routingPatch.direct)
-      ) {
-        throw new Error('配置参数错误');
-      }
-    },
-    preparePatch: (routingPatch) =>
-      routingPatch && typeof routingPatch === 'object' && !Array.isArray(routingPatch)
-        ? { ...routingPatch, _preserveDirect: !('direct' in routingPatch) }
-        : routingPatch,
-    afterMerge: (routing) => {
-      if (routing && typeof routing === 'object') {
-        delete routing._preserveDirect;
-      }
-    },
-    validateBackup: (cfg, paramErr) => {
-      if (
-        cfg.routing?.workflowEnabled !== undefined &&
-        typeof cfg.routing.workflowEnabled !== 'boolean'
-      ) {
-        throw paramErr();
-      }
-    },
-  },
+  }),
 };

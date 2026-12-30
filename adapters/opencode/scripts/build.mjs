@@ -246,7 +246,7 @@ async function main() {
     clientDirs: [join(repoRoot, 'packages', 'ui', 'src'), join(ocRoot, 'src', 'ui')],
   });
 
-  await rm(outDir, { recursive: true, force: true });
+  await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   await mkdir(uiOutDir, { recursive: true });
   await mkdir(guiOutDir, { recursive: true });
 

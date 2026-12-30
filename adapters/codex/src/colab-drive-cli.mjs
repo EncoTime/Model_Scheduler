@@ -3,12 +3,13 @@
  * OpenAI Codex wrapper for Scheme A Colab VM -> Google Drive resumable direct uploads.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabDriveCli } from '#core/colab-drive-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
+const home = resolveSafeHomedir();
+const codexHome = String(process.env.CODEX_HOME || '').trim() || (home ? join(home, '.codex') : '.codex');
 
 runColabDriveCli({
   defaultDataDirs: [

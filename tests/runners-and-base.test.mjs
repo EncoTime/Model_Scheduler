@@ -1151,7 +1151,11 @@ test('Round 7 runners/base: env isolation strips cloud creds/overrides, stderr h
       DSH_HOME: '/tmp/dsh',
     },
   );
-  assert.deepEqual(Object.keys(env), ['PATH']);
+  const expectedKeys =
+    process.platform === 'win32'
+      ? ['APPDATA', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'PATH', 'SYSTEMROOT', 'USERPROFILE']
+      : ['HOME', 'PATH'];
+  assert.deepEqual(Object.keys(env).sort(), expectedKeys);
 
   // 2. stderr head-tail preserves trailing AGY_ERROR beyond maxOutputBytes
   const work = await mkdtemp(join(tmpdir(), 'ms-r7-base-'));

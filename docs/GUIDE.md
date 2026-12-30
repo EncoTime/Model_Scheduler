@@ -13,16 +13,17 @@
 - [1. 3-Minute Quick Start](#1-3-minute-quick-start)
   - [1.1 Four-Step First-Run Loop](#11-four-step-first-run-loop)
   - [1.2 Top Status Bar & Common Controls](#12-top-status-bar--common-controls)
-- [2. Complete Walkthrough of All 9 Tabs](#2-complete-walkthrough-of-all-9-tabs)
-  - [2.1 Routing & Quotas (Core Scheduling Hub)](#21-routing--quotas-core-scheduling-hub)
-  - [2.2 Providers & Models](#22-providers--models)
-  - [2.3 API Keys (Key Pools, Rotation & Auto-Grouping)](#23-api-keys-key-pools-rotation--auto-grouping)
-  - [2.4 CLI Tools (Official Coding CLI Manager)](#24-cli-tools-official-coding-cli-manager)
-  - [2.5 Colab Workbench (Optional Cloud GPU / TPU)](#25-colab-workbench-optional-cloud-gpu--tpu)
-  - [2.6 Triggers (On-Demand vs. Global Takeover)](#26-triggers-on-demand-vs-global-takeover)
-  - [2.7 Backup (Secret-Free Config Migration)](#27-backup-secret-free-config-migration)
-  - [2.8 Traces & Diagnostics (History, Logs & Updates)](#28-traces--diagnostics-history-logs--updates)
-  - [2.9 Language](#29-language)
+- [2. Complete Walkthrough of All 10 Tabs](#2-complete-walkthrough-of-all-10-tabs)
+  - [2.1 Quotas (Live Balances & Adaptive API Grid)](#21-quotas-live-balances--adaptive-api-grid)
+  - [2.2 Routing (Queues, Dual Switches & Scenario Presets)](#22-routing-queues-dual-switches--scenario-presets)
+  - [2.3 Providers & Models](#23-providers--models)
+  - [2.4 API Keys (Key Pools, Rotation & Auto-Grouping)](#24-api-keys-key-pools-rotation--auto-grouping)
+  - [2.5 CLI Tools (Official Coding CLI Manager)](#25-cli-tools-official-coding-cli-manager)
+  - [2.6 Colab Workbench (Optional Cloud GPU / TPU)](#26-colab-workbench-optional-cloud-gpu--tpu)
+  - [2.7 Triggers (On-Demand vs. Global Takeover)](#27-triggers-on-demand-vs-global-takeover)
+  - [2.8 Backup (Secret-Free Config Migration)](#28-backup-secret-free-config-migration)
+  - [2.9 Traces & Diagnostics (History, Logs & Updates)](#29-traces--diagnostics-history-logs--updates)
+  - [2.10 Language](#210-language)
 - [3. Ready-to-Import JSON Preset Library (Links)](#3-ready-to-import-json-preset-library-links)
   - [3.1 Engineering Scenario Presets (6-Preset Starter Pack + 4 Extensions)](#31-engineering-scenario-presets-6-preset-starter-pack--4-extensions)
   - [3.2 Google Colab 4-Tier Image & Video Presets (MiniMax H3 L1–L4)](#32-google-colab-4-tier-image--video-presets-minimax-h3-l1l4)
@@ -44,7 +45,7 @@
 
 1. **Open the console**: Go to **Plugins → Model Scheduler** in the Antigravity desktop sidebar (or the left sidebar / right companion tab in DeepSeek Harness, or type `/ms` in OpenCode, Pi, or Hermes). You can also simply say `Open Model Scheduler console` in chat.
 2. **Connect 1–2 providers**: Add your preferred provider in **Providers & Models**, then add an API key in **API Keys** (balances and available models refresh automatically). If you already use an official coding CLI (Antigravity, Codex, OpenCode, DeepSeek, Pi), your built-in quota works immediately without extra keys.
-3. **Arrange your queues & import presets**: Order your **Detail Planning** and **Implementation** queues in **Routing & Quotas**, then copy the ready-to-import [6-Preset Core Starter Pack](./TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library.
+3. **Arrange your queues & import presets**: Check live balances in **Quotas**, then open **Routing** to order your **Detail Planning** and **Implementation** queues and copy the ready-to-import [6-Preset Core Starter Pack](./TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library.
 4. **Try one prompt**: Say `Use Model Scheduler to diagnose error: find why this project fails to start and fix it` and watch it match **Systematic Debug** automatically.
 
 ### 1.2 Top Status Bar & Common Controls
@@ -61,34 +62,58 @@
 #### 1.2.2 Gray Info Icons (`!`) & Active-Run Config Lock
 
 - **Gray `!` info icons**: Explanations, limits, and compatibility details live inside compact `!` buttons next to titles and parameters. Click to open; click outside or press `Esc` to dismiss.
-- **Active-run config lock**: While a planning or coding task is running, a top banner appears and temporarily locks changes to queues, providers, keys, CLI setup, and imports so in-progress runs stay consistent. Click **View Runs / Abort** to monitor or cancel anytime.
+- **Active-run config lock**: While a planning or coding task is running, a top banner appears and temporarily locks changes to queues, providers, keys, CLI setup, Colab edits, and imports so in-progress runs stay consistent. Click **View Runs / Abort** to monitor or cancel anytime.
 
 ---
 
-## 2. Complete Walkthrough of All 9 Tabs
+## 2. Complete Walkthrough of All 10 Tabs
 
-### 2.1 Routing & Quotas (Core Scheduling Hub)
+### 2.1 Quotas (Live Balances & Adaptive API Grid)
 
-![Annotated Routing & Quotas Overview](./images/guide-routing-overview-en.png)
+![Annotated Quotas Dashboard](./images/guide-quotas-en.png)
+
+> Red callouts in the image: ① 6-dot drag handle to reorder quota cards ② Card-level refresh button with cooldown ③ Adaptive **API Provider Balances** grid & `?` layout rules tip
+
+#### 2.1.1 Built-In Quota Cards & Drag Reordering
+
+Each connected quota source renders its own card with an independent refresh button and cooldown, while unauthenticated or unused channels stay hidden automatically until signed in:
+
+- **Built-in quota cards** (Antigravity / OpenAI Codex / OpenCode Go / DeepSeek Harness): Remaining percentages for 5-hour, weekly, and monthly windows with reset countdowns (Codex shows your signed-in ChatGPT/API mode and usage windows automatically when running on Codex).
+- **Drag & keyboard reordering**: Use the 6-dot handle on the left of each card (or `↑`/`↓` keys when focused) to pin your preferred cards at the top. Your order persists across restarts while preserving hidden cards' slots.
+- **Google Colab card** (when enabled): Balance in compute units (CU), hourly burn rate, active session count, estimated hours remaining, and a **Manage Runtimes →** shortcut.
+
+#### 2.1.2 Adaptive "API Provider Balances" Grid
+
+The **API Provider Balances** card unifies pay-as-you-go providers (DeepSeek, OpenAI, Kimi, MiniMax, multi-group relays, etc.) with a rule-driven adaptive layout—click the **`?`** icon beside the title to review layout rules anytime:
+
+- **Automatic columns & orphan balancing**: Computes columns from panel width, balances 2–3 row grids cleanly (e.g., `3 + 2` for 5 cards instead of a lone orphan), and switches to compact density automatically when many providers are configured.
+- **Compact `+N` group folding**: Multi-group relay cards show the first 2 group chips plus a `+N` popover button in compact view so every row stays aligned.
+- **Minimalist filter & search**: When cards exceed the scroll height budget, an inline **All / Issues & Low** filter and live search input appear automatically.
+- **2D drag & keyboard reorder**: Drag any provider card (or use arrow keys) to customize display order. Unlimited tokens display clearly as **Unlimited**.
+
+---
+
+### 2.2 Routing (Queues, Dual Switches & Scenario Presets)
+
+![Annotated Routing Overview](./images/guide-routing-overview-en.png)
 
 > Red callouts in the image: ① Top update & refresh bar ② Scheduling mode & concurrency controls ③ Drag handle to reorder slots ④ Scenario Presets & Stage Prompts drawer ⑤ Failover Parameters drawer
 
-#### 2.1.1 Live Quotas & Provider Balances
+#### 2.2.1 Independent Dual Switches (DSH, OpenCode, Codex, Pi & Hermes)
 
-The top section shows a card per connected quota source, each with its own independent refresh button and cooldown:
+On **DeepSeek Harness**, **OpenCode**, **OpenAI Codex**, **Pi Coding Agent**, and **Hermes Agent**, two independent switches sit at the top of the **Routing** tab (Antigravity keeps the standard multi-model workflow only, strictly following platform guidelines):
 
-- **Built-in quota cards** (Antigravity / OpenCode Go / DeepSeek Harness): Remaining percentages for 5-hour, weekly, and monthly windows with reset countdowns.
-- **API balance cards**: Live remaining balance or usage across pay-as-you-go providers (DeepSeek, OpenAI, Kimi, MiniMax, etc.). Unlimited tokens display clearly as **Unlimited**.
-- **Google Colab card** (when enabled): Balance in compute units (CU), hourly burn rate, active session count, estimated hours remaining, and a **Manage Runtimes →** shortcut.
+- **Detail Planning & Implementation**: Controls the 4-step multi-model planning and coding workflow.
+- **Connect to Main Chat Model**: Exposes **Auto Failover** and your configured pay-as-you-go providers directly in your app's chat model picker via a local loopback failover queue. Turn either switch on independently, or enable both together. On **Codex** and **Hermes**, an inline **Local Gateway Sync** bar lets you explicitly sync or cleanly restore your local config with automatic backups.
 
-#### 2.1.2 Detail Planning & Implementation Queues
+#### 2.2.2 Detail Planning & Implementation Queues
 
 Two side-by-side queues represent the two core engineering steps:
 
 - **Detail Planning (left)**: Read-only inspection and file-level planning without modifying any source files.
 - **Implementation (right)**: Makes the scoped edits in your workspace and runs checks—automatically handing off in-progress changes to the next backup slot if a provider hits a limit or fails.
 
-#### 2.1.3 Comparing the 4 Scheduling Modes
+#### 2.2.3 Comparing the 4 Scheduling Modes
 
 Switch modes anytime from the dropdown on each queue header (and pick concurrency / model count 2–4 beside it):
 
@@ -99,7 +124,7 @@ Switch modes anytime from the dropdown on each queue header (and pick concurrenc
 | **Race** | Planning | Sends the task to multiple models simultaneously, picks the first valid answer, and cancels the rest. | Urgent plans or fluctuating provider latency. |
 | **Ensemble** | Planning | Asks 2–4 different models for separate plans so your main agent can compare facts and combine the best parts. | Critical architecture, tough bugs, high-risk refactors. |
 
-#### 2.1.4 Slot Controls & "+ Add Slot" Fields
+#### 2.2.4 Slot Controls & "+ Add Slot" Fields
 
 | Control / Input | What It Does | Format & Tips |
 | :--- | :--- | :--- |
@@ -112,7 +137,7 @@ Switch modes anytime from the dropdown on each queue header (and pick concurrenc
 | **Execution Mode** | **Auto** or a specific CLI / **Direct API**. | Leave on **Auto** in most cases; **Direct API** is read-only planning only. |
 | **Thinking Effort** | Reasoning depth (`Default`, `None`, `Low`, `Medium`, `High`, `XHigh`, `Max`). | `High` or `Default` works well for Planning; `Medium` or `Default` balances speed and quality for Coding. |
 
-#### 2.1.5 Scenario Presets & Stage Prompts
+#### 2.2.5 Scenario Presets & Stage Prompts
 
 ![Annotated Scenario Presets Panel](./images/guide-scenario-presets-en.png)
 
@@ -161,7 +186,7 @@ Directly below **Detail Planning** and **Implementation**, the **Scenario Preset
 
 > Red callouts in the image: ① Import mode (`Merge` / `Replace`) ② Paste box (accepts raw JSON or full AI replies) ③ Confirm Import button
 
-#### 2.1.6 Failover Parameters (Ranges & Purpose)
+#### 2.2.6 Failover Parameters (Ranges & Purpose)
 
 | Parameter | Range | Default | Effect |
 | :--- | :--- | :--- | :--- |
@@ -174,17 +199,17 @@ Directly below **Detail Planning** and **Implementation**, the **Scenario Preset
 
 ---
 
-### 2.2 Providers & Models
+### 2.3 Providers & Models
 
 ![Annotated Providers & Models Tab](./images/guide-providers-models-en.png)
 
 > Red callouts in the image: ① Provider pills (DeepSeek selected as example; click + to add more) ② Jump to `API Keys →` ③ `Fetch Models` button ④ Model picker footer (`Save Selection` + `Select All` / `Clear Selected`)
 
-#### 2.2.1 Adding From 33 Built-In Presets or Custom Endpoints
+#### 2.3.1 Adding From 33 Built-In Presets or Custom Endpoints
 
 Click **`+`** beside the provider pills to search and add from **33 ready-made provider presets** (such as DeepSeek, OpenAI, Kimi, MiniMax, coding plans, and multi-group relay channels) or choose **Custom Provider** for any compatible endpoint.
 
-#### 2.2.2 Provider Settings, Official Endpoints & Sandbox Options
+#### 2.3.2 Provider Settings, Official Endpoints & Sandbox Options
 
 | Field / Button | What to Enter / Pick | Tips |
 | :--- | :--- | :--- |
@@ -196,7 +221,7 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 | **API Keys →** | Jumps straight to this provider's pool in the **API Keys** tab. | Handy right after saving a new provider. |
 | **Delete Provider** | Removes a custom/added provider (built-in Antigravity is protected). | Remove queue slots referencing it afterward if needed. On Hermes Agent (no pre-bound default provider), this tab opens directly to **+ Add Provider**. |
 
-#### 2.2.3 3-Column Model Picker & Bulk Select / Clear Buttons
+#### 2.3.3 3-Column Model Picker & Bulk Select / Clear Buttons
 
 - **Fetch Models**: Pulls the live model list into local cache (multi-group channels add group filter pills).
 - **Filter models...**: Filters the responsive 3/2/1-column equal-height card grid live; hover any model to inspect its full ID.
@@ -206,13 +231,13 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 
 ---
 
-### 2.3 API Keys (Key Pools, Rotation & Auto-Grouping)
+### 2.4 API Keys (Key Pools, Rotation & Auto-Grouping)
 
 ![Annotated API Keys Tab](./images/guide-keys-en.png)
 
 > Red callouts in the image: ① Add button (auto-fetches balance & models) ② Expand Bulk Import ③ Rotation mode toggle (`Ordered` / `Round Robin`) ④ Per-key reorder, Test, Disable, Reset & Delete actions
 
-#### 2.3.1 Single Add, Bulk Import Formats & Auto-Sync
+#### 2.4.1 Single Add, Bulk Import Formats & Auto-Sync
 
 - **Single key**: Using DeepSeek as an example, enter a remark (e.g. `Primary Key`) and API key (`sk-...`), then click **Add**. Balance, usage, and available models sync automatically following provider compliance limits.
 - **Bulk import**: Expand **Bulk Import** and paste one entry per line:
@@ -220,56 +245,56 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
   - With label: `My Label | sk-yyyy`
 - **Single-account channels**: OpenCode Go accepts at most 1 personal API key to keep accounts separated.
 
-#### 2.3.2 Rotation Modes & Per-Key Actions
+#### 2.4.2 Rotation Modes & Per-Key Actions
 
 - **Query Balance**: Refreshes balance/quota info across all keys in the current pool.
 - **Ordered vs Round Robin**: **Ordered** stays on `#1` until cooldown/exhaustion (drag to reorder); **Round Robin** spreads requests evenly across healthy keys.
 - **Row actions**: **Test** (verifies connectivity and latency; restricted CLI-only groups check usage safely without probing the gateway), **Disable/Enable**, **Reset** (clears cooldown), and **Delete**.
 
-#### 2.3.3 Optional Console Binding & Multi-Group Keys (Multi-Group Relay Presets)
+#### 2.4.3 Optional Console Binding & Multi-Group Keys (Multi-Group Relay Presets)
 
 - For multi-group relay channels, open **Console Account Binding (Optional)** and enter your console URL, **User ID**, and **System Access Token** (from your console's Security Settings), then click **Save & Auto-Detect**. This matches each key's exact groups and displays your account total balance (including unlimited-quota tokens).
 - Keys assigned to multiple groups (e.g. `codex` + `deepseek-officially`) appear in the **Shared Multi-Group** section. Click the group dropdown to search and multi-select groups—**click anywhere outside to close it**. Mixed restricted + general groups automatically enforce official-CLI safety when models overlap.
 
 ---
 
-### 2.4 CLI Tools (Official Coding CLI Manager)
+### 2.5 CLI Tools (Official Coding CLI Manager)
 
 ![Annotated CLI Tools Tab](./images/guide-clis-en.png)
 
 > Red callouts in the image: ① Detect All button ② One-click Install / Upgrade button ③ Show Google Colab toggle
 
-#### 2.4.1 One-Click Detect, Install, Upgrade & Uninstall
+#### 2.5.1 One-Click Detect, Install, Upgrade & Uninstall
 
 - **Detect All / Check Updates**: Scans installed official CLIs (Antigravity, Google Colab, Codex, Claude Code, OpenCode, DeepSeek Harness, Pi) and checks latest available versions.
 - **Install / Upgrade / Reinstall**: Runs the official installer in the background with expandable live logs.
 - **Detect / Uninstall**: Re-checks a single CLI or uninstalls it with a two-step confirmation button.
 
-#### 2.4.2 Homebrew Preference, Custom Paths & Colab Toggle
+#### 2.5.2 Homebrew Preference, Custom Paths & Colab Toggle
 
 - **Manage via Homebrew** (macOS): Applies to newly installed or reinstalled CLIs; upgrades always preserve the original installation method.
 - **Custom Path**: Expand to enter a full executable path when a CLI lives outside your default path (leave blank to auto-detect).
-- **Show in "Routing & Quotas" (Google Colab card)**: Off by default. Turn it on to reveal the **Colab** tab and balance card immediately.
+- **Show in "Quotas" (Google Colab card)**: Off by default. Turn it on to reveal the **Colab** tab and balance card immediately.
 
 ---
 
-### 2.5 Colab Workbench (Optional Cloud GPU / TPU)
+### 2.6 Colab Workbench (Optional Cloud GPU / TPU)
 
 ![Annotated Colab Quick Presets Tab](./images/guide-colab-presets-en.png)
 
 > Red callouts in the image: ① Subtabs (`Runtimes & Exec`, `Quick Presets`, `Files & Settings`) ② Copy AI Template ③ Import JSON ④ Auto-fallback switch
 
-#### 2.5.1 Top Balance Overview & Account Strip
+#### 2.6.1 Top Balance Overview & Account Strip
 
 Shows compute unit (CU) balance (amber **Low Balance** badge below your threshold), hourly burn rate, active session count, estimated hours left, and your signed-in Google account with a confirmed **Sign Out** button.
 
-#### 2.5.2 Subtab 1: Runtimes & Exec
+#### 2.6.2 Subtab 1: Runtimes & Exec
 
 - **Active Runtimes**: Displays each session's hardware, **uptime**, and **estimated CU consumed** (honestly notes shared billing when multiple sessions run), plus **Open in Browser**, **Copy SSH**, **Restart Kernel**, and **Stop / Stop All**. Before stopping, it scans `/content` for large model weights or recent outputs to warn against accidental data loss.
 - **New Runtime**: Optional session name, hardware tier (`CPU`, `T4`, `L4`, `G4`, `A100`, `H100`, `V5E1`, `V6E1`), **High-RAM** (`CPU`/`T4`/`A100` only), and optional **Auto-Fallback** with cancel support.
 - **Remote Code Exec**: Runs Python snippets against a named runtime with selectable timeout (30s–300s) and live cancel.
 
-#### 2.5.3 Subtab 2: Quick Presets (Field Reference)
+#### 2.6.3 Subtab 2: Quick Presets (Field Reference)
 
 | Field | What to Enter / Choose | Notes |
 | :--- | :--- | :--- |
@@ -282,7 +307,7 @@ Shows compute unit (CU) balance (amber **Low Balance** badge below your threshol
 | **Fallback Policy** | `Attempts`, `Duration`, `Either first (Recommended)`, or `Both reached`. | Max 5 attempts / 300s per tier, >=15s interval with backoff; stops immediately on auth/timeout/abuse signals. |
 | **Safety Toggles** | Confirm billable start, confirm save path, auto-save every round. | Recommended ON for long creative jobs. |
 
-#### 2.5.4 Subtab 3: Files & Settings
+#### 2.6.4 Subtab 3: Files & Settings
 
 - **Remote Files**: Browse `/content`, upload directly to Google Drive, copy paths, or delete with two-step confirmation.
 - **Monitoring Settings**: Auth mode (OAuth2 or Google Cloud ADC), low-balance alert (CU), idle warning minutes, and idle auto-stop minutes.
@@ -290,69 +315,69 @@ Shows compute unit (CU) balance (amber **Low Balance** badge below your threshol
 
 ---
 
-### 2.6 Triggers (On-Demand vs. Global Takeover)
+### 2.7 Triggers (On-Demand vs. Global Takeover)
 
 ![Annotated Triggers Tab](./images/guide-triggers-en.png)
 
 > Red callouts in the image: ① Trigger mode (`Keyword Trigger` / `Global Takeover`) ② Native Orchestrator auto-yield switch ③ Add custom trigger button
 
-#### 2.6.1 Keyword Trigger vs. Global Takeover
+#### 2.7.1 Keyword Trigger vs. Global Takeover
 
 - **Keyword Trigger (default)**: Model Scheduler steps in **only** when your message contains an active trigger phrase (default `Model Scheduler`). Scenario presets also match **only after** a trigger phrase activates the workflow.
 - **Global Takeover**: Automatically routes coding, debugging, and code analysis tasks—while casual Q&A, plain docs, or explicit opt-outs stay on your default model.
 
-#### 2.6.2 Independent Native Orchestrator Auto-Yield Switches
+#### 2.7.2 Independent Native Orchestrator Auto-Yield Switches
 
 Each trigger mode has its own **auto-yield switch** (both ON by default). When ON, switching to Antigravity's native Orchestrator mode yields cleanly without conflict.
 
-#### 2.6.3 Multilingual Custom Trigger Phrases
+#### 2.7.3 Multilingual Custom Trigger Phrases
 
 Add phrases in any language (1–60 chars, up to 20 total). The built-in `Model Scheduler` trigger cannot be deleted but can be toggled on/off. Changes apply in **new conversations**.
 
 ---
 
-### 2.7 Backup (Secret-Free Config Migration)
+### 2.8 Backup (Secret-Free Config Migration)
 
-#### 2.7.1 Generate & Download Backup
+#### 2.8.1 Generate & Download Backup
 
 Click **Generate Backup** to create a version-tagged JSON snapshot, then **Copy** or **Download JSON**.
 
-#### 2.7.2 Verified Import & Local Items Always Preserved
+#### 2.8.2 Verified Import & Local Items Always Preserved
 
 Pick a `.json` file or paste backup JSON and click **Verify & Import**. API keys and tokens are **never** exported or overwritten; your local **language preference** is always kept local, and local Colab presets are preserved if a backup omits them. Older versions safely reject backups from newer versions.
 
 ---
 
-### 2.8 Traces & Diagnostics (History, Logs & Updates)
+### 2.9 Traces & Diagnostics (History, Logs & Updates)
 
 ![Annotated Traces & Diagnostics Tab](./images/guide-runs-backup-en.png)
 
 > Red callouts in the image: ① Conversation list ② Trace chain, preset badge & modified files ③ Copy redacted diagnostics button
 
-#### 2.8.1 Run History, Scenario Preset Badges, Files & Token Counts
+#### 2.9.1 Run History, Scenario Preset Badges, Files & Token Counts
 
 - Left sidebar groups runs by conversation (workspace name, stage dots, time, duration); click a conversation ID to copy it.
 - Right cards show stage, mode, **preset badge** (e.g. `Preset: Debug & Bugfix`), **`Fallback used`** badge when a preferred model wasn't available (hover for details), attempt trace chain, modified files, and token counts.
 - Running tasks show **Abort Run** / **Abort All** buttons.
 
-#### 2.8.2 Logs & Redacted Diagnostics
+#### 2.9.2 Logs & Redacted Diagnostics
 
 - **Diagnostics**: Copies a safe report with **zero API keys, zero prompt text, and zero local paths** for troubleshooting or bug reports.
 - **Logs**: Toggle logging, filter by level (`info`/`warn`/`error`) or category, adjust retention hours, or clear logs.
 
-#### 2.8.3 GitHub Update Source & Verified In-App Upgrades
+#### 2.9.3 GitHub Update Source & Verified In-App Upgrades
 
 Expand the updater card at the bottom to check GitHub releases, configure a custom `owner/repo` source, and run checksum-verified background updates. On Hermes Agent, updates are managed directly via `hermes plugins update model-scheduler` (no in-app update button).
 
 ---
 
-### 2.9 Language
+### 2.10 Language
 
-#### 2.9.1 Sync App Language & English Fallback
+#### 2.10.1 Sync App Language & English Fallback
 
 Defaults to **Sync App Language**, updating live whenever your app language changes. Unsupported app languages fall back automatically to **English**.
 
-#### 2.9.2 Manual Selection (6 Built-In Languages)
+#### 2.10.2 Manual Selection (6 Built-In Languages)
 
 Switch manually anytime between **简体中文, English, 日本語, 한국어, Русский, and Latina**. Your choice stays local and is never overwritten by backups.
 
@@ -410,7 +435,7 @@ Prefer a single lightweight fallback instead of multiple scenario presets? Copy 
 #### 4.1.1 One-Click Import (Merge vs. Replace)
 
 1. Copy any JSON block from the [Preset & Template Library](./TEMPLATES.md).
-2. Open **Routing & Quotas → Scenario Presets & Stage Prompts → Import JSON** (or **Colab → Quick Presets → Import JSON**).
+2. Open **Routing → Scenario Presets & Stage Prompts → Import JSON** (or **Colab → Quick Presets → Import JSON**).
 3. Choose **Merge (recommended)** to update matching IDs while keeping other presets, or **Replace** to swap the entire list.
 4. Paste the JSON (or pick a `.json` file) and click **Confirm Import**. Duplicate or overlapping keywords across presets are caught automatically.
 

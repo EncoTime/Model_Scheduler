@@ -10,8 +10,9 @@ export const WORKFLOW_SKILL_ID = 'tri-model-workflow';
 export async function registerOpencodeSkill(ctx, service) {
   const registration = await ctx.skill.transform((editor) => {
     const config = service.store.config;
-    const mode = config.triggerMode === 'global' ? 'global' : 'keywords';
     editor.remove(WORKFLOW_SKILL_ID);
+    if (config?.routing?.workflowEnabled === false) return;
+    const mode = config.triggerMode === 'global' ? 'global' : 'keywords';
     editor.add({
       id: WORKFLOW_SKILL_ID,
       name: WORKFLOW_SKILL_ID,

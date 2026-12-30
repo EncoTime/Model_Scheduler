@@ -11,6 +11,7 @@ export function createBackupTab(ctx) {
     copyTextToClipboard,
     deferOrRenderForTabs,
     esc,
+    extensions,
     filterStaleIncomingCooldowns,
     isConfigLockedByActiveRun,
     render,
@@ -226,6 +227,7 @@ export function createBackupTab(ctx) {
           if ('agyQuota' in res) uiState.data.agyQuota = res.agyQuota;
           if ('opencodeQuota' in res) uiState.data.opencodeQuota = res.opencodeQuota;
           if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
+          extensions?.syncExtraStateFromPayload?.(res, uiState);
           if (res.providerQuotas) uiState.data.providerQuotas = res.providerQuotas;
           if (res.updaterStatus) uiState.data.updaterStatus = res.updaterStatus;
           if (res.loggingMeta) uiState.data.loggingMeta = res.loggingMeta;

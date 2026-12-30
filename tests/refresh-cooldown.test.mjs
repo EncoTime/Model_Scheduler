@@ -1111,14 +1111,15 @@ test('saveRoutingLocked clears routingSaving before render and mode/concurrency 
   const app = await readUiAppSource();
   const start = app.indexOf('const saveRoutingLocked = async (payload,');
   assert.ok(start >= 0, 'Missing saveRoutingLocked');
-  const end = app.indexOf("panelRoot.querySelectorAll('[data-clear-cooldown]')", start);
-  assert.ok(end > start, 'Missing end marker after routing handlers');
-  const snippet = app.slice(start, end);
+  const saveLockEnd = app.indexOf('  function renderQuotasTab()', start);
+  assert.ok(saveLockEnd > start, 'Missing end of saveRoutingLocked');
+  const saveLockSrc = app.slice(start, saveLockEnd);
+  const handlersStart = app.indexOf("panelRoot.querySelectorAll('[data-stage-mode]')", saveLockEnd);
+  const end = app.indexOf("panelRoot.querySelectorAll('[data-clear-cooldown]')", handlersStart);
+  assert.ok(handlersStart > saveLockEnd && end > handlersStart, 'Missing routing mode/concurrency handlers');
+  const snippet = `${saveLockSrc}\n${app.slice(handlersStart, end)}`;
 
   // saveRoutingLocked must clear routingSaving before render() on success
-  const saveLockEnd = snippet.indexOf('panelRoot.querySelectorAll(\'[data-stage-mode]\')');
-  assert.ok(saveLockEnd > 0);
-  const saveLockSrc = snippet.slice(0, saveLockEnd);
   const clearIdx = saveLockSrc.indexOf('uiState.routingSaving = false;');
   const renderIdx = saveLockSrc.indexOf('renderAfterMutation(');
   assert.ok(clearIdx > 0 && renderIdx > clearIdx, 'routingSaving must be cleared BEFORE render()');
@@ -1490,7 +1491,7 @@ test('toSafeDomId is collision-free for punctuation and underscores', async () =
 
 test('main tabs wire stable id, aria-controls, and aria-labelledby updates in index.html and setTab', async () => {
   const html = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'index.html'), 'utf8');
-  const tabs = ['routing', 'providers', 'keys', 'clis', 'triggers', 'backup', 'runs', 'language'];
+  const tabs = ['quotas', 'routing', 'providers', 'keys', 'clis', 'triggers', 'backup', 'runs', 'language'];
   for (const tab of tabs) {
     assert.match(
       html,
@@ -1498,7 +1499,7 @@ test('main tabs wire stable id, aria-controls, and aria-labelledby updates in in
       `index.html missing id/aria-controls for tab "${tab}"`,
     );
   }
-  assert.match(html, /id="panel-root"[^>]*role="tabpanel"[^>]*aria-labelledby="tab-routing"/u);
+  assert.match(html, /id="panel-root"[^>]*role="tabpanel"[^>]*aria-labelledby="tab-quotas"/u);
 
   const app = await readUiAppSource();
   const setTabSrc = extractFunctionSource(app, 'function setTab(');
@@ -1601,6 +1602,7 @@ test('active-run config lock banner and disabled controls across routing, provid
   const modelComboSrc = extractFunctionSource(app, 'function renderModelCombo(');
   const modelChecksSrc = extractFunctionSource(app, 'function renderModelCheckboxesHtml(');
   const modelFooterSrc = extractFunctionSource(app, 'function renderModelPickerFooterHtml(');
+  const quotasSrc = extractFunctionSource(app, 'function renderQuotasTab(');
   const routingSrc = extractFunctionSource(app, 'function renderRoutingTab(');
   const providersSrc = extractFunctionSource(app, 'function renderProvidersTab(');
   const pickerItemsSrc = extractFunctionSource(app, 'function renderProviderPickerItemsHtml(');
@@ -1706,10 +1708,12 @@ test('active-run config lock banner and disabled controls across routing, provid
       'providerUsesClaudeFlagsUi', 'providerUsesSandboxUi', 'isRunnerOptionDisabledUi',
       'isPackyConsoleUrlUi', 'isDuplicateProviderName', 'renderWireOptions',
       'countEligibleStageModelsUi', 'normalizeUiConcurrency', 'translateServerMessage', 'getValidPackyGroups',
-      'evaluateScenarioPresetCompatibility',
+      'evaluateScenarioPresetCompatibility', 'resolveQuotaCardOrder', 'applyVisibleQuotaCardOrder',
+      'resolveProviderQuotaOrder', 'applyVisibleProviderQuotaOrder',
+      'PROVIDER_QUOTA_LAYOUT_RULES', 'computeProviderQuotaLayout',
       'idAttrs', 'domId', 'byId', 'qs', 'qsa', 'platformProfile', 'extensions', 'openExternalUrl', 'panelRoot',
-      `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${modelFooterSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
-       return { isConfigLockedByActiveRun, renderRunningLockBanner, renderRoutingTab, renderProvidersTab, renderKeysTab, renderBackupTab };`,
+      `${getActiveSrc}\n${isLockedSrc}\n${bannerSrc}\n${modelComboSrc}\n${modelChecksSrc}\n${modelFooterSrc}\n${pickerItemsSrc}\n${pickerListSrc}\n${addFormSrc}\n${quotasSrc}\n${routingSrc}\n${providersSrc}\n${keysSrc}\n${backupSrc}
+       return { isConfigLockedByActiveRun, renderRunningLockBanner, renderQuotasTab, renderRoutingTab, renderProvidersTab, renderKeysTab, renderBackupTab };`,
     )(
       uiState, tr, esc, '1.3.0', '<svg></svg>', new Set(['__proto__', 'constructor', 'prototype', 'toString']),
       ({ id }) => `<button type="button" id="${id}">refresh</button>`,
@@ -1721,6 +1725,12 @@ test('active-run config lock banner and disabled controls across routing, provid
       () => false, () => false, () => false, () => false, () => '', () => '', () => '', () => [], () => {}, () => false, () => true, () => false, () => false, () => false, () => '<option value="chat">Chat</option>',
       () => 2, (n) => Number(n) || 2, (_l, m) => m, () => [],
       () => ({ status: 'ok', hasRoutingOverride: false, missingPlanModels: [], missingImplementModels: [], modeDowngrades: [], httpOnlyPlanWarning: false, modelDrift: false, authoredModels: [], currentModels: [], reasons: [] }),
+      () => ['agy', 'opencode', 'providers', 'colab', 'host'],
+      (_cur, next) => next,
+      (_order, list) => list,
+      (_cur, next) => next,
+      { minCardWidth: 228, maxCols: 5, comfortableGap: 10, compactGap: 8, comfortableMaxRows: 2, balanceMaxRows: 3, compactMaxVisibleTags: 2 },
+      () => ({ cols: 2, fitCols: 2, rows: 1, density: 'comfortable', capTags: false }),
       (n) => `id="${n}" data-id="${n}"`, (n) => n, () => null, () => null, () => [],
       { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] },
       {}, () => {}, null,
@@ -1748,9 +1758,12 @@ test('active-run config lock banner and disabled controls across routing, provid
   assert.match(routingHtml, /id="btn-save-failover"[^>]*disabled/u);
   // Inline edit must not stay open while locked
   assert.ok(!routingHtml.includes('data-save-slot-edit="plan:p1"'));
-  // Read/recovery actions remain enabled
-  assert.match(routingHtml, /id="btn-refresh-quota"(?![^>]*disabled)/u);
-  assert.match(routingHtml, /id="btn-refresh-provider-quotas"(?![^>]*disabled)/u);
+  // Read/recovery actions remain enabled across Quotas & Routing tabs
+  const quotasHtml = locked.renderQuotasTab();
+  assert.ok(quotasHtml.includes('class="running-lock-banner"'));
+  assert.match(quotasHtml, /class="drag-handle quota-card-drag-handle"[^>]*disabled/u);
+  assert.match(quotasHtml, /id="btn-refresh-quota"(?![^>]*disabled)/u);
+  assert.match(quotasHtml, /id="btn-refresh-provider-quotas"(?![^>]*disabled)/u);
   assert.match(routingHtml, /data-clear-cooldown="openai"(?![^>]*disabled)/u);
 
   const providersHtml = locked.renderProvidersTab();
@@ -2755,14 +2768,18 @@ test('gotoKeys shortcuts pass data-goto-key-pool and switch selectedKeyPool to t
   assert.equal(evalProvTarget({ id: 'opencode-go', kind: 'subscription', cli: 'opencode' }), 'opencode-go');
   assert.equal(evalProvTarget({ id: 'agy', kind: 'subscription', cli: 'agy' }), '__subscriptions__');
 
-  // Routing tab emits p.id for PAYG empty-key card and opencodeProviders[0].id for OpenCode Go empty-key card
+  // Routing tab emits p.id for PAYG empty-key card and hides OpenCode Go quota card when no key is configured
   assert.match(
     routingSrc,
     /data-goto-tab="keys" data-goto-key-pool="\$\{esc\(p\.id\)\}"/u,
   );
   assert.match(
     routingSrc,
-    /data-goto-tab="keys" data-goto-key-pool="\$\{esc\(opencodeProviders\[0\]\.id\)\}"/u,
+    /if \(opencodeProviders\.length > 0 && ocKeys\.length > 0\)/u,
+  );
+  assert.doesNotMatch(
+    routingSrc,
+    /opencodeQuotaNeedKey/u,
   );
 
   // controller.js handler updates uiState.selectedKeyPool before calling setTab('keys')

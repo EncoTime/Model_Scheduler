@@ -52,10 +52,9 @@ export function createColabTab(ctx) {
     const rawPath = String(colabCli?.displayPath || colabCli?.executable || '').trim();
     const inPath = colabCli?.inPath !== false;
     if (!rawPath || inPath) return `colab ${cleanSub}`;
-    const isWin = /^[a-zA-Z]:[\\/]/u.test(rawPath);
+    const isWin = /^(?:[a-zA-Z]:[\\/]|\\\\)/u.test(rawPath);
     if (isWin) {
-      const escapedWin = rawPath.replace(/"/gu, '`"');
-      return `& "${escapedWin}" ${cleanSub}`;
+      return `& '${rawPath.replace(/'/gu, "''")}' ${cleanSub}`;
     }
     if (/^[A-Za-z0-9_./-]+$/u.test(rawPath)) {
       return `${rawPath} ${cleanSub}`;
@@ -1202,7 +1201,7 @@ export function createColabTab(ctx) {
         if (res.config) uiState.data.config = res.config;
         if ('colabQuota' in res) uiState.data.colabQuota = res.colabQuota;
         showToast(tr('toastColabSettingsSaved'));
-        deferOrRenderForTabs(['routing', 'clis', 'colab']);
+        deferOrRenderForTabs(['quotas', 'clis', 'colab']);
         void fetchColabDriveStatus({ silent: true, quotaProject: driveDirectUpload.quotaProject });
         if (
           uiState.data?.config?.colabMonitor?.enabled &&
@@ -1718,7 +1717,7 @@ export function createColabTab(ctx) {
       showToast(e?.message || tr('actionFailed'));
     } finally {
       uiState.colabActionBusy = null;
-      deferOrRenderForTabs(['colab', 'routing']);
+      deferOrRenderForTabs(['colab', 'quotas']);
     }
   });
   byId('colab-new-session')?.addEventListener('input', (ev) => {
@@ -1964,6 +1963,7 @@ export function createColabTab(ctx) {
   byId('btn-colab-files-up')?.addEventListener('click', () => {
     const cur = String(byId('colab-files-path')?.value || uiState.colabFilesPath || '/content')
       .trim()
+      .replace(/\\/gu, '/')
       .replace(/\/+$/u, '');
     const parent = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) || '/' : '/';
     const sessVal = byId('colab-files-session')?.value || uiState.colabFilesSession;

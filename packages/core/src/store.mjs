@@ -16,6 +16,12 @@ import {
   validateColabFallbackPolicy,
 } from './colab-ops.mjs';
 import {
+  normalizeProviderQuotaOrder,
+  normalizeQuotaCardOrder,
+  validateProviderQuotaOrder,
+  validateQuotaCardOrder,
+} from './shared/quota-card-order.mjs';
+import {
   DEFAULT_FALLBACK_LANGUAGE,
   HOST_LANGUAGE_PREF,
   SUPPORTED_LANGUAGES,
@@ -209,6 +215,10 @@ const MAX_COOLDOWN_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_PROVIDER_MODEL_GROUPS = 50;
 const VALID_KEY_GROUP_SOURCES = new Set(['', 'api', 'console', 'inferred', 'manual']);
 
+function sanitizeModelId(raw) {
+  return String(raw ?? '').replace(/[\r\n\u0000-\u001F\u007F]+/gu, '').trim();
+}
+
 function sanitizeGroupModelsMap(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out = {};
@@ -218,10 +228,10 @@ function sanitizeGroupModelsMap(raw) {
     const grp = String(rawGroup ?? '').trim().toLowerCase().slice(0, 40);
     if (!grp || isForbiddenKey(grp) || !val || typeof val !== 'object' || Array.isArray(val)) continue;
     const fetchedModels = Array.isArray(val.fetchedModels)
-      ? [...new Set(val.fetchedModels.map((m) => String(m ?? '').trim()).filter(Boolean))]
+      ? [...new Set(val.fetchedModels.map(sanitizeModelId).filter(Boolean))]
       : [];
     const selectedModels = Array.isArray(val.selectedModels)
-      ? [...new Set(val.selectedModels.map((m) => String(m ?? '').trim()).filter(Boolean))]
+      ? [...new Set(val.selectedModels.map(sanitizeModelId).filter(Boolean))]
       : [];
     out[grp] = { fetchedModels, selectedModels };
     count++;
@@ -1085,6 +1095,8 @@ function createDefaultConfig({
       implementConcurrency: 2,
       stagePrompts: createDefaultStagePrompts(),
       scenarioPresets: [],
+      quotaCardOrder: [],
+      providerQuotaOrder: [],
       plan: HAS_BUILTIN
         ? [
             {
@@ -1229,7 +1241,7 @@ function sanitizeProviderRecord(id, incoming) {
     disableGitInstructions:
       typeof incoming?.disableGitInstructions === 'boolean' ? incoming.disableGitInstructions : true,
     disable1mContext: Boolean(incoming?.disable1mContext),
-    defaultModel: String(incoming?.defaultModel ?? '').trim(),
+    defaultModel: sanitizeModelId(incoming?.defaultModel),
     quotaGroupOverride: isAgySub ? String(incoming?.quotaGroupOverride ?? '').trim() : '',
     timeoutSec: Number.isFinite(toFiniteNumericInput(incoming?.timeoutSec))
       ? Math.min(1800, Math.max(30, Math.round(toFiniteNumericInput(incoming?.timeoutSec))))
@@ -1238,10 +1250,10 @@ function sanitizeProviderRecord(id, incoming) {
     implementSandbox: incoming?.implementSandbox === 'read-only' ? 'read-only' : 'workspace-write',
     rotationMode: !isSubscription && incoming?.rotationMode === 'round_robin' ? 'round_robin' : 'ordered',
     fetchedModels: Array.isArray(incoming?.fetchedModels)
-      ? [...new Set(incoming.fetchedModels.map((m) => String(m).trim()).filter(Boolean))]
+      ? [...new Set(incoming.fetchedModels.map(sanitizeModelId).filter(Boolean))]
       : [],
     selectedModels: Array.isArray(incoming?.selectedModels)
-      ? [...new Set(incoming.selectedModels.map((m) => String(m).trim()).filter(Boolean))]
+      ? [...new Set(incoming.selectedModels.map(sanitizeModelId).filter(Boolean))]
       : [],
     ...(incoming?.groupModels && typeof incoming.groupModels === 'object' && !Array.isArray(incoming.groupModels)
       ? { groupModels: sanitizeGroupModelsMap(incoming.groupModels) }
@@ -1345,7 +1357,7 @@ function deepMergeConfig(base, incoming) {
             return {
               id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `${stage}-${randomUUID().slice(0, 8)}`,
               providerId: item.providerId,
-              model: String(item.model ?? '').trim(),
+              model: sanitizeModelId(item.model),
               label: String(item.label ?? '').trim() || out.providers[item.providerId].name,
               enabled: item.enabled !== false,
               quotaGroup: String(item.quotaGroup ?? '').trim(),
@@ -1365,6 +1377,16 @@ function deepMergeConfig(base, incoming) {
       out.routing.scenarioPresets = normalizeScenarioPresets(incoming.routing.scenarioPresets, []);
     } else {
       out.routing.scenarioPresets = normalizeScenarioPresets(out.routing.scenarioPresets, []);
+    }
+    if (incoming.routing.quotaCardOrder !== undefined) {
+      out.routing.quotaCardOrder = normalizeQuotaCardOrder(incoming.routing.quotaCardOrder);
+    } else {
+      out.routing.quotaCardOrder = normalizeQuotaCardOrder(out.routing.quotaCardOrder);
+    }
+    if (incoming.routing.providerQuotaOrder !== undefined) {
+      out.routing.providerQuotaOrder = normalizeProviderQuotaOrder(incoming.routing.providerQuotaOrder);
+    } else {
+      out.routing.providerQuotaOrder = normalizeProviderQuotaOrder(out.routing.providerQuotaOrder);
     }
     if (routingExtension?.finalizeMerged) {
       routingExtension.finalizeMerged(out.routing, incoming.routing, out);
@@ -2369,6 +2391,13 @@ class SchedulerStore {
     if (cfg.routing.scenarioPresets !== undefined) {
       validateScenarioPresetsList(cfg.routing.scenarioPresets);
     }
+    if (cfg.routing.quotaCardOrder !== undefined) {
+      validateQuotaCardOrder(cfg.routing.quotaCardOrder);
+    }
+    if (cfg.routing.providerQuotaOrder !== undefined) {
+      const pqOrderErr = validateProviderQuotaOrder(cfg.routing.providerQuotaOrder);
+      if (pqOrderErr) throw new Error(pqOrderErr);
+    }
     for (const stage of ['plan', 'implement', ...extraRoutingStages]) {
       if (stage !== 'plan' && stage !== 'implement' && cfg.routing[stage] === undefined) {
         continue;
@@ -2992,6 +3021,9 @@ class SchedulerStore {
       for (const stage of ROUTING_STAGES) {
         this.config.routing[stage] = (this.config.routing[stage] || []).filter((s) => s.providerId !== providerId);
       }
+      if (Array.isArray(this.config.routing.providerQuotaOrder)) {
+        this.config.routing.providerQuotaOrder = this.config.routing.providerQuotaOrder.filter((id) => id !== providerId);
+      }
       delete this.secrets.keys[providerId];
       delete this.secrets.roundRobinCursor[providerId];
       const cursorPrefix = `${providerId}:`;
@@ -3160,6 +3192,13 @@ class SchedulerStore {
       }
       if ('scenarioPresets' in routingPatch && routingPatch.scenarioPresets !== undefined) {
         validateScenarioPresetsList(routingPatch.scenarioPresets);
+      }
+      if ('quotaCardOrder' in routingPatch && routingPatch.quotaCardOrder !== undefined) {
+        validateQuotaCardOrder(routingPatch.quotaCardOrder);
+      }
+      if (Object.hasOwn(routingPatch, 'providerQuotaOrder') && routingPatch.providerQuotaOrder !== undefined) {
+        const pqOrderErr = validateProviderQuotaOrder(routingPatch.providerQuotaOrder);
+        if (pqOrderErr) throw new Error(pqOrderErr);
       }
       if (routingExtension?.validatePatch) {
         routingExtension.validatePatch(routingPatch);

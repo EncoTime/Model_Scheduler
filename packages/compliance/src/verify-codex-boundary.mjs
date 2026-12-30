@@ -45,8 +45,6 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'agy-release-zip', pattern: /model-scheduler-plugin\.zip/u },
   // DSH-only internals
   { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
-  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
-  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
   { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
   { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
@@ -68,12 +66,13 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'hermes-package-name', pattern: /hermes-model-scheduler/u },
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
+  { id: 'hermes-config-sync', pattern: /hermes-config-sync|\bsyncHermesHostConfig\b|\brestoreHermesHostConfig\b/u },
   // Private Codex auth scraping
   { id: 'codex-auth-json-scrape', pattern: /\.codex[\\/]auth\.json/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
-  { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
+  { id: 'leak-win-users', pattern: /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[A-Za-z0-9._-]+(?:\\\\|\\|\/)/iu },
 ]);
 
 async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {

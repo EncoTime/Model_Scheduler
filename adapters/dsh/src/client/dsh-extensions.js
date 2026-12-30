@@ -7,7 +7,9 @@
  *   - Runs tab: pnpm auto-updater card, live-reload probe, npm fallback
  */
 
-export const FALLBACK_VERSION = '3.4.2';
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
+
+export const FALLBACK_VERSION = '3.5.0';
 
 export const DSH_PLATFORM_PROFILE = Object.freeze({
   id: 'dsh',
@@ -77,6 +79,11 @@ export function createDshExtensions(api) {
 
   uiState.dshQuotaLoading = false;
   uiState.dshQuotaReqSeq = 0;
+  const directUi = createDirectRoutingUiMixin(api, {
+    platformId: 'dsh',
+    builtinCli: 'dsh',
+    allowBuiltinInDirect: true,
+  });
 
   async function fetchDshQuota({
     forceRefresh = false,
@@ -86,7 +93,7 @@ export function createDshExtensions(api) {
     onDone = null,
   } = {}) {
     if (uiState.dshQuotaLoading && !forceRefresh) return false;
-    const relevantTabs = ['routing', 'keys'];
+    const relevantTabs = ['quotas', 'keys'];
     const mySeq = (uiState.dshQuotaReqSeq = (uiState.dshQuotaReqSeq || 0) + 1);
     uiState.dshQuotaLoading = true;
     if (suppressRender) patchRefreshButtons();
@@ -160,158 +167,16 @@ export function createDshExtensions(api) {
     hasExtraQuotaChanged(prev, state) {
       return state.data?.dshQuota !== prev;
     },
-
-    getCustomSlotStatusBadge(slot, stage, provider, data, helpers) {
-      if (stage !== 'direct') return null;
-      const {
-        cliDisplayName,
-        isKeyUsableUi,
-        isPackyProviderUi,
-        isUnifiedPackyProviderUi,
-        getPackyGroupUi,
-        isPackyGroupRestrictedUi,
-        getPackyGroupRequiredCliUi,
-        packyCatalog,
-        tr: tFn,
-        esc: eFn,
-      } = helpers;
-      if (provider.kind === 'subscription') {
-        const cliId = provider.cli === 'opencode' ? 'opencode' : provider.cli === 'dsh' ? 'dsh' : provider.cli === 'codex' ? 'codex' : 'agy';
-        if (cliId !== 'dsh' && cliId !== 'opencode') {
-          const label = tFn('directAgyUnsupportedBadge');
-          return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-        }
-        if (cliId === 'opencode') {
-          const ocKeys =
-            data.keys && Object.hasOwn(data.keys, slot.providerId) && Array.isArray(data.keys[slot.providerId])
-              ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
-              : [];
-          if (!ocKeys.some((k) => isKeyUsableUi(k))) {
-            const label = ocKeys.length === 0 ? tFn('noKeyConfigured') : tFn('noUsableKey');
-            return { state: 'err', title: label, html: `<span class="badge ${ocKeys.length === 0 ? 'badge-warn' : 'badge-err'}">${eFn(label)}</span>` };
-          }
-          if (!(slot.model || provider.defaultModel)) {
-            const label = tFn('noModelSelected');
-            return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-          }
-        }
-        return { state: 'ok', title: tFn('ready'), html: '' };
+    syncExtraStateFromPayload(res, state) {
+      if (state?.data && res && typeof res === 'object' && 'dshQuota' in res) {
+        state.data.dshQuota = res.dshQuota;
       }
-
-      const slotGroup = String(slot.tokenGroup || '').trim().toLowerCase();
-      const isPacky = typeof isPackyProviderUi === 'function' ? Boolean(isPackyProviderUi(provider)) : false;
-      const isUnifiedPacky = typeof isUnifiedPackyProviderUi === 'function' ? Boolean(isUnifiedPackyProviderUi(provider)) : false;
-      const effGroup = isPacky
-        ? (slotGroup || (typeof getPackyGroupUi === 'function' ? String(getPackyGroupUi(provider) || '').trim().toLowerCase() : ''))
-        : '';
-      if (isUnifiedPacky && !effGroup) {
-        const label = tFn('packyGroupSelectPlaceholder');
-        return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-      }
-      if (isPacky && effGroup && typeof isPackyGroupRestrictedUi === 'function' && isPackyGroupRestrictedUi(effGroup)) {
-        const reqCli = typeof getPackyGroupRequiredCliUi === 'function' ? getPackyGroupRequiredCliUi(effGroup) : '';
-        const label = tFn('packyStrictCliBadge');
-        const tip = reqCli
-          ? tFn('packyStrictCliNotice', { group: effGroup, cli: typeof cliDisplayName === 'function' ? cliDisplayName(reqCli) : reqCli })
-          : label;
-        return { state: 'err', title: tip, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-      }
-
-      const readKeyGroupsInline = (k) => {
-        const raw =
-          Array.isArray(k?.tokenGroups) && k.tokenGroups.length > 0
-            ? k.tokenGroups
-            : k?.tokenGroup
-              ? [k.tokenGroup]
-              : [];
-        const out = [];
-        for (const entry of raw) {
-          const g = String(entry ?? '').trim().toLowerCase();
-          if (g && !out.includes(g)) out.push(g);
-        }
-        if (out.length > 1 && out.includes('auto')) return out.filter((g) => g !== 'auto');
-        return out;
-      };
-      const rawKeys =
-        data.keys && Object.hasOwn(data.keys, slot.providerId) && Array.isArray(data.keys[slot.providerId])
-          ? data.keys[slot.providerId].filter((k) => k && typeof k === 'object')
-          : [];
-      const keys = isPacky
-        ? rawKeys.filter((k) => {
-            if (k.groupSource === 'inferred') return false;
-            const kGroups = readKeyGroupsInline(k);
-            if (isUnifiedPacky) return kGroups.includes(effGroup);
-            if (effGroup && kGroups.length > 0 && !kGroups.includes(effGroup)) return false;
-            return true;
-          })
-        : rawKeys;
-      const usable = keys.filter((k) => isKeyUsableUi(k));
-      if (keys.length === 0) {
-        const label = tFn('noKeyConfigured');
-        return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-      }
-      if (usable.length === 0) {
-        const label = tFn('noUsableKey');
-        return { state: 'err', title: label, html: `<span class="badge badge-err">${eFn(label)}</span>` };
-      }
-      if (!(slot.model || provider.defaultModel)) {
-        const label = tFn('noModelSelected');
-        return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-      }
-      if (isPacky) {
-        const catGroups = Array.isArray(packyCatalog?.groups) ? packyCatalog.groups : [];
-        const catMap = new Map(catGroups.filter((g) => g?.id).map((g) => [String(g.id).trim().toLowerCase(), g]));
-        const mLower = String(slot.model || provider.defaultModel || '').trim().toLowerCase();
-        const disjointNonRestrictedRe = /^(?:deepseek|glm|zai|minimax|qwen|kimi|moonshot|grok|gemini|hunyuan|mimo|baichuan|yi-|llama|mistral|command-)/iu;
-        const isDirectEligible = (k) => {
-          const kGroups = readKeyGroupsInline(k);
-          const kg = effGroup || kGroups[0] || '';
-          if (!kg) return false;
-          if (typeof isPackyGroupRestrictedUi === 'function' && isPackyGroupRestrictedUi(kg)) return false;
-          const autoGroups = Array.isArray(k.autoGroups)
-            ? k.autoGroups.map((g) => String(g || '').trim().toLowerCase()).filter(Boolean)
-            : [];
-          if (kg === 'auto') {
-            if (autoGroups.length === 0) return false;
-            if (typeof isPackyGroupRestrictedUi === 'function' && autoGroups.some((ag) => isPackyGroupRestrictedUi(ag))) {
-              return false;
-            }
-          }
-          if (typeof isPackyGroupRestrictedUi === 'function') {
-            const otherRestricted = [...new Set([...kGroups, ...autoGroups])]
-              .filter((g) => g && g !== kg && isPackyGroupRestrictedUi(g));
-            for (const rg of otherRestricted) {
-              const gMeta = catMap.get(rg);
-              const rgModels = Array.isArray(gMeta?.models) && gMeta.models.length > 0
-                ? new Set(gMeta.models.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean))
-                : null;
-              const reqCli = typeof getPackyGroupRequiredCliUi === 'function' ? (getPackyGroupRequiredCliUi(rg) || '') : '';
-              const overlaps = rgModels
-                ? !mLower || rgModels.has(mLower)
-                : !mLower ||
-                  (reqCli === 'claude' && /claude|anthropic|sonnet|opus|haiku/iu.test(mLower)) ||
-                  (reqCli === 'codex' && /^(?:gpt-|o[134](?:-|$)|codex|chatgpt)/iu.test(mLower)) ||
-                  !disjointNonRestrictedRe.test(mLower);
-              if (overlaps) return false;
-            }
-          }
-          return true;
-        };
-        if (!usable.some(isDirectEligible)) {
-          const label = tFn('packyStrictCliBadge');
-          return { state: 'err', title: label, html: `<span class="badge badge-warn">${eFn(label)}</span>` };
-        }
-      }
-      return { state: 'ok', title: tFn('readyWithKeys', { usable: usable.length, total: keys.length }), html: '' };
     },
 
+    getCustomSlotStatusBadge: directUi.getCustomSlotStatusBadge,
+
     routing: {
-      isSerialOnlyStage(stage) {
-        return stage === 'direct';
-      },
-      isRunnerLockedToAuto(stage) {
-        return stage === 'direct';
-      },
+      ...directUi.routing,
       isAgyQuotaVisible(data) {
         const agyProv = Object.values(data?.config?.providers || {}).find(
           (p) => p && typeof p === 'object' && p.kind === 'subscription' && p.cli === 'agy',
@@ -319,24 +184,12 @@ export function createDshExtensions(api) {
         if (agyProv) return agyProv.enabled !== false;
         return Boolean(data?.clis?.agy?.installed);
       },
-      isStagePromptsVisible(data) {
-        return data?.config?.routing?.workflowEnabled !== false;
-      },
-      getActiveStages() {
-        return ['plan', 'implement', 'direct'];
-      },
-      filterAddSlotProviders(stage, providers) {
-        return stage === 'direct' ? providers.filter((p) => p.cli !== 'agy') : providers;
-      },
-      renderSerialStageBadge(stage, tFn, eFn) {
-        return stage === 'direct' ? `<span class="badge badge-info">${eFn(tFn('workflowBadgeOff'))}</span>` : '';
-      },
-      getSerialStageHint(stage, tFn) {
-        return stage === 'direct' ? tFn('directQueueHint') : '';
-      },
 
       renderTopCards() {
         const dshQuota = uiState.data.dshQuota || null;
+        if (!dshQuota || dshQuota.errorCode === 'not_signed_in' || dshQuota.errorCode === 'service_unavailable') {
+          return '';
+        }
         const dshTime = formatQueryTime(dshQuota?.fetchedAt);
         const dshLinks = dshQuota?.links && typeof dshQuota.links === 'object' ? dshQuota.links : {};
         const dshUsageUrl =
@@ -448,36 +301,7 @@ export function createDshExtensions(api) {
           </section>`;
       },
 
-      renderBeforeQueues() {
-        const config = uiState.data.config || {};
-        const configLocked = isConfigLockedByActiveRun();
-        const workflowEnabled = config.routing?.workflowEnabled !== false;
-        return `
-          <section class="card workflow-mode-card" ${idAttrs('workflow-mode-card')}>
-            <div class="card-header">
-              <div class="card-title-row">
-                <h2 class="card-title">${esc(tr('workflowToggleTitle'))}</h2>
-                <span class="badge ${workflowEnabled ? 'badge-ok' : 'badge-info'}">${esc(workflowEnabled ? tr('workflowBadgeOn') : tr('workflowBadgeOff'))}</span>
-                ${renderInfoTip({ id: 'dsh-workflow-mode', title: tr('workflowToggleTitle'), text: workflowEnabled ? tr('workflowToggleDescOn') : tr('workflowToggleDescOff') })}
-              </div>
-              <label class="brew-switch-wrap">
-                <input ${idAttrs('toggle-workflow-enabled')} type="checkbox" switch role="switch" ${workflowEnabled ? 'checked' : ''}${uiState.routingSaving || configLocked ? ' disabled' : ''} />
-              </label>
-            </div>
-          </section>`;
-      },
-
-      renderQueues(_extCtx, renderStageQueue) {
-        const workflowEnabled = uiState.data.config?.routing?.workflowEnabled !== false;
-        return workflowEnabled
-          ? `<div class="grid-2">
-              ${renderStageQueue('plan', tr('stagePlan'))}
-              ${renderStageQueue('implement', tr('stageImplement'))}
-            </div>`
-          : renderStageQueue('direct', tr('stageDirect'));
-      },
-
-      bindEvents(_extCtx, { saveRoutingLocked }) {
+      bindEvents(extCtx, helpers) {
         byId('btn-refresh-dsh-quota')?.addEventListener('click', () => {
           if (uiState.dshQuotaLoading) return;
           if (getRefreshCooldownMs('dsh') > 0) {
@@ -486,19 +310,7 @@ export function createDshExtensions(api) {
           }
           fetchDshQuota({ forceRefresh: true, silent: false });
         });
-
-        byId('toggle-workflow-enabled')?.addEventListener('change', async (ev) => {
-          const toggleEl = ev.currentTarget;
-          const nextEnabled = Boolean(toggleEl.checked);
-          const ok = await saveRoutingLocked(
-            { routing: { workflowEnabled: nextEnabled } },
-            nextEnabled ? 'toastWorkflowEnabled' : 'toastWorkflowDisabled',
-            toggleEl,
-          );
-          if (!ok && toggleEl.isConnected) {
-            toggleEl.checked = !nextEnabled;
-          }
-        });
+        directUi.routing.bindEvents(extCtx, helpers);
       },
     },
 
@@ -537,17 +349,7 @@ export function createDshExtensions(api) {
       },
     },
 
-    triggers: {
-      renderTopNotice() {
-        const workflowEnabled = uiState.data.config?.routing?.workflowEnabled !== false;
-        return !workflowEnabled
-          ? `<div class="notice warn">
-              <span>${esc(tr('triggersWorkflowDisabledNotice'))}</span>
-              <button type="button" class="btn btn-sm" data-goto-tab="routing">${esc(tr('gotoRouting'))}</button>
-            </div>`
-          : '';
-      },
-    },
+    triggers: directUi.triggers,
 
     runs: {
       getRepoSlug(data) {

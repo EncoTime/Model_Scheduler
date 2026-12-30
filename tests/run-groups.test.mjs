@@ -1350,7 +1350,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   }
   assert.match(appJs, /addEventListener\('toggle',\s*scheduleSync,\s*\{\s*capture:\s*true,\s*signal\s*\}\)/);
   assert.match(appJs, /detail\.scrollTop\s*=\s*0;\s*detail\.dispatchEvent\(new Event\('scroll'\)\);/s);
-  assert.match(appJs, /cleanupCustomVScrollbars\(\);\s*if \(uiState\.tab === 'routing'\)/s);
+  assert.match(appJs, /cleanupCustomVScrollbars\(\);\s*if \(uiState\.tab === 'quotas'\)/s);
   assert.match(appJs, /bindPanelEvents\(\);\s*bindCustomVScrollbars\(panelRoot\);/s);
   assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]pagehide['"],\s*cleanupPageResources\)/);
   assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]beforeunload['"],\s*cleanupPageResources\)/);

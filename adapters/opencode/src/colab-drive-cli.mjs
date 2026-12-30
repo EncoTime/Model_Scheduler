@@ -3,12 +3,15 @@
  * OpenCode wrapper for Scheme A Colab VM -> Google Drive resumable direct uploads.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabDriveCli } from '#core/colab-drive-cli.mjs';
+import { getEnvCaseInsensitive, resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const xdgDataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
+const home = resolveSafeHomedir();
+const xdgDataHome =
+  String(getEnvCaseInsensitive(process.env, 'XDG_DATA_HOME') || '').trim() ||
+  (home ? join(home, '.local', 'share') : join('.local', 'share'));
 
 runColabDriveCli({
   defaultDataDirs: [

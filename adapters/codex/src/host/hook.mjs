@@ -218,6 +218,10 @@ export async function handleCodexHookEvent(payload, { env = process.env } = {}) 
   const config = await readJsonSafe(configPath, null);
   if (!config || typeof config !== 'object') return null;
 
+  if (config.routing?.workflowEnabled === false && eventName !== 'PostToolUse') {
+    return null;
+  }
+
   if (eventName === 'SessionStart') {
     const selfDir = dirname(fileURLToPath(import.meta.url));
     const pluginRoot = String(env.PLUGIN_ROOT || env.CLAUDE_PLUGIN_ROOT || '').trim();

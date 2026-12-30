@@ -114,9 +114,14 @@ export function buildUnifiedPackyGroupModelsUpdate({ provider, keyEntries = [], 
   };
 }
 
-async function safeRecordOutcome(store, logger, providerId, keyId, outcome) {
+async function safeRecordOutcome(store, logger, providerId, keyId, outcome, { canWrite = null, summary = null } = {}) {
+  if (typeof canWrite === 'function' && !canWrite()) {
+    if (summary && typeof summary === 'object') summary.configWriteSkipped = true;
+    return false;
+  }
   try {
     await store.recordKeyOutcome(providerId, keyId, outcome);
+    return true;
   } catch (err) {
     logger?.warn(
       'plugin',
@@ -124,6 +129,7 @@ async function safeRecordOutcome(store, logger, providerId, keyId, outcome) {
       `Failed to persist key outcome: ${safeShortMessage(err?.message || String(err), store.getAllSecretValues())}`,
       { providerId, keyId },
     );
+    return false;
   }
 }
 
@@ -156,6 +162,7 @@ export async function syncPackyConsoleGroups({
   fetchImpl = fetch,
   forceRematch = false,
   refreshConsoleSourced = false,
+  canWrite = null,
 } = {}) {
   const provider = Object.hasOwn(store?.config?.providers || {}, providerId)
     ? store.config.providers[providerId]
@@ -253,6 +260,17 @@ export async function syncPackyConsoleGroups({
     updates.push({ keyId: keyEntry.id, patch });
   }
 
+  if (typeof canWrite === 'function' && !canWrite()) {
+    return {
+      ok: true,
+      matchedCount: 0,
+      matchedTotal,
+      groups: [],
+      packyCatalog: null,
+      configWriteSkipped: true,
+      error: '',
+    };
+  }
   if (updates.length > 0) {
     await store.batchUpdateKeyMeta(providerId, updates);
   }
@@ -292,6 +310,7 @@ export async function syncAfterKeysAdded({
   maxBulkSyncKeys = DEFAULT_MAX_BULK_SYNC_KEYS,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
+  canWrite = null,
 } = {}) {
   const provider = Object.hasOwn(store?.config?.providers || {}, providerId)
     ? store.config.providers[providerId]
@@ -324,6 +343,8 @@ export async function syncAfterKeysAdded({
     packyGrouping: null,
     packyCatalog: null,
   };
+  const recordOutcome = (keyId, outcome) =>
+    safeRecordOutcome(store, logger, providerId, keyId, outcome, { canWrite, summary });
 
   // ---- Branch A: OpenCode Go (single personal subscription key) ----
   if (provider.cli === 'opencode') {
@@ -345,7 +366,7 @@ export async function syncAfterKeysAdded({
     if (quota?.ok) {
       summary.opencodeQuotaOk = true;
       summary.validKeys = 1;
-      await safeRecordOutcome(store, logger, providerId, keyEntry.id, { ok: true, latencyMs });
+      await recordOutcome(keyEntry.id, { ok: true, latencyMs });
       if (opencodeEffortsCache?.refresh) {
         void opencodeEffortsCache.refresh({ forceRefresh: false }).catch(() => {});
       }
@@ -369,7 +390,7 @@ export async function syncAfterKeysAdded({
       if (quota.status === 401 || quota.status === 403 || quota.errorCode === 'auth_failed') {
         summary.invalidKeys = 1;
       }
-      await safeRecordOutcome(store, logger, providerId, keyEntry.id, { ok: false, latencyMs, failure });
+      await recordOutcome(keyEntry.id, { ok: false, latencyMs, failure });
       if (
         quota.status !== 401 &&
         quota.status !== 403 &&
@@ -450,7 +471,7 @@ export async function syncAfterKeysAdded({
       const tokenRes = Object.hasOwn(queriedResults, k.id) ? queriedResults[k.id] : null;
       if (tokenRes?.ok) {
         summary.validKeys++;
-        await safeRecordOutcome(store, logger, providerId, k.id, { ok: true, latencyMs: null });
+        await recordOutcome(k.id, { ok: true, latencyMs: null });
       } else if (tokenRes && tokenRes.errorCode !== 'unsupported') {
         if (tokenRes.status === 401 || tokenRes.status === 403 || tokenRes.errorCode === 'auth_failed') {
           summary.invalidKeys++;
@@ -459,7 +480,7 @@ export async function syncAfterKeysAdded({
           { status: tokenRes.status, message: tokenRes.error, secrets: store.getAllSecretValues() },
           store.config.failover,
         );
-        await safeRecordOutcome(store, logger, providerId, k.id, { ok: false, latencyMs: null, failure });
+        await recordOutcome(k.id, { ok: false, latencyMs: null, failure });
       }
 
       const patch = {};
@@ -561,7 +582,11 @@ export async function syncAfterKeysAdded({
     }
 
     if (metaUpdates.length > 0) {
-      await store.batchUpdateKeyMeta(providerId, metaUpdates);
+      if (typeof canWrite !== 'function' || canWrite()) {
+        await store.batchUpdateKeyMeta(providerId, metaUpdates);
+      } else {
+        summary.configWriteSkipped = true;
+      }
     }
 
     if (pricingPayload) {
@@ -642,14 +667,14 @@ export async function syncAfterKeysAdded({
       const b = balResultsMap[k.id];
       if (b?.ok) {
         summary.validKeys++;
-        await safeRecordOutcome(store, logger, providerId, k.id, { ok: true, latencyMs: null });
+        await recordOutcome(k.id, { ok: true, latencyMs: null });
       } else if (b?.errorCode === 'auth_failed') {
         summary.invalidKeys++;
         const failure = classifyFailure(
           { status: b.status || 401, message: b.error, secrets: store.getAllSecretValues() },
           store.config.failover,
         );
-        await safeRecordOutcome(store, logger, providerId, k.id, { ok: false, latencyMs: null, failure });
+        await recordOutcome(k.id, { ok: false, latencyMs: null, failure });
       } else if (!summary.rateLimited) {
         needsAuthVerify.push(k);
       }
@@ -750,7 +775,7 @@ export async function syncAfterKeysAdded({
         if (!chk?.checked) continue;
         if (chk.ok) {
           summary.validKeys++;
-          await safeRecordOutcome(store, logger, providerId, k.id, { ok: true, latencyMs: chk.latencyMs });
+          await recordOutcome(k.id, { ok: true, latencyMs: chk.latencyMs });
         } else {
           if (chk.status === 401 || chk.status === 403) summary.invalidKeys++;
           const failure = classifyFailure(
@@ -763,7 +788,7 @@ export async function syncAfterKeysAdded({
             },
             store.config.failover,
           );
-          await safeRecordOutcome(store, logger, providerId, k.id, {
+          await recordOutcome(k.id, {
             ok: false,
             latencyMs: chk.latencyMs,
             failure,
@@ -828,7 +853,7 @@ export async function syncAfterKeysAdded({
     for (const r of probeResults) {
       if (r.ok) {
         summary.validKeys++;
-        await safeRecordOutcome(store, logger, providerId, r.key.id, { ok: true, latencyMs: r.latencyMs });
+        await recordOutcome(r.key.id, { ok: true, latencyMs: r.latencyMs });
         if (r.modelsOk && !modelsFetchedOnce) {
           summary.modelsOk = true;
           summary.modelCount = r.modelCount || 0;
@@ -846,7 +871,7 @@ export async function syncAfterKeysAdded({
           },
           store.config.failover,
         );
-        await safeRecordOutcome(store, logger, providerId, r.key.id, {
+        await recordOutcome(r.key.id, {
           ok: false,
           latencyMs: r.latencyMs,
           failure,

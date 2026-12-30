@@ -6,7 +6,7 @@
  */
 
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { normalizeBaseUrl } from '../catalog.mjs';
@@ -25,6 +25,7 @@ import {
   meaningfulErrorType,
   nextRecursionDepth,
   resolveChildTimeoutBudget,
+  resolveSafeHomedir,
   runChildProcess,
 } from './base.mjs';
 
@@ -204,11 +205,12 @@ export async function runDshTask({
     });
     await writeFile(patchFile, patchYaml, { encoding: 'utf8', mode: 0o600 });
 
+    const safeHome = resolveSafeHomedir();
     const effectiveDshHome = useHostLogin
-      ? String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+      ? String(process.env.DSH_HOME || '').trim() || (safeHome ? join(safeHome, '.dsh') : '')
       : tempHome;
     const envOverrides = {
-      DSH_HOME: effectiveDshHome,
+      ...(effectiveDshHome ? { DSH_HOME: effectiveDshHome } : {}),
       MODEL_SCHEDULER_DEPTH: nextRecursionDepth(),
       MODEL_SCHEDULER_DISABLE_HOOKS: '1',
     };

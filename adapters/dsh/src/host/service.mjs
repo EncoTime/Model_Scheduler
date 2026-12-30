@@ -11,6 +11,7 @@ import {
   ModelSchedulerHostService,
 } from '#core/host-service.mjs';
 import { DSH_PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
+import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
 import {
   DEFAULT_DSH_QUOTA_TTL_SEC,
   DshQuotaCache,
@@ -20,7 +21,7 @@ import { ReleaseChecker } from '#dsh/release-check.mjs';
 import * as dshStoreModule from '#dsh/store.mjs';
 import * as dshTriggersModule from '#dsh/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.4.2';
+export const PLUGIN_VERSION = '3.5.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set([
@@ -135,14 +136,24 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
 
   _getRoutingSummaryExtras(config, mapSlots) {
     const workflowEnabled = config.routing.workflowEnabled !== false;
+    const directModelEnabled = isDirectModelActive(config);
     const direct = mapSlots('direct');
     const plan = mapSlots('plan');
     const implement = mapSlots('implement');
     const activeTriggers = dshTriggersModule.getActiveTriggerPhrases(config.triggers);
     const dshSnap = this.dshQuotaCache?.getCached?.() || null;
+    const modeLabel =
+      workflowEnabled && directModelEnabled
+        ? '4-stage workflow + direct model gateway & auto-failover'
+        : workflowEnabled
+          ? '4-stage workflow'
+          : directModelEnabled
+            ? 'direct model gateway & auto-failover'
+            : 'both disabled';
     return {
       extraData: {
         workflowEnabled,
+        directModelEnabled,
         direct,
         dshQuota: dshSnap
           ? {
@@ -158,13 +169,21 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
             }
           : null,
       },
-      modeLine: `Mode: ${workflowEnabled ? '4-stage workflow' : 'direct model gateway & auto-failover'}`,
+      modeLine: `Mode: ${modeLabel}`,
       planLine: workflowEnabled
         ? undefined
-        : `Direct failover queue: ${direct.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`,
+        : directModelEnabled
+          ? `Direct failover queue: ${direct.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`
+          : 'Direct failover queue: (disabled)',
       implementLine: workflowEnabled
         ? `Implement queue (${config.routing.implementMode}, cap=${config.routing.implementConcurrency}): ${implement.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`
         : '',
+      extraLines:
+        workflowEnabled && directModelEnabled
+          ? [
+              `Direct failover queue: ${direct.map((s) => `${s.order}.${s.label}${s.model ? `(${s.model})` : ''}${s.enabled ? '' : '[off]'}`).join(' -> ') || '(empty)'}`,
+            ]
+          : [],
       triggersLine: workflowEnabled
         ? `[Triggers]: mode=${config.triggerMode || 'keywords'} active=${activeTriggers.join(', ')}`
         : '',

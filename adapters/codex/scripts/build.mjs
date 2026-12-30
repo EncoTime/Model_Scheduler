@@ -35,6 +35,7 @@ async function verifyCodexVersionParity() {
   const storeProfileSrc = await readFile(join(cxRoot, 'src', 'store-profile.mjs'), 'utf8');
   const releaseSrc = await readFile(join(cxRoot, 'src', 'release-check.mjs'), 'utf8');
   const extSrc = await readFile(join(cxRoot, 'src', 'ui', 'codex-extensions.js'), 'utf8');
+  const quotaSrc = await readFile(join(cxRoot, 'src', 'codex-quota.mjs'), 'utf8');
 
   const checks = [
     ['root package.json', rootVersion],
@@ -42,6 +43,7 @@ async function verifyCodexVersionParity() {
     ['store-profile.mjs', /defaultPluginVersion:\s*'([^']+)'/u.exec(storeProfileSrc)?.[1]],
     ['release-check.mjs', /export const DEFAULT_VERSION = '([^']+)'/u.exec(releaseSrc)?.[1]],
     ['ui/codex-extensions.js', /export const FALLBACK_VERSION = '([^']+)'/u.exec(extSrc)?.[1]],
+    ['codex-quota.mjs', /export const DEFAULT_PLUGIN_VERSION = '([^']+)'/u.exec(quotaSrc)?.[1]],
   ];
   const mismatches = checks
     .filter(([, ver]) => ver !== expected)
@@ -185,7 +187,7 @@ async function copyPackageFiles() {
   await writeFile(join(outDir, 'README.md'), standaloneReadme, 'utf8');
 
   // Stage self-contained local marketplace directory ready for `codex plugin marketplace add`
-  await rm(marketplaceDir, { recursive: true, force: true });
+  await rm(marketplaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   await mkdir(join(marketplaceDir, '.agents', 'plugins'), { recursive: true });
   await mkdir(join(marketplaceDir, 'plugins'), { recursive: true });
   await cp(
@@ -218,7 +220,7 @@ async function main() {
     clientDirs: [join(repoRoot, 'packages', 'ui', 'src'), join(cxRoot, 'src', 'ui')],
   });
 
-  await rm(outDir, { recursive: true, force: true });
+  await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   await mkdir(serverOutDir, { recursive: true });
   await mkdir(scriptsOutDir, { recursive: true });
   await mkdir(uiOutDir, { recursive: true });

@@ -162,12 +162,19 @@ async function stageHermesTree(stageDir) {
 
 export function commitOrphanBranch(branch, stageDir, version, { push = false, expectedFileCount = null, targetRepoDir = rootDir } = {}) {
   const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_INDEX_FILE;
-  delete env.GIT_COMMON_DIR;
-  delete env.GIT_OBJECT_DIRECTORY;
-  delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  const strippedGitVars = new Set([
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_COMMON_DIR',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  ]);
+  for (const key of Object.keys(env)) {
+    if (strippedGitVars.has(process.platform === 'win32' ? key.toUpperCase() : key)) {
+      delete env[key];
+    }
+  }
   const commitEnv = {
     ...env,
     GIT_AUTHOR_NAME: env.GIT_AUTHOR_NAME || 'Model Scheduler Bot',
@@ -176,19 +183,19 @@ export function commitOrphanBranch(branch, stageDir, version, { push = false, ex
     GIT_COMMITTER_EMAIL: env.GIT_COMMITTER_EMAIL || 'noreply@encotime.com',
   };
   const tmpGit = join(stageDir, '.git');
-  execFileSync('git', ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'init', '--initial-branch', branch], {
+  execFileSync('git', ['-c', 'core.excludesFile=', '-c', 'core.autocrlf=false', 'init', '--initial-branch', branch], {
     cwd: stageDir,
     env,
     stdio: 'inherit',
   });
-  execFileSync('git', ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'add', '-f', '-A'], {
+  execFileSync('git', ['-c', 'core.excludesFile=', '-c', 'core.autocrlf=false', 'add', '-f', '-A'], {
     cwd: stageDir,
     env,
     stdio: 'inherit',
   });
   execFileSync(
     'git',
-    ['-c', 'core.excludesFile=/dev/null', '-c', 'core.autocrlf=false', 'commit', '--no-verify', '--no-gpg-sign', '-m', `dist(${branch}): export v${version}`],
+    ['-c', 'core.excludesFile=', '-c', 'core.autocrlf=false', 'commit', '--no-verify', '--no-gpg-sign', '-m', `dist(${branch}): export v${version}`],
     { cwd: stageDir, env: commitEnv, stdio: 'inherit' },
   );
   if (Number.isInteger(expectedFileCount)) {

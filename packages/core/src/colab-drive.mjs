@@ -13,8 +13,8 @@
  *   chunked PUT uploader inside the Colab VM with NO `Authorization` header.
  */
 
-import { existsSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { accessSync, constants as fsConstants, existsSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import {
@@ -23,7 +23,7 @@ import {
   validateColabSessionName,
 } from './colab-ops.mjs';
 import { redactSecrets, safeShortMessage } from './redactor.mjs';
-import { buildIsolatedRunnerEnv, runChildProcess } from './runners/base.mjs';
+import { buildIsolatedRunnerEnv, resolveSafeHomedir, runChildProcess } from './runners/base.mjs';
 import { DEFAULT_COLAB_DRIVE_FOLDER_NAME } from './store.mjs';
 
 export const COLAB_DRIVE_LOGIN_CMD =
@@ -143,15 +143,24 @@ export async function resolveGcloudExecutable({ env = process.env, platform = pr
   const binNames = isWin ? ['gcloud.cmd', 'gcloud.exe'] : ['gcloud'];
   const pathRaw = isWin ? getEnvValueCaseInsensitive(env, 'PATH') : String(env.PATH || '');
   const sep = isWin ? ';' : ':';
+  const isExecutableFile = (candidate) => {
+    try {
+      if (!candidate || !statSync(candidate).isFile()) return false;
+      if (!isWin) accessSync(candidate, fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   for (const dir of pathRaw.split(sep)) {
     const trimmed = dir.trim().replace(/^"(.*)"$/u, '$1').trim();
     if (!trimmed) continue;
     for (const name of binNames) {
       const candidate = join(trimmed, name);
-      if (existsSync(candidate)) return candidate;
+      if (isExecutableFile(candidate)) return candidate;
     }
   }
-  const home = homedir();
+  const home = resolveSafeHomedir();
   const scoopDir = isWin ? getEnvValueCaseInsensitive(env, 'SCOOP') : env.SCOOP || env.scoop || '';
   const localAppData = isWin
     ? getEnvValueCaseInsensitive(env, 'LOCALAPPDATA') || (home ? join(home, 'AppData', 'Local') : '')
@@ -181,11 +190,15 @@ export async function resolveGcloudExecutable({ env = process.env, platform = pr
         '/snap/bin/gcloud',
         '/usr/lib/google-cloud-sdk/bin/gcloud',
         '/opt/google-cloud-sdk/bin/gcloud',
-        join(home, '.local', 'share', 'google-cloud-sdk', 'bin', 'gcloud'),
-        join(home, 'google-cloud-sdk', 'bin', 'gcloud'),
+        ...(home
+          ? [
+              join(home, '.local', 'share', 'google-cloud-sdk', 'bin', 'gcloud'),
+              join(home, 'google-cloud-sdk', 'bin', 'gcloud'),
+            ]
+          : []),
       ];
   for (const candidate of fallbacks) {
-    if (candidate && existsSync(candidate)) return candidate;
+    if (isExecutableFile(candidate)) return candidate;
   }
   return null;
 }

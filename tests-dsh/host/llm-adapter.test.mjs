@@ -41,9 +41,10 @@ async function createTempService(t) {
   return service;
 }
 
-test('workflowEnabled defaults to true and toggling false activates LLM adapter, removes skill/tools, and bypasses hooks', async (t) => {
+test('workflowEnabled and directModelEnabled decouple cleanly (single-on, dual-on, both-off, and live refresh)', async (t) => {
   const service = await createTempService(t);
   assert.equal(service.store.config.routing.workflowEnabled, true);
+  assert.equal(service.store.config.routing.directModelEnabled, false);
   assert.ok(Array.isArray(service.store.config.routing.direct));
 
   // Mock Cordis ctx supporting inject, effect, llm, skills, tools
@@ -127,9 +128,20 @@ test('workflowEnabled defaults to true and toggling false activates LLM adapter,
   assert.equal(registeredTools.has('poll_scheduler_run'), true);
   assert.equal(registeredTools.has('open_scheduler_console'), true);
 
-  // Toggle OFF -> Direct Failover Gateway mode
+  // DUAL-ON: Enable directModelEnabled while keeping workflowEnabled === true
+  await service.dispatchRpc('app_save_routing', { routing: { directModelEnabled: true } });
+  assert.equal(service.store.config.routing.workflowEnabled, true);
+  assert.equal(service.store.config.routing.directModelEnabled, true);
+  assert.equal(registeredRoutes.has(DIRECT_PROVIDER_ID), true);
+  assert.equal(registeredSkills.has('tri-model-workflow'), true);
+  assert.equal(registeredTools.has('run_detail_plan'), true);
+  assert.equal(registeredTools.has('run_code_implement'), true);
+  assert.ok(emittedEvents.some(([ev, p]) => ev === 'llm/models-updated' && p === DIRECT_PROVIDER_ID));
+
+  // Toggle workflow OFF while directModelEnabled stays ON -> Direct-Only mode
   await service.dispatchRpc('app_save_routing', { routing: { workflowEnabled: false } });
   assert.equal(service.store.config.routing.workflowEnabled, false);
+  assert.equal(service.store.config.routing.directModelEnabled, true);
   assert.equal(registeredRoutes.has(DIRECT_PROVIDER_ID), true);
   assert.equal(registeredSkills.has('tri-model-workflow'), false);
   assert.equal(registeredTools.has('run_detail_plan'), false);
@@ -137,9 +149,8 @@ test('workflowEnabled defaults to true and toggling false activates LLM adapter,
   assert.equal(registeredTools.has('poll_scheduler_run'), false);
   assert.equal(registeredTools.has('open_scheduler_console'), true);
   assert.equal(registeredTools.has('get_routing_summary'), true);
-  assert.ok(emittedEvents.some(([ev, p]) => ev === 'llm/models-updated' && p === DIRECT_PROVIDER_ID));
 
-  // Editing config while workflowEnabled === false still calls replace([DIRECT_PROVIDER_ID])
+  // Editing config while directModelEnabled === true still calls replace([DIRECT_PROVIDER_ID])
   // so LlmRuntime emits `llm/adapters-updated` on its root context and refreshes DSH's picker.
   const replaceCountBeforeEdit = mockLlm.replaceCalls.length;
   await service.dispatchRpc('app_add_provider', {
@@ -170,7 +181,12 @@ test('workflowEnabled defaults to true and toggling false activates LLM adapter,
     assert.equal(denied.meta.status, 'disabled');
   }
 
-  // Toggle back ON -> 4-stage workflow restored & direct route withdrawn
+  // BOTH-OFF: disable directModelEnabled while workflowEnabled === false
+  await service.dispatchRpc('app_save_routing', { routing: { directModelEnabled: false } });
+  assert.equal(registeredRoutes.has(DIRECT_PROVIDER_ID), false);
+  assert.equal(registeredSkills.has('tri-model-workflow'), false);
+
+  // Toggle workflow back ON -> 4-stage workflow restored & direct route remains withdrawn
   await service.dispatchRpc('app_save_routing', { routing: { workflowEnabled: true } });
   assert.equal(registeredRoutes.has(DIRECT_PROVIDER_ID), false);
   assert.equal(registeredSkills.has('tri-model-workflow'), true);

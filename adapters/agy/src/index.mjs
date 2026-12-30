@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 
 import { AgyQuotaCache, evaluateAgyQuotaGate } from '#core/agy-quota.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 import { DEFAULT_BALANCE_TTL_SEC, ProviderBalanceCache, queryPackyTokenUsage } from '#core/balance.mjs';
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
 import { CLI_SPECS, CliManager, validateConfiguredCliPath } from '#core/cli-manager.mjs';
@@ -109,7 +110,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.4.2';
+export const PLUGIN_VERSION = '3.5.0';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -139,7 +140,11 @@ function parseCliArgs(argv) {
 }
 
 function defaultDataDir() {
-  return process.env.MODEL_SCHEDULER_DATA_DIR || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  const home = resolveSafeHomedir();
+  return (
+    process.env.MODEL_SCHEDULER_DATA_DIR ||
+    (home ? join(home, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler') : join(tmpdir(), 'model-scheduler'))
+  );
 }
 
 function resolveUiHtmlPath(explicitPath) {
@@ -2642,6 +2647,7 @@ export async function createSchedulerServer({
       let latestPackyCatalog = null;
       if (forceRefresh !== false && router.getActiveRunsSummary().length === 0) {
         for (const provider of targets) {
+          if (router.getActiveRunsSummary().length !== 0) break;
           if (!isPackyCodeProvider(provider, getEffectiveBaseUrl(provider))) continue;
           const balanceAuth = store.getBalanceAuth(provider.id);
           if (!balanceAuth?.systemAccessToken || !balanceAuth?.userId) continue;
@@ -2657,6 +2663,7 @@ export async function createSchedulerServer({
             fetchModelsForProvider,
             logger,
             refreshConsoleSourced: Boolean(providerId),
+            canWrite: () => router.getActiveRunsSummary().length === 0,
           }).catch(() => null);
           if (syncRes?.ok && syncRes.matchedCount > 0) packyGroupSynced = true;
           if (syncRes?.packyCatalog) latestPackyCatalog = syncRes.packyCatalog;
@@ -2940,6 +2947,7 @@ export async function createSchedulerServer({
               fetchModelsForProvider,
               logger,
               refreshConsoleSourced: true,
+              canWrite: () => router.getActiveRunsSummary().length === 0,
             }).catch(() => null);
           }
         }
@@ -3168,6 +3176,7 @@ export async function createSchedulerServer({
             opencodeEffortsCache,
             fetchModelsForProvider,
             logger,
+            canWrite: () => router.getActiveRunsSummary().length === 0,
           }).catch(() => null);
           if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
         } else if (args.action === 'bulk_import') {
@@ -3189,6 +3198,7 @@ export async function createSchedulerServer({
               opencodeEffortsCache,
               fetchModelsForProvider,
               logger,
+              canWrite: () => router.getActiveRunsSummary().length === 0,
             }).catch(() => null);
             if (autoSync?.packyCatalog) packyCatalog = autoSync.packyCatalog;
           }
@@ -3303,6 +3313,9 @@ export async function createSchedulerServer({
         keyTokenGroups: keyGroups,
       });
 
+      const canWriteNow = () => router.getActiveRunsSummary().length === 0;
+      let writeSkipped = false;
+
       // P0 compliance guard: never send bare HTTP /v1/models probes with restricted or unified PackyCode keys.
       // Instead, validate the key via PackyCode's console usage endpoint (`/api/usage/token/`), check official CLI readiness,
       // and sync the public `/api/pricing` model catalog.
@@ -3331,37 +3344,50 @@ export async function createSchedulerServer({
                 ? [tokenRes.directGroup]
                 : [];
           if (tokenRes.tokenName || tokenRes.expiresAt || (directGroups.length > 0 && keyEntry.groupSource !== 'manual')) {
-            await store.updateKeyMeta(providerId, keyId, {
-              ...(tokenRes.tokenName ? { tokenName: tokenRes.tokenName } : {}),
-              ...(tokenRes.expiresAt ? { expiresAt: tokenRes.expiresAt } : {}),
-              ...(directGroups.length > 0 && keyEntry.groupSource !== 'manual'
-                ? { tokenGroup: directGroups[0], tokenGroups: directGroups, groupSource: 'api' }
-                : {}),
-              ...(Array.isArray(tokenRes.directAutoGroups) && tokenRes.directAutoGroups.length > 0 && keyEntry.groupSource !== 'manual'
-                ? { autoGroups: tokenRes.directAutoGroups }
-                : {}),
-            }).catch(() => {});
+            if (canWriteNow()) {
+              await store.updateKeyMeta(providerId, keyId, {
+                ...(tokenRes.tokenName ? { tokenName: tokenRes.tokenName } : {}),
+                ...(tokenRes.expiresAt ? { expiresAt: tokenRes.expiresAt } : {}),
+                ...(directGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                  ? { tokenGroup: directGroups[0], tokenGroups: directGroups, groupSource: 'api' }
+                  : {}),
+                ...(Array.isArray(tokenRes.directAutoGroups) && tokenRes.directAutoGroups.length > 0 && keyEntry.groupSource !== 'manual'
+                  ? { autoGroups: tokenRes.directAutoGroups }
+                  : {}),
+              }).catch(() => {});
+            } else {
+              writeSkipped = true;
+            }
           }
           if (
             directGroups.length === 0 &&
-            keyEntry.groupSource !== 'manual' &&
-            router.getActiveRunsSummary().length === 0
+            keyEntry.groupSource !== 'manual'
           ) {
             const bAuth = store.getBalanceAuth(providerId);
             if (bAuth?.systemAccessToken && bAuth?.userId) {
-              await syncPackyConsoleGroups({
-                store,
-                providerId,
-                providerBalanceCache,
-                fetchModelsForProvider,
-                logger,
-              }).catch(() => null);
+              if (canWriteNow()) {
+                const sRes = await syncPackyConsoleGroups({
+                  store,
+                  providerId,
+                  providerBalanceCache,
+                  fetchModelsForProvider,
+                  logger,
+                  canWrite: canWriteNow,
+                }).catch(() => null);
+                if (sRes?.configWriteSkipped) writeSkipped = true;
+              } else {
+                writeSkipped = true;
+              }
             }
           }
           const catRes = await fetchModelsForProvider(providerId);
           const modelCount = catRes.models?.length || 0;
-          const extraConfigFlag = catRes.configWriteSkipped ? { configWriteSkipped: true } : {};
-          await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+          if (canWriteNow()) {
+            await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+          } else {
+            writeSkipped = true;
+          }
+          const extraConfigFlag = catRes.configWriteSkipped || writeSkipped || !canWriteNow() ? { configWriteSkipped: true } : {};
           await providerBalanceCache
             .refreshProvider({
               provider,
@@ -3395,10 +3421,14 @@ export async function createSchedulerServer({
         if (tokenRes.errorCode === 'unsupported') {
           const catRes = await fetchModelsForProvider(providerId);
           const modelCount = catRes.models?.length || 0;
-          const extraConfigFlag = catRes.configWriteSkipped ? { configWriteSkipped: true } : {};
           if (cliReady) {
-            await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+            if (canWriteNow()) {
+              await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs });
+            } else {
+              writeSkipped = true;
+            }
           }
+          const extraConfigFlag = catRes.configWriteSkipped || writeSkipped || !canWriteNow() ? { configWriteSkipped: true } : {};
           const note = cliReady
             ? `Compliant check passed (${packyCompliance.group} group: console usage endpoint unavailable; official "${packyCompliance.requiredCli}" CLI ready, ${modelCount} models synced).`
             : `Direct HTTP probe skipped for PackyCode "${packyCompliance.group}" safety, and required official "${packyCompliance.requiredCli}" CLI is not installed.`;
@@ -3425,11 +3455,15 @@ export async function createSchedulerServer({
           },
           store.config.failover,
         );
-        await safeRecordKeyOutcome(providerId, keyId, {
-          ok: false,
-          latencyMs,
-          failure,
-        });
+        if (canWriteNow()) {
+          await safeRecordKeyOutcome(providerId, keyId, {
+            ok: false,
+            latencyMs,
+            failure,
+          });
+        } else {
+          writeSkipped = true;
+        }
         return okResult(tokenRes.error || 'PackyCode key verification failed', {
           ok: false,
           skippedHttpProbe: true,
@@ -3437,6 +3471,7 @@ export async function createSchedulerServer({
           cliReady,
           latencyMs,
           modelCount: provider.fetchedModels?.length || 0,
+          ...(writeSkipped || !canWriteNow() ? { configWriteSkipped: true } : {}),
           error: tokenRes.error || 'PackyCode key verification failed',
           keys: store.getPublicKeys(),
           config: store.getConfig(),
@@ -3463,15 +3498,20 @@ export async function createSchedulerServer({
           },
           store.config.failover,
         );
-        await safeRecordKeyOutcome(providerId, keyId, {
-          ok: false,
-          latencyMs: authCheck.latencyMs,
-          failure,
-        });
+        if (canWriteNow()) {
+          await safeRecordKeyOutcome(providerId, keyId, {
+            ok: false,
+            latencyMs: authCheck.latencyMs,
+            failure,
+          });
+        } else {
+          writeSkipped = true;
+        }
         return okResult(authCheck.error, {
           ok: false,
           latencyMs: authCheck.latencyMs,
           modelCount: 0,
+          ...(writeSkipped || !canWriteNow() ? { configWriteSkipped: true } : {}),
           error: authCheck.error,
           keys: store.getPublicKeys(),
           config: store.getConfig(),
@@ -3499,10 +3539,14 @@ export async function createSchedulerServer({
       const effectiveLatencyMs = authCheck.checked && authCheck.ok ? authCheck.latencyMs || res.latencyMs : res.latencyMs;
 
       if (res.ok) {
-        await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs: effectiveLatencyMs });
-        let configWriteSkipped = false;
+        if (canWriteNow()) {
+          await safeRecordKeyOutcome(providerId, keyId, { ok: true, latencyMs: effectiveLatencyMs });
+        } else {
+          writeSkipped = true;
+        }
+        let configWriteSkipped = writeSkipped || !canWriteNow();
         if (!provider.fetchedModels?.length && res.models.length > 0) {
-          if (router.getActiveRunsSummary().length === 0) {
+          if (canWriteNow()) {
             const latestProvider = getOwnProvider(providerId);
             const existingSelected = Array.isArray(latestProvider?.selectedModels)
               ? latestProvider.selectedModels
@@ -3562,17 +3606,22 @@ export async function createSchedulerServer({
           },
           store.config.failover,
         );
-        await safeRecordKeyOutcome(providerId, keyId, {
-          ok: false,
-          latencyMs: effectiveLatencyMs,
-          failure,
-        });
+        if (canWriteNow()) {
+          await safeRecordKeyOutcome(providerId, keyId, {
+            ok: false,
+            latencyMs: effectiveLatencyMs,
+            failure,
+          });
+        } else {
+          writeSkipped = true;
+        }
       }
 
       return okResult(res.error, {
         ok: false,
         latencyMs: effectiveLatencyMs,
         modelCount: res.models.length,
+        ...(writeSkipped || !canWriteNow() ? { configWriteSkipped: true } : {}),
         error: res.error,
         keys: store.getPublicKeys(),
         config: store.getConfig(),

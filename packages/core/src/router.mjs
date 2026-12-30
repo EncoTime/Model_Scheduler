@@ -10,8 +10,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { lstatSync, readlinkSync } from 'node:fs';
+import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from 'node:path';
+import { realpathNativeSync, stripWinExtendedPrefix } from './runners/base.mjs';
 
 import { evaluateAgyQuotaGate } from './agy-quota.mjs';
 import { classifyFailure, FAILURE_KINDS } from './failures.mjs';
@@ -58,45 +59,110 @@ const RACE_TEARDOWN_GRACE_MS = 250;
 export const DEFAULT_ENSEMBLE_QUORUM_GRACE_MS = 90_000;
 const ENSEMBLE_MAX_CANDIDATE_CHARS = 12_000;
 
-function resolveRealPathBestEffort(p, _hops = 0) {
-  const abs = resolve(String(p));
-  if (_hops > 40) return abs;
-  try {
-    return realpathSync(abs);
-  } catch {
-    const missing = [];
-    let curr = abs;
-    while (true) {
-      try {
-        const lst = lstatSync(curr);
-        if (lst.isSymbolicLink()) {
-          const linkTarget = readlinkSync(curr);
-          const resolvedTarget = resolve(dirname(curr), linkTarget);
-          const nextPath = missing.length > 0 ? join(resolvedTarget, ...missing.reverse()) : resolvedTarget;
-          return resolveRealPathBestEffort(nextPath, _hops + 1);
-        }
-      } catch {
-        // entry does not exist; keep walking upward
+function resolveRealPathBestEffort(rawPath, baseDir = '') {
+  let cleaned = stripWinExtendedPrefix(String(rawPath ?? '').trim());
+  if (!cleaned) return null;
+
+  const cleanedBase = baseDir ? stripWinExtendedPrefix(String(baseDir).trim()) : '';
+  const absBase = cleanedBase
+    ? isAbsolute(cleanedBase)
+      ? cleanedBase
+      : resolve(stripWinExtendedPrefix(process.cwd()), cleanedBase)
+    : stripWinExtendedPrefix(process.cwd());
+
+  if (process.platform === 'win32') {
+    if (/^[\\/](?![\\/])/u.test(cleaned)) {
+      const baseRoot = parse(absBase).root;
+      if (/^[A-Za-z]:[\\/]/u.test(baseRoot)) {
+        cleaned = `${baseRoot.slice(0, 2)}${cleaned}`;
       }
-      const parent = dirname(curr);
-      if (parent === curr) return abs;
-      missing.push(basename(curr));
-      curr = parent;
-      try {
-        const realAncestor = realpathSync(curr);
-        return join(realAncestor, ...missing.reverse());
-      } catch {
-        // continue walking upward
-      }
+    } else if (/^[A-Za-z]:(?![\\/])/u.test(cleaned)) {
+      const targetDrive = cleaned[0].toLowerCase();
+      const baseDrive = /^[A-Za-z]:/u.test(absBase) ? absBase[0].toLowerCase() : '';
+      if (!baseDrive || targetDrive !== baseDrive) return null;
+      cleaned = join(absBase, cleaned.slice(2));
     }
+  }
+
+  let cur;
+  let queue;
+  if (isAbsolute(cleaned)) {
+    const parsed = parse(cleaned);
+    cur = parsed.root || sep;
+    queue = cleaned.slice(cur.length).split(/[\\/]+/u).filter(Boolean);
+  } else {
+    const parsedBase = parse(absBase);
+    cur = parsedBase.root || sep;
+    queue = [
+      ...absBase.slice(cur.length).split(/[\\/]+/u).filter(Boolean),
+      ...cleaned.split(/[\\/]+/u).filter(Boolean),
+    ];
+  }
+
+  let hops = 0;
+  while (queue.length > 0) {
+    const seg = queue.shift();
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      cur = dirname(cur);
+      continue;
+    }
+    const next = join(cur, seg);
+    let st;
+    try {
+      st = lstatSync(next);
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        cur = next;
+        continue;
+      }
+      return null;
+    }
+    if (st.isSymbolicLink()) {
+      hops += 1;
+      if (hops > 40) return null;
+      let linkTarget;
+      try {
+        linkTarget = stripWinExtendedPrefix(readlinkSync(next));
+      } catch {
+        return null;
+      }
+      if (process.platform === 'win32' && /^[\\/](?![\\/])/u.test(linkTarget)) {
+        const curRoot = parse(cur).root;
+        if (/^[A-Za-z]:[\\/]/u.test(curRoot)) {
+          linkTarget = `${curRoot.slice(0, 2)}${linkTarget}`;
+        }
+      }
+      if (isAbsolute(linkTarget)) {
+        const parsedLink = parse(linkTarget);
+        cur = parsedLink.root || sep;
+        queue = [...linkTarget.slice(cur.length).split(/[\\/]+/u).filter(Boolean), ...queue];
+      } else {
+        queue = [...linkTarget.split(/[\\/]+/u).filter(Boolean), ...queue];
+      }
+      continue;
+    }
+    cur = next;
+  }
+
+  try {
+    return realpathNativeSync(cur);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return cur;
+    return null;
   }
 }
 
 export function normalizeWorkspaceKey(workspacePath) {
   const raw = String(workspacePath ?? '').trim();
   if (!raw) return '';
-  let resolved = resolveRealPathBestEffort(raw).replace(/\\/gu, '/').replace(/\/+$/u, '');
+  let resolved = (resolveRealPathBestEffort(raw) || stripWinExtendedPrefix(resolve(raw)))
+    .replace(/\\/gu, '/')
+    .replace(/\/+$/u, '');
   if (!resolved) resolved = '/';
+  if (process.platform === 'darwin') {
+    resolved = resolved.normalize('NFC');
+  }
   if (process.platform === 'win32' || process.platform === 'darwin') {
     resolved = resolved.toLowerCase();
   }
@@ -106,22 +172,28 @@ export function normalizeWorkspaceKey(workspacePath) {
 export function normalizeTargetFiles(targetFiles, workspacePath = '', { preserveCase = false } = {}) {
   if (!Array.isArray(targetFiles) || targetFiles.length === 0) return [];
   const wsRaw = String(workspacePath ?? '').trim();
-  const wsAbs = wsRaw ? resolveRealPathBestEffort(wsRaw) : '';
+  const wsAbs = wsRaw ? resolveRealPathBestEffort(wsRaw) || stripWinExtendedPrefix(resolve(wsRaw)) : '';
   const seen = new Set();
   const out = [];
   for (const item of targetFiles) {
     let raw = String(item ?? '').trim();
     if (!raw) continue;
-    raw = raw.replace(/\\/gu, '/');
     let rel;
     if (wsAbs) {
-      const abs = resolveRealPathBestEffort(resolve(wsAbs, raw));
-      rel = relative(wsAbs, abs).replace(/\\/gu, '/');
+      const abs = resolveRealPathBestEffort(raw, wsAbs);
+      if (!abs) {
+        rel = raw.replace(/\\/gu, '/');
+      } else {
+        rel = relative(wsAbs, abs).replace(/\\/gu, '/');
+      }
     } else {
-      rel = raw;
+      rel = raw.replace(/\\/gu, '/');
     }
     rel = normalize(rel).replace(/\\/gu, '/');
     rel = rel.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
+    if (process.platform === 'darwin') {
+      rel = rel.normalize('NFC');
+    }
     if (!rel || rel === '.') rel = '.';
     const key = preserveCase || (process.platform !== 'win32' && process.platform !== 'darwin') ? rel : rel.toLowerCase();
     const val = preserveCase ? rel : key;
@@ -147,23 +219,27 @@ export function findEscapingTargetFiles(targetFiles, workspacePath = '') {
         slashRaw.startsWith('../') ||
         slashRaw.split('/').includes('..') ||
         slashRaw.startsWith('/') ||
-        /^[A-Za-z]:\//u.test(slashRaw)
+        /^[A-Za-z]:/u.test(slashRaw)
       ) {
         escaping.push(raw);
       }
     }
     return escaping;
   }
-  const wsAbs = resolveRealPathBestEffort(resolve(rawWs));
+  const wsAbs = resolveRealPathBestEffort(rawWs) || stripWinExtendedPrefix(resolve(rawWs));
   for (const item of targetFiles) {
     const raw = String(item ?? '').trim();
     if (!raw) continue;
     const slashRaw = raw.replace(/\\/gu, '/');
-    if (process.platform !== 'win32' && /^[A-Za-z]:\//u.test(slashRaw)) {
+    if (process.platform !== 'win32' && /^[A-Za-z]:/u.test(slashRaw)) {
       escaping.push(raw);
       continue;
     }
-    const abs = resolveRealPathBestEffort(resolve(wsAbs, slashRaw));
+    const abs = resolveRealPathBestEffort(raw, wsAbs);
+    if (!abs) {
+      escaping.push(raw);
+      continue;
+    }
     const relRaw = relative(wsAbs, abs);
     const relSlash = relRaw.replace(/\\/gu, '/');
     if (
@@ -171,7 +247,7 @@ export function findEscapingTargetFiles(targetFiles, workspacePath = '') {
       relSlash.startsWith('../') ||
       relSlash.startsWith('/') ||
       isAbsolute(relRaw) ||
-      /^[A-Za-z]:\//u.test(relSlash)
+      /^[A-Za-z]:/u.test(relSlash)
     ) {
       escaping.push(raw);
     }

@@ -3,12 +3,13 @@
  * Hermes Agent wrapper for compliant Google Colab runtime creation with bounded fallback retries.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabCreateCli } from '#core/colab-create-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const hermesHome = process.env.HERMES_HOME || join(homedir(), '.hermes');
+const home = resolveSafeHomedir();
+const hermesHome = String(process.env.HERMES_HOME || '').trim() || (home ? join(home, '.hermes') : '.hermes');
 
 runColabCreateCli({
   defaultDataDirs: [

@@ -85,8 +85,6 @@ export const FORBIDDEN_HERMES_PATTERNS = Object.freeze([
   { id: 'agy-release-zip', pattern: /model-scheduler-plugin\.zip/u },
   // DSH-only internals
   { id: 'dsh-register-adapter', pattern: /\bregisterAdapter\b/u },
-  { id: 'dsh-workflow-enabled', pattern: /\bworkflowEnabled\b/u },
-  { id: 'dsh-routing-direct', pattern: /routing\.direct\b/u },
   { id: 'dsh-backup-format', pattern: /model-scheduler-dsh-backup/u },
   { id: 'dsh-quota-slot', pattern: /\bdshQuota\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
@@ -104,6 +102,10 @@ export const FORBIDDEN_HERMES_PATTERNS = Object.freeze([
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },
   { id: 'codex-data-dir-env', pattern: /MODEL_SCHEDULER_CODEX_DATA_DIR/u },
+  { id: 'codex-quota-slot', pattern: /\bcodexQuota\b/u },
+  { id: 'codex-quota-endpoint', pattern: /\bapp_refresh_codex_quota\b/u },
+  { id: 'codex-quota-fetcher', pattern: /\bfetchCodexAccountQuota\b/u },
+  { id: 'codex-config-sync', pattern: /codex-config-sync|\bsyncCodexHostConfig\b|\brestoreCodexHostConfig\b/u },
   // Pi-only internals
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
@@ -120,7 +122,7 @@ export const FORBIDDEN_HERMES_PATTERNS = Object.freeze([
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },
-  { id: 'leak-win-users', pattern: /C:\\Users\\[A-Za-z0-9._-]+\\/iu },
+  { id: 'leak-win-users', pattern: /[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)[A-Za-z0-9._-]+(?:\\\\|\\|\/)/iu },
 ]);
 
 function stripYamlComment(line) {
@@ -346,26 +348,51 @@ function checkPythonFilesAst(pyFiles, distHermesDir, violations) {
     'print(json.dumps({"issues": issues, "tools": sorted(tools_found)}))',
   ].join('\n');
 
-  let pythonBin = 'python3';
-  try {
-    execFileSync(pythonBin, ['--version'], { stdio: 'ignore' });
-  } catch {
-    pythonBin = 'python';
+  const pyCandidates = [
+    ['python3', []],
+    ['python', []],
+    ...(process.platform === 'win32' ? [['py', ['-3']]] : []),
+  ];
+  let chosen = null;
+  for (const [bin, prefix] of pyCandidates) {
     try {
-      execFileSync(pythonBin, ['--version'], { stdio: 'ignore' });
-    } catch {
-      violations.push('python3/python unavailable to validate Hermes Python SDK files');
-      return;
+      const ver = execFileSync(bin, [...prefix, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      if (/Python\s+3\./iu.test(ver)) {
+        chosen = { bin, prefix, shell: false };
+        break;
+      }
+    } catch (err) {
+      if (process.platform === 'win32' && err?.code === 'EINVAL') {
+        try {
+          const ver = execFileSync(bin, [...prefix, '--version'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            shell: true,
+          });
+          if (/Python\s+3\./iu.test(ver)) {
+            chosen = { bin, prefix, shell: true };
+            break;
+          }
+        } catch {
+          // try next candidate
+        }
+      }
     }
   }
+  if (!chosen) {
+    violations.push('python3/python unavailable to validate Hermes Python SDK files');
+    return;
+  }
 
-  const out = execFileSync(pythonBin, ['-B', '-c', checker, ...pyFiles], {
+  const out = execFileSync(chosen.bin, [...chosen.prefix, '-B', '-c', checker, ...pyFiles], {
     encoding: 'utf8',
     env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    ...(chosen.shell ? { shell: true } : {}),
   });
   const parsed = JSON.parse(out.trim() || '{"issues":[],"tools":[]}');
+  const normDistPrefix = `${distHermesDir.replace(/\\/gu, '/').replace(/\/+$/u, '')}/`;
   for (const issue of parsed.issues || []) {
-    violations.push(issue.replace(`${distHermesDir}/`, ''));
+    violations.push(issue.replace(/\\/gu, '/').replace(normDistPrefix, ''));
   }
   const foundTools = Array.isArray(parsed.tools) ? parsed.tools : [];
   if (foundTools.some((t) => t.startsWith('app_'))) {

@@ -242,8 +242,15 @@ export function validateColabRemotePath(rawPath, { forDelete = false } = {}) {
     return { ok: false, value: '', error: 'Remote path must not contain "..".' };
   }
   if (forDelete) {
-    const stripped = normalized.replace(/\/+$/u, '');
-    if (!stripped || stripped === '/' || stripped === 'content' || stripped === '/content') {
+    const posixNorm = normalized.replace(/\/+/gu, '/');
+    const rawSegs = posixNorm.split('/');
+    const resolvedSegs = [];
+    for (const seg of rawSegs) {
+      if (!seg || seg === '.') continue;
+      resolvedSegs.push(seg);
+    }
+    const canonical = (posixNorm.startsWith('/') ? '/' : '') + resolvedSegs.join('/');
+    if (!canonical || canonical === '/' || canonical === 'content' || canonical === '/content') {
       return { ok: false, value: '', error: 'Refusing to delete root or /content directory.' };
     }
   }
@@ -1439,6 +1446,7 @@ export class ColabOverviewCache {
     getSessionCreatedAt,
     initialSnapshot = null,
     onUpdate = null,
+    now = Date.now(),
   } = {}) {
     this._listSessions = listSessions;
     this._getWhoami = getWhoami;
@@ -1456,27 +1464,33 @@ export class ColabOverviewCache {
     this._inFlight = null;
 
     if (initialSnapshot && typeof initialSnapshot === 'object') {
-      const now = Date.now();
+      const refNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+      const maxFutureMs = refNow + 60_000;
       const fetchedMs =
         Number(initialSnapshot.sessionsFetchedAtMs) ||
         (initialSnapshot.fetchedAt ? Date.parse(initialSnapshot.fetchedAt) : 0) ||
         0;
-      if (Array.isArray(initialSnapshot.sessions)) {
-        this._sessions = initialSnapshot.sessions.filter((s) => s && typeof s === 'object');
+      const snapshotFresh = fetchedMs > 0 && fetchedMs <= maxFutureMs && refNow - fetchedMs <= COLAB_SESSION_META_MAX_AGE_MS;
+      if (snapshotFresh) {
+        if (Array.isArray(initialSnapshot.sessions)) {
+          this._sessions = initialSnapshot.sessions.filter((s) => s && typeof s === 'object');
+        }
+        this._sessionsOk = Boolean(initialSnapshot.sessionsOk);
+        this._sessionsFetchedAtMs = fetchedMs;
       }
-      this._sessionsOk = Boolean(initialSnapshot.sessionsOk);
-      this._sessionsFetchedAtMs = fetchedMs > 0 ? fetchedMs : 0;
       if (initialSnapshot.whoami && typeof initialSnapshot.whoami === 'object') {
-        this._whoami = initialSnapshot.whoami;
         const wMs = Number(initialSnapshot.whoamiFetchedAtMs) || fetchedMs || 0;
-        this._whoamiFetchedAtMs = wMs > 0 ? wMs : 0;
+        if (wMs > 0 && wMs <= maxFutureMs && refNow - wMs <= COLAB_SESSION_META_MAX_AGE_MS) {
+          this._whoami = initialSnapshot.whoami;
+          this._whoamiFetchedAtMs = wMs;
+        }
       }
       if (initialSnapshot.sessionMeta && typeof initialSnapshot.sessionMeta === 'object') {
         for (const [k, v] of Object.entries(initialSnapshot.sessionMeta)) {
-          if (!k || !v || typeof v !== 'object') continue;
+          if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype' || !v || typeof v !== 'object') continue;
           const startedAtMs = Number(v.startedAtMs);
-          if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) continue;
-          if (now - startedAtMs > COLAB_SESSION_META_MAX_AGE_MS) continue;
+          if (!Number.isFinite(startedAtMs) || startedAtMs <= 0 || startedAtMs > maxFutureMs) continue;
+          if (refNow - startedAtMs > COLAB_SESSION_META_MAX_AGE_MS) continue;
           this._sessionMeta.set(k, {
             startedAtMs,
             startedAtSource: v.startedAtSource === 'cli_log' ? 'cli_log' : 'observed',
@@ -1488,15 +1502,16 @@ export class ColabOverviewCache {
   }
 
   _metaObject() {
-    const out = {};
+    const out = Object.create(null);
     for (const [k, v] of this._sessionMeta.entries()) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       out[k] = {
         startedAtMs: v.startedAtMs,
         startedAtSource: v.startedAtSource,
         lastLogAttemptMs: v.lastLogAttemptMs,
       };
     }
-    return out;
+    return { ...out };
   }
 
   _notifyPersist(now = Date.now()) {

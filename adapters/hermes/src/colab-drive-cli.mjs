@@ -3,12 +3,13 @@
  * Hermes Agent wrapper for Scheme A Colab VM -> Google Drive resumable direct uploads.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabDriveCli } from '#core/colab-drive-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const hermesHome = process.env.HERMES_HOME || join(homedir(), '.hermes');
+const home = resolveSafeHomedir();
+const hermesHome = String(process.env.HERMES_HOME || '').trim() || (home ? join(home, '.hermes') : '.hermes');
 
 runColabDriveCli({
   defaultDataDirs: [

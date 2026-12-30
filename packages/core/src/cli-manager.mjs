@@ -18,12 +18,19 @@ import {
   statSync,
 } from 'node:fs';
 import { lstat, mkdtemp, readlink, rm, symlink } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from 'node:path';
 
 import { fetchWithRetry, isRetryableHttpStatus } from './net-retry.mjs';
 import { containsSecretFragment, redactSecrets } from './redactor.mjs';
-import { runChildProcess, STRIPPED_THIRD_PARTY_ENV_KEYS } from './runners/base.mjs';
+import {
+  ensureEssentialPlatformEnv,
+  normalizePathForCompare,
+  realpathNativeSync,
+  resolveSafeHomedir,
+  runChildProcess,
+  STRIPPED_THIRD_PARTY_ENV_KEYS,
+} from './runners/base.mjs';
 
 const DETECT_TTL_MS = 5 * 60_000;
 const MAX_DETECT_RETRIES = 3;
@@ -502,7 +509,7 @@ export function isExecutableInPath(filePath, env = process.env, platform = proce
   return getPathDirs(env, platform).some((dir) => normalizeDirForCompare(dir, platform) === targetDir);
 }
 
-function collectWindowsPythonScriptDirs(env = process.env, home = homedir()) {
+function collectWindowsPythonScriptDirs(env = process.env, home = resolveSafeHomedir()) {
   const dirs = [];
   const add = (p) => {
     if (p && !dirs.includes(p)) dirs.push(p);
@@ -540,16 +547,34 @@ function dedupeKey(dir, platform = process.platform) {
   return platform === 'win32' ? dir.toLowerCase() : dir;
 }
 
+function resolveCanonicalPathEnvKey(env, platform) {
+  if (platform !== 'win32') return 'PATH';
+  const matches = Object.keys(env).filter((k) => k.toLowerCase() === 'path');
+  if (matches.length === 0) return 'Path';
+  const nonEmpty = matches.find((k) => String(env[k] ?? '').trim().length > 0);
+  const chosen = nonEmpty || matches[0];
+  for (const k of matches) {
+    if (k !== chosen) delete env[k];
+  }
+  return chosen;
+}
+
+function normalizePathListEntry(p, platform) {
+  const cleaned = String(p ?? '').trim().replace(/^"(.*)"$/u, '$1').trim();
+  if (platform === 'win32') {
+    return cleaned.replace(/\//gu, '\\').replace(/\\+$/u, '').toLowerCase();
+  }
+  return cleaned.replace(/\/+$/u, '');
+}
+
 function prependPathDir(env, dir, platform = process.platform, { forceFront = false } = {}) {
   if (!dir) return;
   const sep = platform === 'win32' ? ';' : ':';
-  const pathKey =
-    platform === 'win32'
-      ? Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'Path'
-      : 'PATH';
+  const pathKey = resolveCanonicalPathEnvKey(env, platform);
   const current = env[pathKey] || '';
   const parts = current.split(sep).filter(Boolean);
-  const matches = (p) => (platform === 'win32' ? p.toLowerCase() === dir.toLowerCase() : p === dir);
+  const targetNorm = normalizePathListEntry(dir, platform);
+  const matches = (p) => normalizePathListEntry(p, platform) === targetNorm;
   if (forceFront) {
     env[pathKey] = [dir, ...parts.filter((p) => !matches(p))].join(sep);
     return;
@@ -562,13 +587,11 @@ function prependPathDir(env, dir, platform = process.platform, { forceFront = fa
 function appendPathDir(env, dir, platform = process.platform) {
   if (!dir) return;
   const sep = platform === 'win32' ? ';' : ':';
-  const pathKey =
-    platform === 'win32'
-      ? Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'Path'
-      : 'PATH';
+  const pathKey = resolveCanonicalPathEnvKey(env, platform);
   const current = env[pathKey] || '';
   const parts = current.split(sep).filter(Boolean);
-  const exists = parts.some((p) => (platform === 'win32' ? p.toLowerCase() === dir.toLowerCase() : p === dir));
+  const targetNorm = normalizePathListEntry(dir, platform);
+  const exists = parts.some((p) => normalizePathListEntry(p, platform) === targetNorm);
   if (!exists) {
     env[pathKey] = [...parts, dir].join(sep);
   }
@@ -581,8 +604,8 @@ const cachedDefaultVmBins = { checkedAtMs: 0, value: null };
  * Discover Node.js `bin` directories managed by `nvm` or `fnm` even when a GUI desktop launcher
  * starts Antigravity without sourcing `~/.zshrc` / `~/.bashrc` and falls back to a bundled Node runtime.
  */
-export function collectVersionManagerNodeBins({ env = process.env, home = homedir(), platform = process.platform } = {}) {
-  const isDefaultCall = env === process.env && home === homedir() && platform === process.platform;
+export function collectVersionManagerNodeBins({ env = process.env, home = resolveSafeHomedir(), platform = process.platform } = {}) {
+  const isDefaultCall = env === process.env && home === resolveSafeHomedir() && platform === process.platform;
   if (isDefaultCall && cachedDefaultVmBins.value && Date.now() - cachedDefaultVmBins.checkedAtMs < VM_BINS_CACHE_TTL_MS) {
     return [...cachedDefaultVmBins.value];
   }
@@ -665,7 +688,7 @@ export function isNodeInShellPath(env = process.env, platform = process.platform
   return false;
 }
 
-function getPlatformNpmFallbackDirs({ env = process.env, home = homedir(), platform = process.platform } = {}) {
+function getPlatformNpmFallbackDirs({ env = process.env, home = resolveSafeHomedir(), platform = process.platform } = {}) {
   const vmBins = collectVersionManagerNodeBins({ env, home, platform });
   if (platform === 'win32') {
     const appData = getEnvValue(env, 'APPDATA', platform) || join(home, 'AppData', 'Roaming');
@@ -730,7 +753,7 @@ function resolveNpmSymlink(npmBinPath) {
 
 export function findNpmCliJs(
   env = process.env,
-  { execPath = process.execPath, home = homedir(), platform = process.platform } = {},
+  { execPath = process.execPath, home = resolveSafeHomedir(), platform = process.platform } = {},
 ) {
   const nodeDir = dirname(execPath);
   const checkDir = (dir) => {
@@ -777,7 +800,7 @@ export function findNpmCliJs(
 
 export function resolveNpmRunner(
   env = process.env,
-  { execPath = process.execPath, home = homedir(), platform = process.platform } = {},
+  { execPath = process.execPath, home = resolveSafeHomedir(), platform = process.platform } = {},
 ) {
   const nodeDir = dirname(execPath);
   const searchDirs = [
@@ -937,7 +960,7 @@ export function locateCliBinary(
   {
     customPath = '',
     env = process.env,
-    home = homedir(),
+    home = resolveSafeHomedir(),
     platform = process.platform,
     arch = process.arch,
     execPath = process.execPath,
@@ -1093,12 +1116,14 @@ function samePath(a, b, platform = process.platform) {
   if (!a || !b) return false;
   const norm = (p) => {
     let r = resolve(p);
-    try {
-      if (existsSync(r)) r = realpathSync(r);
-    } catch {
-      // keep resolved path
+    if (platform === process.platform) {
+      try {
+        if (existsSync(r)) r = realpathNativeSync(r);
+      } catch {
+        // keep resolved path
+      }
     }
-    return platform === 'win32' ? r.replace(/\//gu, '\\').toLowerCase() : r;
+    return normalizePathForCompare(r, platform);
   };
   return norm(a) === norm(b);
 }
@@ -1143,7 +1168,7 @@ function isBrewPackageInstalled(spec, brewExecutable) {
   return existsSync(join(prefix, storeDir, spec.homebrew.name));
 }
 
-function isUvToolInstalled(pkgName, env = process.env, home = homedir(), platform = process.platform) {
+function isUvToolInstalled(pkgName, env = process.env, home = resolveSafeHomedir(), platform = process.platform) {
   if (!pkgName) return false;
   const uvToolDir = getEnvValue(env, 'UV_TOOL_DIR', platform);
   const xdgDataHome = getEnvValue(env, 'XDG_DATA_HOME', platform);
@@ -1161,7 +1186,7 @@ function isUvToolInstalled(pkgName, env = process.env, home = homedir(), platfor
   return toolRoots.some((root) => root && existsSync(join(root, pkgName)));
 }
 
-function isPipxVenvInstalled(pkgName, env = process.env, home = homedir(), platform = process.platform) {
+function isPipxVenvInstalled(pkgName, env = process.env, home = resolveSafeHomedir(), platform = process.platform) {
   if (!pkgName) return false;
   const pipxHome = getEnvValue(env, 'PIPX_HOME', platform);
   const xdgDataHome = getEnvValue(env, 'XDG_DATA_HOME', platform);
@@ -1178,7 +1203,7 @@ function isPipxVenvInstalled(pkgName, env = process.env, home = homedir(), platf
   return venvRoots.some((root) => root && existsSync(join(root, pkgName)));
 }
 
-function locateUvBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+function locateUvBinary(env = process.env, { home = resolveSafeHomedir(), platform = process.platform } = {}) {
   const names = platform === 'win32' ? ['uv.exe', 'uv.cmd', 'uv.bat'] : ['uv'];
   const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
   const scoopDir = getEnvValue(env, 'SCOOP', platform);
@@ -1218,7 +1243,7 @@ function locateUvBinary(env = process.env, { home = homedir(), platform = proces
   return null;
 }
 
-function locatePipxBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+function locatePipxBinary(env = process.env, { home = resolveSafeHomedir(), platform = process.platform } = {}) {
   const names = platform === 'win32' ? ['pipx.exe', 'pipx.cmd', 'pipx.bat'] : ['pipx'];
   const localAppData = getEnvValue(env, 'LOCALAPPDATA', platform) || join(home, 'AppData', 'Local');
   const scoopDir = getEnvValue(env, 'SCOOP', platform);
@@ -1267,7 +1292,7 @@ function isWindowsStorePythonStub(filePath, platform = process.platform) {
   }
 }
 
-function locatePythonForPip(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+function locatePythonForPip(env = process.env, { home = resolveSafeHomedir(), platform = process.platform } = {}) {
   const names = platform === 'win32' ? ['python3.exe', 'python.exe'] : ['python3', 'python'];
   const pyParents =
     platform === 'win32' ? collectWindowsPythonScriptDirs(env, home).map((dir) => dirname(dir)) : [];
@@ -1293,7 +1318,7 @@ function locatePythonForPip(env = process.env, { home = homedir(), platform = pr
   return null;
 }
 
-function locatePipBinary(env = process.env, { home = homedir(), platform = process.platform } = {}) {
+function locatePipBinary(env = process.env, { home = resolveSafeHomedir(), platform = process.platform } = {}) {
   const names =
     platform === 'win32' ? ['pip3.exe', 'pip.exe', 'pip3.cmd', 'pip.cmd'] : ['pip3', 'pip'];
   const xdgBinHome = getEnvValue(env, 'XDG_BIN_HOME', platform);
@@ -1323,7 +1348,7 @@ function detectCliSource(
   candidate,
   resolved,
   spec,
-  { platform = process.platform, brewExecutable = null, env = process.env, home = homedir() } = {},
+  { platform = process.platform, brewExecutable = null, env = process.env, home = resolveSafeHomedir() } = {},
 ) {
   let realTarget = resolved;
   try {
@@ -1449,7 +1474,7 @@ export async function ensureHomebrewAppBinLink(
   cliId,
   spec,
   brewExecutable,
-  { home = homedir(), appRoots = ['/Applications', join(home, 'Applications')] } = {},
+  { home = resolveSafeHomedir(), appRoots = ['/Applications', join(home, 'Applications')] } = {},
 ) {
   if (!spec?.homebrew?.appRelBin || !brewExecutable) {
     return { linked: false, reason: 'not_applicable' };
@@ -1551,7 +1576,7 @@ export function planCliInstall(
     located = null,
     preferHomebrew = true,
     env = process.env,
-    home = homedir(),
+    home = resolveSafeHomedir(),
     platform = process.platform,
     execPath = process.execPath,
     brewExecutable = undefined,
@@ -1778,7 +1803,7 @@ export function planCliUninstall(
   located,
   {
     env = process.env,
-    home = homedir(),
+    home = resolveSafeHomedir(),
     platform = process.platform,
     execPath = process.execPath,
     brewExecutable = undefined,
@@ -1916,9 +1941,7 @@ export function planCliUninstall(
     }
 
     const { officialPath, binDir, files } = collectOfficialAgyScriptFiles(home, env, platform);
-    const normTarget = dedupeKey(resolve(targetPath), platform);
-    const normOfficial = dedupeKey(resolve(officialPath), platform);
-    if (files.length > 0 && normTarget === normOfficial) {
+    if (files.length > 0 && samePath(targetPath, officialPath, platform)) {
       return {
         mode: 'remove-files',
         dir: binDir,
@@ -2087,8 +2110,9 @@ function buildSanitizedCliEnv(baseEnv = process.env) {
       delete cleanEnv[k];
     }
   }
-  cleanEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
-  return cleanEnv;
+  const normalized = ensureEssentialPlatformEnv(cleanEnv);
+  normalized.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  return normalized;
 }
 
 function classifyManageFailure(res) {

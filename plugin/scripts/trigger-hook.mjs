@@ -9,7 +9,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -272,6 +272,25 @@ const FAILED_RECORD_STATUSES = new Set([
 ]);
 const CONTROL_CHAR_OR_LINE_SEP_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
 
+function safeHomedir() {
+  try {
+    const h = String(homedir() || '').trim();
+    if (h) return h;
+  } catch {
+    // fall through
+  }
+  try {
+    return String(userInfo()?.homedir || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function realpathNative(p) {
+  const raw = typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+  return stripWinExtendedPrefix(raw);
+}
+
 function stripWinExtendedPrefix(p) {
   const s = String(p ?? '');
   if (/^\\\\\?\\UNC\\/iu.test(s)) return `//${s.slice(8)}`;
@@ -280,22 +299,25 @@ function stripWinExtendedPrefix(p) {
   return s;
 }
 
-function resolveCanonicalPluginData(rawPluginData, env = process.env, home = homedir()) {
+function resolveCanonicalPluginData(rawPluginData, env = process.env, home = null) {
+  const effectiveHome = home !== null && home !== undefined ? String(home).trim() : safeHomedir();
   const explicitOverride = String(env.MODEL_SCHEDULER_DATA_DIR || '').trim();
   if (explicitOverride) return explicitOverride;
   const trimmed = String(rawPluginData || '').trim();
   if (!trimmed) return '';
   const abs = resolve(stripWinExtendedPrefix(trimmed));
   const normAbs = abs.replace(/\\/gu, '/');
-  const normHome = resolve(home).replace(/\\/gu, '/').replace(/\/+$/u, '');
+  const normHome = effectiveHome ? resolve(effectiveHome).replace(/\\/gu, '/').replace(/\/+$/u, '') : '';
   const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
   const cmpAbs = caseInsensitive ? normAbs.toLowerCase() : normAbs;
   const cmpHome = caseInsensitive ? normHome.toLowerCase() : normHome;
   const siblingSurfaces = ['antigravity', 'antigravity-cli', 'antigravity-ide'];
-  for (const surfaceDir of siblingSurfaces) {
-    const candidate = `${cmpHome}/.gemini/${surfaceDir}/plugin_data/model-scheduler`;
-    if (cmpAbs === candidate) {
-      return join(home, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+  if (cmpHome) {
+    for (const surfaceDir of siblingSurfaces) {
+      const candidate = `${cmpHome}/.gemini/${surfaceDir}/plugin_data/model-scheduler`;
+      if (cmpAbs === candidate) {
+        return join(effectiveHome, '.gemini', 'antigravity', 'plugin_data', 'model-scheduler');
+      }
     }
   }
   return abs;
@@ -436,7 +458,7 @@ function resolveRealPathDetailed(p, _hops = 0, _seen = new Set()) {
   const abs = resolve(stripWinExtendedPrefix(String(p)));
   if (_hops > 64) return { path: null, reason: 'too_many_hops', seen: _seen };
   try {
-    return { path: stripWinExtendedPrefix(realpathSync(abs)), reason: 'ok', seen: _seen };
+    return { path: realpathNative(abs), reason: 'ok', seen: _seen };
   } catch {
     // Follow dangling symlinks and walk up to the nearest existing ancestor
     // (e.g. write_file target does not exist yet or points through a dangling symlink).
@@ -448,7 +470,7 @@ function resolveRealPathDetailed(p, _hops = 0, _seen = new Set()) {
         if (lst.isSymbolicLink()) {
           if (_seen.has(curr)) return { path: null, reason: 'cycle', seen: _seen };
           _seen.add(curr);
-          const linkTarget = readlinkSync(curr);
+          const linkTarget = stripWinExtendedPrefix(readlinkSync(curr));
           const resolvedTarget = resolve(dirname(curr), linkTarget);
           const nextPath =
             missing.length > 0 ? join(resolvedTarget, ...missing.reverse()) : resolvedTarget;
@@ -462,7 +484,7 @@ function resolveRealPathDetailed(p, _hops = 0, _seen = new Set()) {
       missing.push(basename(curr));
       curr = parent;
       try {
-        const realAncestor = realpathSync(curr);
+        const realAncestor = realpathNative(curr);
         return { path: join(realAncestor, ...missing.reverse()), reason: 'ok', seen: _seen };
       } catch {
         // Keep walking upward
@@ -476,12 +498,12 @@ function resolveRealPathOrNull(p, _hops = 0, _seen = new Set()) {
 }
 
 function resolveNearestAncestorRealPath(p) {
-  const abs = resolve(String(p));
+  const abs = resolve(stripWinExtendedPrefix(String(p)));
   const missing = [];
   let curr = abs;
   for (let i = 0; i < 64; i++) {
     try {
-      const real = realpathSync(curr);
+      const real = realpathNative(curr);
       return missing.length > 0 ? join(real, ...missing.reverse()) : real;
     } catch {
       const parent = dirname(curr);
@@ -1966,8 +1988,8 @@ function isTargetPathExemptFromGuard({ rawPath, args, workspaces, baseDir, artif
       }
       const normAnc = cmpCase(resolveNearestAncestorRealPath(targetPath).replace(/\\/gu, '/').replace(/\/+$/u, ''));
       if (normAnc === normArtReal || normAnc.startsWith(artPrefixReal)) return true;
-      const normRaw = cmpCase(targetPath.replace(/\\/gu, '/').replace(/\/+$/u, ''));
-      const normArtRaw = cmpCase(resolve(String(artifactDirectoryPath)).replace(/\\/gu, '/').replace(/\/+$/u, ''));
+      const normRaw = cmpCase(stripWinExtendedPrefix(targetPath).replace(/\\/gu, '/').replace(/\/+$/u, ''));
+      const normArtRaw = cmpCase(stripWinExtendedPrefix(resolve(String(artifactDirectoryPath))).replace(/\\/gu, '/').replace(/\/+$/u, ''));
       const artPrefixRaw = normArtRaw.endsWith('/') ? normArtRaw : `${normArtRaw}/`;
       if (normRaw === normArtRaw || normRaw.startsWith(artPrefixRaw)) return true;
     }
@@ -1989,8 +2011,8 @@ function isTargetPathExemptFromGuard({ rawPath, args, workspaces, baseDir, artif
         const normAnc = cmpCase(resolveNearestAncestorRealPath(targetPath).replace(/\\/gu, '/').replace(/\/+$/u, ''));
         if (normAnc === normWsReal || normAnc.startsWith(wsPrefixReal)) return true;
 
-        const normRaw = cmpCase(targetPath.replace(/\\/gu, '/').replace(/\/+$/u, ''));
-        const normWsRaw = cmpCase(resolve(String(ws)).replace(/\\/gu, '/').replace(/\/+$/u, ''));
+        const normRaw = cmpCase(stripWinExtendedPrefix(targetPath).replace(/\\/gu, '/').replace(/\/+$/u, ''));
+        const normWsRaw = cmpCase(stripWinExtendedPrefix(resolve(String(ws))).replace(/\\/gu, '/').replace(/\/+$/u, ''));
         const wsPrefixRaw = normWsRaw.endsWith('/') ? normWsRaw : `${normWsRaw}/`;
         if (normRaw === normWsRaw || normRaw.startsWith(wsPrefixRaw)) return true;
       }
@@ -2000,6 +2022,9 @@ function isTargetPathExemptFromGuard({ rawPath, args, workspaces, baseDir, artif
     return true;
   }
   if (!resolvedTarget) {
+    return false;
+  }
+  if (stripWinExtendedPrefix(targetPath).replace(/^[A-Za-z]:/u, '').includes(':')) {
     return false;
   }
   if (PROSE_DOC_EXTS.has(extname(resolvedTarget).toLowerCase())) {
@@ -2906,17 +2931,22 @@ function buildColabPresetsSystemMessage(cfg, { scriptsDir } = {}) {
     safeBody,
     `</${tag}>`,
   ];
+  const formatScriptArg = (sp) => {
+    const s = stripWinExtendedPrefix(String(sp || ''));
+    const display = s.startsWith('\\\\') ? s : s.replace(/\\/gu, '/');
+    return `"${display.replace(/"/gu, '\\"')}"`;
+  };
   lines.push(
     'Rules: (1) Always run `colab sessions` first and reuse an existing matching persistent session so large model weights are not re-downloaded. ' +
       '(2) If `confirmBeforeStart=true` and no matching session is active, briefly confirm with the user before starting billable GPU/TPU hardware. ' +
       (hasAutoFallback
-        ? `(3) If \`fallback=auto(...)\`, NEVER hand-write shell retry loops; run \`node ${JSON.stringify(createScriptPath)} --preset <id>\` so all retries enforce >=15s exponential backoff + jitter, hard caps (max 5/tier, 12 total), and immediate stop on ReadTimeout/auth/abuse errors. Adapt quantization/offload to the returned \`selectedAccelerator\`. When \`fallback=off\`, do NOT switch hardware automatically. `
+        ? `(3) If \`fallback=auto(...)\`, NEVER hand-write shell retry loops; run \`node ${formatScriptArg(createScriptPath)} --preset <id>\` so all retries enforce >=15s exponential backoff + jitter, hard caps (max 5/tier, 12 total), and immediate stop on ReadTimeout/auth/abuse errors. Adapt quantization/offload to the returned \`selectedAccelerator\`. When \`fallback=off\`, do NOT switch hardware automatically. `
         : '(3) When `fallback=off`, do NOT switch hardware automatically and NEVER hand-write shell retry loops. ') +
       '(4) If `confirmSavePath=true`, confirm the output save destination with the user before running (if unspecified or confirmed as default, save to the configured/default Google Drive folder). ' +
       '(5) Because Colab VMs have a ~24h continuous runtime limit after which `/content` is cleared, when `autoSaveEveryRound=true` split long multi-round work and upload each round\'s outputs directly to Google Drive immediately after each round finishes. ' +
       `(6) Never run interactive \`colab drivemount\`, \`colab auth\`, or \`colab repl\` from an agent; warn before stopping a persistent runtime holding multi-GB weights. ` +
       (driveEnabled
-        ? `(7) For \`output=drive_resumable\`, upload directly from the Colab VM to Google Drive (0 local bandwidth, no OAuth tokens in VM) via: node ${JSON.stringify(uploadScriptPath)} --session <name> --remote-path <remote_file> [--folder-id <id>].`
+        ? `(7) For \`output=drive_resumable\`, upload directly from the Colab VM to Google Drive (0 local bandwidth, no OAuth tokens in VM) via: node ${formatScriptArg(uploadScriptPath)} --session <name> --remote-path <remote_file> [--folder-id <id>].`
         : '(7) If `output=drive_resumable` is selected, remind the user to enable Google Drive direct upload in the Colab tab settings first.'),
   );
   return lines.join('\n');

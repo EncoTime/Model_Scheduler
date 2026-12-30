@@ -240,7 +240,7 @@ async function main() {
 
   const pkg = JSON.parse(await readFile(join(dshRoot, 'manifest', 'package.json'), 'utf8'));
 
-  await rm(outDir, { recursive: true, force: true });
+  await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   await mkdir(join(libDir, 'scripts'), { recursive: true });
   await mkdir(join(libDir, 'assets'), { recursive: true });
 

@@ -24,10 +24,36 @@ _NON_RETRYABLE_METHODS = frozenset(
 )
 
 
+def _canonical_data_dir_key(data_dir: str = "") -> str:
+    raw = str(data_dir or "").strip()
+    if not raw:
+        hermes_home = os.environ.get("HERMES_HOME", "").strip()
+        if not hermes_home:
+            hermes_home = str(Path.home() / ".hermes")
+        raw = str(Path(hermes_home) / "plugin-data" / "model-scheduler")
+    norm = os.path.normcase(os.path.abspath(os.path.expanduser(raw)))
+    drive, tail = os.path.splitdrive(norm)
+    if tail not in ("", "/", "\\"):
+        norm = norm.rstrip("/\\")
+    return norm
+
+
+def _quote_cmd_arg(value: str) -> str:
+    s = str(value)
+    if not s:
+        return '""'
+    escaped = s.replace("%", "%%").replace('"', '""')
+    return f'"{escaped}"'
+
+
 def _resolve_node_executable() -> Optional[str]:
     override = os.environ.get("MODEL_SCHEDULER_NODE_BIN", "").strip()
-    if override and os.path.isfile(override) and os.access(override, os.X_OK):
+    if override and os.path.isfile(override) and (os.name == "nt" or os.access(override, os.X_OK)):
         return override
+    if os.name == "nt":
+        found_exe = shutil.which("node.exe")
+        if found_exe:
+            return found_exe
     found = shutil.which("node")
     if found:
         return found
@@ -38,9 +64,19 @@ def _resolve_node_executable() -> Optional[str]:
     ]
     if os.name == "nt":
         prog = os.environ.get("ProgramFiles", r"C:\Program Files")
-        candidates = [str(Path(prog) / "nodejs" / "node.exe")]
+        prog86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        nvm_sym = os.environ.get("NVM_SYMLINK", "").strip()
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        user_prof = os.environ.get("USERPROFILE", "").strip()
+        candidates = [str(Path(prog) / "nodejs" / "node.exe"), str(Path(prog86) / "nodejs" / "node.exe")]
+        if nvm_sym:
+            candidates.append(str(Path(nvm_sym) / "node.exe"))
+        if local_app:
+            candidates.append(str(Path(local_app) / "Volta" / "bin" / "node.exe"))
+        if user_prof:
+            candidates.append(str(Path(user_prof) / "scoop" / "shims" / "node.exe"))
     for path in candidates:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
+        if os.path.isfile(path) and (os.name == "nt" or os.access(path, os.X_OK)):
             return path
     return None
 
@@ -90,7 +126,13 @@ class NodeBridgeClient:
         }
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen([node_bin, str(self._bridge_script)], **kwargs)
+        if os.name == "nt" and node_bin.lower().endswith((".cmd", ".bat")):
+            comspec = os.environ.get("ComSpec", "cmd.exe")
+            inner = f"{_quote_cmd_arg(node_bin)} {_quote_cmd_arg(str(self._bridge_script))}"
+            cmd_line = f'{comspec} /d /s /v:off /c "{inner}"'
+            proc = subprocess.Popen(cmd_line, **kwargs)
+        else:
+            proc = subprocess.Popen([node_bin, str(self._bridge_script)], **kwargs)
         self._gen += 1
         gen = self._gen
         self._pending_by_gen[gen] = {}
@@ -197,23 +239,38 @@ class NodeBridgeClient:
             return
         try:
             if proc.poll() is None:
-                proc.terminate()
+                if os.name == "nt":
+                    sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+                    taskkill = str(Path(sys_root) / "System32" / "taskkill.exe")
+                    if os.path.isfile(taskkill):
+                        subprocess.run(
+                            [taskkill, "/PID", str(proc.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=4.0,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            check=False,
+                        )
+                    if proc.poll() is None:
+                        proc.terminate()
+                else:
+                    proc.terminate()
                 try:
                     proc.wait(timeout=4.0)
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=4.0)
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             pass
         self._close_streams(proc)
 
     def acquire_activation(self, data_dir: str = "") -> None:
-        key = str(data_dir or "").strip()
+        key = _canonical_data_dir_key(data_dir)
         with self._state_lock:
             self._activation_counts[key] = self._activation_counts.get(key, 0) + 1
 
     def release_activation(self, data_dir: str = "") -> None:
-        key = str(data_dir or "").strip()
+        key = _canonical_data_dir_key(data_dir)
         with self._state_lock:
             cur = self._activation_counts.get(key, 0)
             if cur <= 1:

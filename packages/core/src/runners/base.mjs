@@ -8,6 +8,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -118,32 +119,80 @@ export const STRIPPED_THIRD_PARTY_ENV_KEYS = new Set([
   'KIMI_API_KEY',
   'KIMI_BASE_URL',
   'ZAI_API_KEY',
+  'MODEL_SCHEDULER_PI_API_KEY',
+  'PI_CODING_AGENT_DIR',
 ]);
+
+export function stripWinExtendedPrefix(p) {
+  const s = String(p ?? '');
+  if (/^(?:\\\\\?\\|\/\/\?\/)UNC[\\/]/iu.test(s)) {
+    return `\\\\${s.slice(8)}`;
+  }
+  if (/^(?:\\\\\?\\|\/\/\?\/)/u.test(s)) {
+    return s.slice(4);
+  }
+  return s;
+}
+
+export function realpathNativeSync(p) {
+  const raw = typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+  return stripWinExtendedPrefix(raw);
+}
+
+export function normalizePathForCompare(p, platform = process.platform) {
+  const raw = String(p ?? '').trim();
+  if (!raw) return '';
+  const stripped = stripWinExtendedPrefix(raw);
+  let resolved = platform === 'win32' ? win32.resolve(stripped) : resolve(stripped);
+  resolved = stripWinExtendedPrefix(resolved).replace(/\\/gu, '/');
+  if (platform === 'win32') {
+    resolved = resolved.replace(/\/+$/u, '');
+    if (/^[a-zA-Z]:$/u.test(resolved)) resolved += '/';
+  } else {
+    resolved = resolved.replace(/\/+$/u, '') || '/';
+  }
+  if (platform === 'darwin') {
+    resolved = resolved.normalize('NFC');
+  }
+  if (platform === 'win32' || platform === 'darwin') {
+    resolved = resolved.toLowerCase();
+  }
+  return resolved;
+}
+
+export function getEnvCaseInsensitive(env, key, platform = process.platform) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.hasOwn(env, key) && env[key] !== undefined) return env[key];
+  if (platform !== 'win32') return undefined;
+  const upper = String(key).toUpperCase();
+  const matchKey = Object.keys(env).find((k) => k.toUpperCase() === upper && env[k] !== undefined);
+  return matchKey ? env[matchKey] : undefined;
+}
 
 /**
  * Safely check whether a module URL matches the Node process entry script path
- * across POSIX/Windows (drive-letter casing, `%20`/spaces, and symlinks).
+ * across POSIX/Windows (drive-letter casing, `%20`/spaces, 8.3 short paths, and symlinks).
  */
 export function isSameEntryPath(moduleUrl, argv1, platform = process.platform) {
   if (!argv1) return false;
   const normalize = (p) => {
     if (platform === 'win32') {
-      const cleaned = p.replace(/^\/([a-zA-Z]:)/u, '$1');
+      const cleaned = stripWinExtendedPrefix(String(p).replace(/^\/([a-zA-Z]:)/u, '$1'));
       const abs = win32.resolve(cleaned);
       let real = abs;
       if (process.platform === 'win32') {
         try {
-          real = realpathSync(abs);
+          real = realpathNativeSync(abs);
         } catch {
           // keep resolved path
         }
       }
-      return real.replace(/\//gu, '\\').toLowerCase();
+      return stripWinExtendedPrefix(real).replace(/\//gu, '\\').toLowerCase();
     }
     const abs = resolve(p);
     let real = abs;
     try {
-      real = realpathSync(abs);
+      real = realpathNativeSync(abs);
     } catch {
       // keep resolved path
     }
@@ -171,22 +220,148 @@ const AGY_PRESERVED_ENV_KEYS = new Set([
 ]);
 
 function mergeEnvCaseAware(clean, overrides, platform = process.platform) {
-  if (platform !== 'win32') {
-    return { ...clean, ...overrides };
-  }
   const out = { ...clean };
-  const keyMap = new Map();
-  for (const k of Object.keys(out)) {
-    keyMap.set(k.toUpperCase(), k);
+  if (platform !== 'win32') {
+    for (const [k, v] of Object.entries(overrides || {})) {
+      if (v === undefined) delete out[k];
+      else out[k] = v;
+    }
+    return out;
   }
   for (const [k, v] of Object.entries(overrides || {})) {
     const upper = k.toUpperCase();
-    const existing = keyMap.get(upper);
-    if (existing && existing !== k) {
-      delete out[existing];
+    for (const existing of Object.keys(out)) {
+      if (existing.toUpperCase() === upper) {
+        delete out[existing];
+      }
     }
-    out[k] = v;
-    keyMap.set(upper, k);
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function resolveSafeHomedir() {
+  try {
+    const h = String(homedir() || '').trim();
+    if (h) return h;
+  } catch {
+    // fall through to userInfo()
+  }
+  try {
+    return String(userInfo()?.homedir || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function getEnvKeyCaseAware(envObj, key, platform) {
+  if (platform !== 'win32') {
+    return Object.hasOwn(envObj, key) ? key : null;
+  }
+  const upper = key.toUpperCase();
+  const matches = Object.keys(envObj).filter((k) => k.toUpperCase() === upper);
+  if (matches.length === 0) return null;
+  const nonEmpty = matches.find((k) => String(envObj[k] ?? '').trim().length > 0);
+  return nonEmpty || matches[0];
+}
+
+function setEnvKeyCaseAware(envObj, key, value, platform) {
+  if (platform === 'win32') {
+    const upper = key.toUpperCase();
+    for (const k of Object.keys(envObj)) {
+      if (k.toUpperCase() === upper) {
+        delete envObj[k];
+      }
+    }
+  }
+  envObj[key] = value;
+}
+
+function dedupeEmptyCaseCollidingKeys(envObj, key, platform) {
+  if (platform !== 'win32') return;
+  const upper = key.toUpperCase();
+  const matches = Object.keys(envObj).filter((k) => k.toUpperCase() === upper);
+  if (matches.length <= 1) return;
+  const nonEmpty = matches.find((k) => String(envObj[k] ?? '').trim().length > 0);
+  if (!nonEmpty) return;
+  for (const k of matches) {
+    if (k !== nonEmpty && String(envObj[k] ?? '').trim().length === 0) {
+      delete envObj[k];
+    }
+  }
+}
+
+function hasNonEmptyEnv(envObj, key, platform) {
+  const existingKey = getEnvKeyCaseAware(envObj, key, platform);
+  if (!existingKey) return false;
+  return String(envObj[existingKey] ?? '').trim().length > 0;
+}
+
+/**
+ * Backfill missing essential OS user-profile environment variables without
+ * overwriting any existing non-empty values. Fixes stripped MCP host environments
+ * (e.g. Windows stdio MCP runners that omit APPDATA/LOCALAPPDATA/HOME/SYSTEMROOT).
+ */
+export function ensureEssentialPlatformEnv(
+  envObj = {},
+  { platform = process.platform, home = '' } = {},
+) {
+  const out = { ...(envObj && typeof envObj === 'object' ? envObj : {}) };
+
+  if (platform !== 'win32') {
+    const resolvedHome = String(home || '').trim() || resolveSafeHomedir();
+    if (resolvedHome && !hasNonEmptyEnv(out, 'HOME', platform)) {
+      out.HOME = resolvedHome;
+    }
+    return out;
+  }
+
+  dedupeEmptyCaseCollidingKeys(out, 'USERPROFILE', platform);
+  const userProfileKey = getEnvKeyCaseAware(out, 'USERPROFILE', platform);
+  const existingUserProfile = userProfileKey ? String(out[userProfileKey] ?? '').trim() : '';
+  const resolvedHome = existingUserProfile || String(home || '').trim() || resolveSafeHomedir();
+
+  if (resolvedHome) {
+    if (!hasNonEmptyEnv(out, 'USERPROFILE', platform)) {
+      setEnvKeyCaseAware(out, 'USERPROFILE', resolvedHome, platform);
+    }
+    dedupeEmptyCaseCollidingKeys(out, 'HOME', platform);
+    if (!hasNonEmptyEnv(out, 'HOME', platform)) {
+      setEnvKeyCaseAware(out, 'HOME', resolvedHome, platform);
+    }
+    dedupeEmptyCaseCollidingKeys(out, 'APPDATA', platform);
+    if (!hasNonEmptyEnv(out, 'APPDATA', platform)) {
+      setEnvKeyCaseAware(out, 'APPDATA', win32.join(resolvedHome, 'AppData', 'Roaming'), platform);
+    }
+    dedupeEmptyCaseCollidingKeys(out, 'LOCALAPPDATA', platform);
+    if (!hasNonEmptyEnv(out, 'LOCALAPPDATA', platform)) {
+      setEnvKeyCaseAware(out, 'LOCALAPPDATA', win32.join(resolvedHome, 'AppData', 'Local'), platform);
+    }
+    const driveMatch = /^([A-Za-z]:)(\\.*)$/u.exec(resolvedHome);
+    if (driveMatch) {
+      dedupeEmptyCaseCollidingKeys(out, 'HOMEDRIVE', platform);
+      if (!hasNonEmptyEnv(out, 'HOMEDRIVE', platform)) {
+        setEnvKeyCaseAware(out, 'HOMEDRIVE', driveMatch[1], platform);
+      }
+      dedupeEmptyCaseCollidingKeys(out, 'HOMEPATH', platform);
+      if (!hasNonEmptyEnv(out, 'HOMEPATH', platform)) {
+        setEnvKeyCaseAware(out, 'HOMEPATH', driveMatch[2], platform);
+      }
+    }
+  }
+
+  dedupeEmptyCaseCollidingKeys(out, 'SYSTEMROOT', platform);
+  const sysRootKey = getEnvKeyCaseAware(out, 'SYSTEMROOT', platform);
+  let effectiveSystemRoot = sysRootKey ? String(out[sysRootKey] ?? '').trim() : '';
+  if (!effectiveSystemRoot) {
+    effectiveSystemRoot = 'C:\\Windows';
+    setEnvKeyCaseAware(out, 'SYSTEMROOT', effectiveSystemRoot, platform);
+  }
+  dedupeEmptyCaseCollidingKeys(out, 'COMSPEC', platform);
+  if (!hasNonEmptyEnv(out, 'COMSPEC', platform)) {
+    setEnvKeyCaseAware(out, 'COMSPEC', win32.join(effectiveSystemRoot, 'System32', 'cmd.exe'), platform);
   }
   return out;
 }
@@ -204,7 +379,7 @@ export function buildIsolatedRunnerEnv(overrides = {}, baseEnv = process.env) {
     if (STRIPPED_THIRD_PARTY_ENV_KEYS.has(upper)) continue;
     clean[k] = v;
   }
-  return mergeEnvCaseAware(clean, overrides);
+  return mergeEnvCaseAware(ensureEssentialPlatformEnv(clean), overrides);
 }
 
 const STRIPPED_AGY_PARENT_ENV_KEYS = new Set([
@@ -253,7 +428,7 @@ export function buildAgyIsolatedEnv(overrides = {}, baseEnv = process.env, { pre
     if (STRIPPED_THIRD_PARTY_ENV_KEYS.has(upper) && !AGY_PRESERVED_ENV_KEYS.has(upper)) continue;
     clean[k] = v;
   }
-  return mergeEnvCaseAware(clean, {
+  return mergeEnvCaseAware(ensureEssentialPlatformEnv(clean), {
     MODEL_SCHEDULER_NO_SKILL_SYNC: '1',
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     ...overrides,
@@ -996,6 +1171,80 @@ function createHeadTailBuffer(maxBytes) {
 }
 
 /**
+ * Resolve cross-platform spawn command, arguments, verbatim flag, and env for an executable
+ * (`.js`/`.mjs`/`.cjs`, Windows `.cmd`/`.bat` and `.ps1`, and POSIX PATH augmentation).
+ */
+export function resolveChildSpawnSpec(executable, args = [], env = process.env, { platform = process.platform } = {}) {
+  const trimmedExec = String(executable ?? '').replace(/[.\s]+$/u, '');
+  const isJs = /\.(?:m?js|cjs)$/iu.test(trimmedExec);
+  const isCmd = platform === 'win32' && /\.(?:cmd|bat)$/iu.test(trimmedExec);
+  const isPs1 = platform === 'win32' && /\.ps1$/iu.test(trimmedExec);
+
+  let command = executable;
+  let spawnArgs = args;
+  let verbatim = false;
+  const spawnEnv = { ...(env && typeof env === 'object' ? env : {}) };
+
+  if (isJs) {
+    command = process.execPath;
+    spawnArgs = [executable, ...args];
+  } else if (isCmd) {
+    // Safely quote .cmd/.bat executable and arguments for cmd.exe /d /s /v:off /c
+    // (`/v:off` disables DelayedExpansion so `!VAR!` tokens cannot expand even if enabled in registry).
+    const comSpecKey = getEnvKeyCaseAware(spawnEnv, 'COMSPEC', platform);
+    command = (comSpecKey ? String(spawnEnv[comSpecKey] ?? '').trim() : '') || process.env.ComSpec || 'cmd.exe';
+    const inner = [quoteCmdArg(executable), ...args.map(quoteCmdArg)].join(' ');
+    spawnArgs = ['/d', '/s', '/v:off', '/c', `"${inner}"`];
+    verbatim = true;
+    const pathKey = getEnvKeyCaseAware(spawnEnv, 'PATH', platform) || 'Path';
+    const pathParts = String(spawnEnv[pathKey] || '')
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const hasDir = (dir) => {
+      const norm = dir.replace(/^"|"$/gu, '').replace(/[\\/]+$/u, '').toLowerCase();
+      return pathParts.some((p) => p.replace(/^"|"$/gu, '').replace(/[\\/]+$/u, '').toLowerCase() === norm);
+    };
+    const execDir = typeof executable === 'string' && /[\\/]/u.test(executable) ? win32.dirname(executable) : '';
+    if (execDir && !hasDir(execDir)) pathParts.unshift(execDir);
+    const nodeDir = dirname(process.execPath);
+    if (nodeDir && !hasDir(nodeDir)) pathParts.push(nodeDir);
+    setEnvKeyCaseAware(spawnEnv, pathKey, pathParts.join(';'), platform);
+  } else if (isPs1) {
+    command = resolveWindowsPowerShell();
+    spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', executable, ...args];
+    const pathKey = getEnvKeyCaseAware(spawnEnv, 'PATH', platform) || 'Path';
+    const pathParts = String(spawnEnv[pathKey] || '')
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const hasDir = (dir) => {
+      const norm = dir.replace(/^"|"$/gu, '').replace(/[\\/]+$/u, '').toLowerCase();
+      return pathParts.some((p) => p.replace(/^"|"$/gu, '').replace(/[\\/]+$/u, '').toLowerCase() === norm);
+    };
+    const execDir = typeof executable === 'string' && /[\\/]/u.test(executable) ? win32.dirname(executable) : '';
+    if (execDir && !hasDir(execDir)) pathParts.unshift(execDir);
+    const nodeDir = dirname(process.execPath);
+    if (nodeDir && !hasDir(nodeDir)) pathParts.push(nodeDir);
+    setEnvKeyCaseAware(spawnEnv, pathKey, pathParts.join(';'), platform);
+  } else if (platform !== 'win32' && typeof executable === 'string' && isAbsolute(executable)) {
+    // Ensure GUI-launched POSIX hosts whose PATH omits Homebrew/nvm/fnm can execute `#!/usr/bin/env node` CLIs.
+    const pathParts = String(spawnEnv.PATH || '').split(':').filter(Boolean);
+    const execDir = dirname(executable);
+    if (execDir && !pathParts.includes(execDir)) {
+      pathParts.unshift(execDir);
+    }
+    const nodeDir = dirname(process.execPath);
+    if (nodeDir && !pathParts.includes(nodeDir)) {
+      pathParts.push(nodeDir);
+    }
+    spawnEnv.PATH = pathParts.join(':');
+  }
+
+  return { command, args: spawnArgs, verbatim, env: spawnEnv };
+}
+
+/**
  * Spawn an executable directly (or via node.exe for .js entrypoints) with timeout,
  * AbortSignal, stdin piping, and streaming secret redaction.
  */
@@ -1033,42 +1282,7 @@ export function runChildProcess({
       return;
     }
 
-    const trimmedExec = String(executable ?? '').replace(/[.\s]+$/u, '');
-    const isJs = /\.(?:m?js|cjs)$/iu.test(trimmedExec);
-    const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(trimmedExec);
-    const isPs1 = process.platform === 'win32' && /\.ps1$/iu.test(trimmedExec);
-
-    let command = executable;
-    let spawnArgs = args;
-    let verbatim = false;
-    const spawnEnv = { ...env };
-
-    if (isJs) {
-      command = process.execPath;
-      spawnArgs = [executable, ...args];
-    } else if (isCmd) {
-      // Safely quote .cmd/.bat executable and arguments for cmd.exe /d /s /v:off /c
-      // (`/v:off` disables DelayedExpansion so `!VAR!` tokens cannot expand even if enabled in registry).
-      command = process.env.ComSpec || 'cmd.exe';
-      const inner = [quoteCmdArg(executable), ...args.map(quoteCmdArg)].join(' ');
-      spawnArgs = ['/d', '/s', '/v:off', '/c', `"${inner}"`];
-      verbatim = true;
-    } else if (isPs1) {
-      command = resolveWindowsPowerShell();
-      spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', executable, ...args];
-    } else if (process.platform !== 'win32' && typeof executable === 'string' && isAbsolute(executable)) {
-      // Ensure GUI-launched POSIX hosts whose PATH omits Homebrew/nvm/fnm can execute `#!/usr/bin/env node` CLIs.
-      const pathParts = String(spawnEnv.PATH || '').split(':').filter(Boolean);
-      const execDir = dirname(executable);
-      if (execDir && !pathParts.includes(execDir)) {
-        pathParts.unshift(execDir);
-      }
-      const nodeDir = dirname(process.execPath);
-      if (nodeDir && !pathParts.includes(nodeDir)) {
-        pathParts.push(nodeDir);
-      }
-      spawnEnv.PATH = pathParts.join(':');
-    }
+    const { command, args: spawnArgs, verbatim, env: spawnEnv } = resolveChildSpawnSpec(executable, args, env);
 
     const stdoutRedactor = redactStdout ? createDeltaRedactor(secrets) : null;
     const stderrRedactor = createDeltaRedactor(secrets);

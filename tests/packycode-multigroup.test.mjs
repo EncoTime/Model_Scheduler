@@ -17,6 +17,7 @@ import {
   normalizePackyGroupList,
 } from '#core/packycode.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
 const PRICING_PAYLOAD = {
   usable_group: {
@@ -99,19 +100,11 @@ function loadUiBadgeHarness({ providers, keys, clis = {}, packyCatalog = null, w
 
   let extensions;
   if (withDshExtensions) {
-    const extSrc = fs.readFileSync('adapters/dsh/src/client/dsh-extensions.js', 'utf8');
-    const s = extSrc.indexOf('getCustomSlotStatusBadge(');
-    let d = 0;
-    let i = extSrc.indexOf('{', s);
-    let methodSrc = '';
-    for (; i < extSrc.length; i++) {
-      if (extSrc[i] === '{') d++;
-      else if (extSrc[i] === '}' && --d === 0) {
-        methodSrc = extSrc.slice(s, i + 1);
-        break;
-      }
-    }
-    extensions = vm.runInNewContext(`({ ${methodSrc} })`, {});
+    extensions = createDirectRoutingUiMixin({}, {
+      platformId: 'dsh',
+      builtinCli: 'dsh',
+      allowBuiltinInDirect: true,
+    });
   }
 
   return vm.runInNewContext(code, {
@@ -680,7 +673,7 @@ test('transient packy-group-picker and save/import <details> drawers close on sa
   // 2. clis.js: cli-path drawer closes on save before re-render
   assert.match(
     clisSrc,
-    /showToast\(tr\('toastCliPathSaved'\)\);\s*const pathDetails = btn\.closest\?\.\('details'\);\s*if \(pathDetails\) pathDetails\.open = false;\s*deferOrRenderForTabs\(\['clis', 'routing', 'keys', 'colab'\]\);/su,
+    /showToast\(tr\('toastCliPathSaved'\)\);\s*const pathDetails = btn\.closest\?\.\('details'\);\s*if \(pathDetails\) pathDetails\.open = false;\s*deferOrRenderForTabs\(\['clis', 'quotas', 'routing', 'keys', 'colab'\]\);/su,
   );
 
   // 3. controller.js: extract and execute preserveView capture/restore loops with shifted indices

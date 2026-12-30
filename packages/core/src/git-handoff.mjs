@@ -301,7 +301,7 @@ export async function computeGitChangesSinceBaseline(workspacePath, baseline, { 
   const rawDiffStat = diff.ok ? truncateLinesToChars(diff.stdout, maxDiffStatChars) : '';
   let filteredDiffStat = rawDiffStat;
   if (rawDiffStat && !truncated) {
-    const statLines = rawDiffStat.split('\n');
+    const statLines = rawDiffStat.split(/\r?\n/u);
     const keptLines = [];
     let droppedFileLines = 0;
     for (const line of statLines) {

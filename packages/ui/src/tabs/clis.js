@@ -196,7 +196,7 @@ export function createClisTab(ctx) {
         applied = true;
         syncColabTabVisibility();
         showToast(tr('toastColabSettingsSaved'));
-        deferOrRenderForTabs(['clis', 'routing', 'colab']);
+        deferOrRenderForTabs(['clis', 'quotas', 'routing', 'colab']);
         if (nextVal && uiState.data?.clis?.colab?.installed) {
           void fetchColabQuota({ forceRefresh: !uiState.data?.colabQuota?.ok, silent: true });
         }
@@ -221,7 +221,7 @@ export function createClisTab(ctx) {
         if (res.clis) uiState.data.clis = res.clis;
         applied = true;
         showToast(tr('toastHomebrewPrefSaved'));
-        deferOrRenderForTabs(['clis', 'routing', 'keys']);
+        deferOrRenderForTabs(['clis', 'quotas', 'routing', 'keys']);
       },
       { configLockedAction: true },
     );
@@ -242,7 +242,7 @@ export function createClisTab(ctx) {
         uiState.data.clis = res.clis;
         showToast(tr(toastKey));
         syncHeaderHealth();
-        deferOrRenderForTabs(['clis', 'routing', 'keys', 'colab']);
+        deferOrRenderForTabs(['clis', 'quotas', 'routing', 'keys', 'colab']);
         if (
           uiState.data?.config?.colabMonitor?.enabled &&
           res.clis?.colab?.installed &&
@@ -294,7 +294,7 @@ export function createClisTab(ctx) {
           }
           ensureCliJobPolling();
           syncHeaderHealth();
-          deferOrRenderForTabs(['clis', 'routing', 'keys']);
+          deferOrRenderForTabs(['clis', 'quotas', 'routing', 'keys']);
         },
         { configLockedAction: true },
       );
@@ -336,7 +336,7 @@ export function createClisTab(ctx) {
           }
           ensureCliJobPolling();
           syncHeaderHealth();
-          deferOrRenderForTabs(['clis', 'routing', 'keys']);
+          deferOrRenderForTabs(['clis', 'quotas', 'routing', 'keys']);
         },
         { configLockedAction: true },
       );
@@ -350,14 +350,15 @@ export function createClisTab(ctx) {
       const ok = await runMutation(
         btn,
         async (epoch) => {
-          const res = await callTool('app_cli_set_path', { cliId, path: input?.value || '' });
+          const rawPath = String(input?.value || '').trim().replace(/^"(.*)"$/u, '$1').trim();
+          const res = await callTool('app_cli_set_path', { cliId, path: rawPath });
           if (epoch !== uiState.stateEpoch) return;
           uiState.data.config = res.config;
           uiState.data.clis = res.clis;
           showToast(tr('toastCliPathSaved'));
           const pathDetails = btn.closest?.('details');
           if (pathDetails) pathDetails.open = false;
-          deferOrRenderForTabs(['clis', 'routing', 'keys', 'colab']);
+          deferOrRenderForTabs(['clis', 'quotas', 'routing', 'keys', 'colab']);
         },
         { configLockedAction: true },
       );

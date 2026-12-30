@@ -3,12 +3,13 @@
  * DeepSeek Harness wrapper for Scheme A Colab VM -> Google Drive resumable direct uploads.
  */
 
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { runColabDriveCli } from '#core/colab-drive-cli.mjs';
+import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
-const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
+const home = resolveSafeHomedir();
+const dshHome = String(process.env.DSH_HOME || '').trim() || (home ? join(home, '.dsh') : '.dsh');
 
 runColabDriveCli({
   defaultDataDirs: [

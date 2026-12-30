@@ -156,3 +156,32 @@ test('DSH extensions show Antigravity quota card when configured and explain AI 
     assert.match(dict.agyChannelInfoHint || '', /Gemini \(Google AI Studio\)/u, `${lang} agyChannelInfoHint must guide users to Gemini (Google AI Studio)`);
   }
 });
+
+test('DSH routing.renderTopCards hides card when signed out or unavailable and renders when ok', () => {
+  const mkExt = (dshQuota) =>
+    createDshExtensions({
+      uiState: { data: { dshQuota }, dshQuotaLoading: false, lang: 'en' },
+      tr: (k) => k,
+      esc: (s) => String(s ?? ''),
+      idAttrs: (id) => `id="${id}"`,
+      formatQueryTime: () => '12:00:00',
+      formatMoney: (n, cur) => `${n} ${cur}`,
+      renderRefreshButtonMarkup: ({ id }) => `<button id="${id}"></button>`,
+      translateServerMessage: (_lang, m) => m || '',
+    });
+
+  assert.equal(mkExt(null).routing.renderTopCards(), '');
+  assert.equal(mkExt({ ok: false, errorCode: 'not_signed_in' }).routing.renderTopCards(), '');
+  assert.equal(mkExt({ ok: false, errorCode: 'service_unavailable' }).routing.renderTopCards(), '');
+
+  const signedInHtml = mkExt({
+    ok: true,
+    signedIn: true,
+    authMode: 'account',
+    profile: { name: 'Demo', contact: 'demo@example.com' },
+    wallets: [{ currency: 'CNY', total: 42.5, toppedUp: 42.5, granted: 0 }],
+    fetchedAt: '2026-12-30T00:00:00.000Z',
+  }).routing.renderTopCards();
+  assert.match(signedInHtml, /dsh-quota-card/u);
+  assert.match(signedInHtml, /42\.5 CNY/u);
+});
