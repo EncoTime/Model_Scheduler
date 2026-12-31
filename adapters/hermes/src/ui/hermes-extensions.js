@@ -7,7 +7,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.5.2';
+export const FALLBACK_VERSION = '3.5.3';
 
 export const HERMES_PLATFORM_PROFILE = Object.freeze({
   id: 'hermes',

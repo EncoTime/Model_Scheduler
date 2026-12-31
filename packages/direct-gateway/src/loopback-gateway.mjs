@@ -28,6 +28,7 @@ import {
   resolvePackyGroupWireApi,
 } from '#core/packycode.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
+import { sanitizeOpencodeSessionId } from '#core/runners/http-runner.mjs';
 import {
   getEffectiveBaseUrl as defaultGetEffectiveBaseUrl,
   resolveSlotCooldownModelKey,
@@ -101,6 +102,41 @@ function bearerMatches(authHeader, expectedToken) {
   const expectedBuf = Buffer.from(expectedToken, 'utf8');
   if (providedBuf.length !== expectedBuf.length) return false;
   return timingSafeEqual(providedBuf, expectedBuf);
+}
+
+function extractIncomingSessionId(req, body = {}) {
+  const hdrs = req?.headers && typeof req.headers === 'object' ? req.headers : {};
+  const readHdr = (name) => {
+    const v = hdrs[name];
+    if (Array.isArray(v)) return typeof v[0] === 'string' ? v[0] : '';
+    return typeof v === 'string' ? v : '';
+  };
+  const meta = body?.metadata && typeof body.metadata === 'object' ? body.metadata : null;
+  const conv = body?.conversation;
+  const convId = typeof conv === 'string' ? conv : conv && typeof conv === 'object' ? conv.id : '';
+  const candidates = [
+    readHdr('x-opencode-session'),
+    readHdr('x-session-id'),
+    readHdr('session_id'),
+    readHdr('x-conversation-id'),
+    readHdr('x-claude-code-session-id'),
+    readHdr('x-codex-session-id'),
+    readHdr('x-bf-session-id'),
+    readHdr('x-litellm-session-id'),
+    body?.prompt_cache_key,
+    body?.session_id,
+    body?.sessionId,
+    convId,
+    meta?.session_id,
+    meta?.sessionId,
+    meta?.conversation_id,
+    meta?.conversationId,
+  ];
+  for (const cand of candidates) {
+    const clean = sanitizeOpencodeSessionId(cand);
+    if (clean) return clean;
+  }
+  return '';
 }
 
 function sendJson(res, status, payload) {
@@ -426,7 +462,7 @@ export class DirectGatewayServer {
   constructor({
     service,
     nativeCli = '',
-    version = '3.5.2',
+    version = '3.5.3',
     fetchImpl = fetch,
     logger = null,
     host = '127.0.0.1',
@@ -436,7 +472,7 @@ export class DirectGatewayServer {
   } = {}) {
     this.service = service;
     this.nativeCli = nativeCli;
-    this.version = String(version || '3.5.2');
+    this.version = String(version || '3.5.3');
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.host = host === '127.0.0.1' ? host : '127.0.0.1';
@@ -690,8 +726,26 @@ export class DirectGatewayServer {
       const now = Date.now();
       const ready = [];
       const cooling = [];
+      const skippedReasons = [];
       for (const cand of rawChain) {
         if (cand.isNativeDsh) continue; // HTTP gateway only serves HTTP-capable providers
+        const prov = cand.provider;
+        const preBaseUrl = this.getEffectiveBaseUrl(prov);
+        if (preBaseUrl) {
+          const isUnifiedPacky = isUnifiedPackyProvider(prov, preBaseUrl);
+          const effectiveGroup = String(cand.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
+          if (isUnifiedPacky && !effectiveGroup) {
+            skippedReasons.push(`${cand.label}: PackyCode token group is required`);
+            continue;
+          }
+          const packyCompliance = getPackyGroupCompliance(prov, preBaseUrl, {
+            tokenGroupOverride: effectiveGroup,
+          });
+          if (packyCompliance.restricted) {
+            skippedReasons.push(`${cand.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+            continue;
+          }
+        }
         const modelKey = resolveSlotCooldownModelKey(cand, cand.provider);
         const cdKey = modelKey ? `${cand.providerId}:${modelKey}` : cand.providerId;
         const cd = this.service.store.getProviderCooldown(cdKey, now) || this.service.store.getProviderCooldown(cand.providerId, now);
@@ -712,6 +766,20 @@ export class DirectGatewayServer {
       const ordered = [...ready, ...nonExhaustedCooling].slice(0, maxProviderSwitches);
 
       if (ordered.length === 0) {
+        if (skippedReasons.length > 0) {
+          sendJson(res, 400, {
+            error: {
+              message: safeShortMessage(
+                `All Model Scheduler failover candidates failed: ${skippedReasons.join(' | ')}`,
+                secrets,
+                360,
+              ),
+              type: 'invalid_request_error',
+              code: 'invalid_request',
+            },
+          });
+          return;
+        }
         sendJson(res, 503, {
           error: {
             message: 'No HTTP-capable models are available in Model Scheduler direct failover queue.',
@@ -906,9 +974,10 @@ export class DirectGatewayServer {
       }
 
       if (ac.signal.aborted) return;
+      const allErrors = [...attemptErrors, ...skippedReasons];
       const summary =
-        attemptErrors.length > 0
-          ? `All Model Scheduler failover candidates failed: ${attemptErrors.join(' | ')}`
+        allErrors.length > 0
+          ? `All Model Scheduler failover candidates failed: ${allErrors.join(' | ')}`
           : 'All Model Scheduler failover candidates failed.';
       sendJson(res, lastStatus >= 400 && lastStatus <= 599 ? lastStatus : 502, {
         error: {
@@ -930,6 +999,7 @@ export class DirectGatewayServer {
     const includeUsage = Boolean(body.stream_options?.include_usage);
     const wireOptions = translateOpenAiBodyToWireOptions(body);
     const requestEffort = typeof body.reasoning_effort === 'string' ? body.reasoning_effort : '';
+    const requestSessionId = extractIncomingSessionId(req, body);
     const completionId = `chatcmpl-${randomBytes(12).toString('hex')}`;
     const created = Math.floor(Date.now() / 1000);
     const headersSentObj = { value: false };
@@ -974,6 +1044,7 @@ export class DirectGatewayServer {
             model: cand.model,
             options: wireOptions,
             effort: normalizeWireEffort(requestEffort || cand.effort),
+            sessionId: requestSessionId,
             signal: ac.signal,
             fetchImpl: this.fetchImpl,
             attributionHeaders: getDefaultGatewayHeaders({ version: this.version }),
@@ -1252,6 +1323,7 @@ export class DirectGatewayServer {
     const streamMode = body.stream === true;
     const wireOptions = translateResponsesBodyToWireOptions(body);
     const requestEffort = typeof body.reasoning?.effort === 'string' ? body.reasoning.effort : '';
+    const requestSessionId = extractIncomingSessionId(req, body);
     const responseId = `resp_${randomBytes(12).toString('hex')}`;
     const createdAt = Math.floor(Date.now() / 1000);
     const headersSentObj = { value: false };
@@ -1400,6 +1472,7 @@ export class DirectGatewayServer {
             model: cand.model,
             options: wireOptions,
             effort: normalizeWireEffort(requestEffort || cand.effort),
+            sessionId: requestSessionId,
             signal: ac.signal,
             fetchImpl: this.fetchImpl,
             attributionHeaders: getDefaultGatewayHeaders({ version: this.version }),

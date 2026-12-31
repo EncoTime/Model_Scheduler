@@ -431,3 +431,178 @@ test('adapter advertises reasoning efforts and forwards composer selection to HT
   }
   assert.deepEqual(seenNativeEfforts, ['high']);
 });
+
+test('adapter sends stable x-opencode-session to OpenCode Go/Zen across multi-turn loops and omits it for other hosts', async (t) => {
+  const service = await createTempService(t);
+  const ocGo = await service.store.addProvider({
+    templateId: 'opencode',
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    wireApi: 'chat',
+  });
+  const other = await service.store.addProvider({
+    templateId: 'custom',
+    name: 'Other Relay',
+    baseUrl: 'https://other-relay.example.com/v1',
+    wireApi: 'chat',
+  });
+  await service.store.updateProvider(ocGo.id, { selectedModels: ['deepseek-v4.1-flash'] });
+  await service.store.updateProvider(other.id, { selectedModels: ['other-m1'] });
+  await service.store.addKey(ocGo.id, { label: 'GO1', secret: 'oc_sk_go_test_111111111111' });
+  await service.store.addKey(other.id, { label: 'O1', secret: 'sk-other-111111111111' });
+  await service.store.updateRouting({
+    workflowEnabled: false,
+    directModelEnabled: true,
+    direct: [
+      { id: 'd-oc', providerId: ocGo.id, model: 'deepseek-v4.1-flash', label: 'OpenCode Go', enabled: true },
+    ],
+  });
+
+  const captured = [];
+  const fetchImpl = async (url, init) => {
+    captured.push({ url: String(url), headers: { ...(init?.headers || {}) } });
+    return makeSseTextResponse('ok');
+  };
+  const adapter = createModelSchedulerLlmAdapter(service, () => null, { fetchImpl });
+
+  // Turn 1 of conversation A
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    system: 'Runtime time: 2026-01-01T00:00:00Z',
+    messages: [{ role: 'user', content: 'Fix the DSH adapter issue' }],
+  })) {
+    // drain
+  }
+
+  // Turn 2 of conversation A (with changed dynamic system timestamp + tool call history)
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    system: 'Runtime time: 2026-01-01T00:02:00Z',
+    messages: [
+      { role: 'user', content: 'Fix the DSH adapter issue' },
+      { role: 'assistant', content: 'Checking...' },
+      { role: 'user', content: 'Now run tests' },
+    ],
+  })) {
+    // drain
+  }
+
+  // Conversation B (different first user prompt)
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    system: 'Runtime time: 2026-01-01T00:03:00Z',
+    messages: [{ role: 'user', content: 'Completely different conversation' }],
+  })) {
+    // drain
+  }
+
+  // Explicit sessionId takes precedence
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    sessionId: 'ses_explicit_dsh_001',
+    messages: [{ role: 'user', content: 'Fix the DSH adapter issue' }],
+  })) {
+    // drain
+  }
+
+  // Non-OpenCode host must NOT receive x-opencode-session
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: `${other.id}/other-m1`,
+    sessionId: 'ses_explicit_dsh_001',
+    messages: [{ role: 'user', content: 'hello' }],
+  })) {
+    // drain
+  }
+
+  assert.equal(captured.length, 5);
+  const ses1 = captured[0].headers['x-opencode-session'];
+  const ses2 = captured[1].headers['x-opencode-session'];
+  const ses3 = captured[2].headers['x-opencode-session'];
+  const ses4 = captured[3].headers['x-opencode-session'];
+  assert.match(ses1, /^ses_[0-9a-f]{24}$/u);
+  assert.equal(ses1, ses2, 'Multi-turn conversation must reuse the exact same x-opencode-session');
+  assert.notEqual(ses1, ses3, 'Different conversations must get different x-opencode-session');
+  assert.equal(ses4, 'ses_explicit_dsh_001');
+  assert.equal('x-opencode-session' in captured[4].headers, false);
+});
+
+test('adapter skips restricted PackyCode codex slot without consuming maxProviderSwitches budget and surfaces clear error when all fail', async (t) => {
+  const service = await createTempService(t);
+  const packy = await service.store.addProvider({
+    templateId: 'packycode',
+    name: 'PackyCode',
+  });
+  const backup = await service.store.addProvider({
+    templateId: 'custom',
+    name: 'Healthy Backup',
+    baseUrl: 'https://healthy-backup.example.com/v1',
+    wireApi: 'chat',
+  });
+  await service.store.addKey(packy.id, {
+    label: 'CodexKey',
+    secret: 'sk-packy-codex-111111111111',
+    tokenGroups: ['codex'],
+    groupSource: 'api',
+  });
+  await service.store.addKey(backup.id, {
+    label: 'BackupKey',
+    secret: 'sk-backup-111111111111',
+  });
+  await service.store.updateProvider(backup.id, { selectedModels: ['backup-m1'] });
+
+  await service.store.updateRouting({
+    workflowEnabled: false,
+    directModelEnabled: true,
+    maxProviderSwitches: 1,
+    direct: [
+      { id: 'd-packy', providerId: packy.id, model: 'gpt-5.4', tokenGroup: 'codex', label: 'PackyCode', enabled: true },
+      { id: 'd-ok', providerId: backup.id, model: 'backup-m1', label: 'Healthy Backup', enabled: true },
+    ],
+  });
+
+  const calledUrls = [];
+  const fetchImpl = async (url) => {
+    calledUrls.push(String(url));
+    return makeSseTextResponse('Reached healthy backup');
+  };
+  const adapter = createModelSchedulerLlmAdapter(service, () => null, { fetchImpl });
+
+  const chunks = [];
+  for await (const c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'ping' }],
+  })) {
+    chunks.push(c);
+  }
+  const text = chunks
+    .filter((c) => c.type === 'text-delta')
+    .map((c) => c.text)
+    .join('');
+  assert.equal(text, 'Reached healthy backup');
+  assert.equal(calledUrls.length, 1);
+  assert.ok(calledUrls[0].includes('healthy-backup.example.com'));
+
+  // When only restricted PackyCode slot is configured, no HTTP request is made and compliance error is surfaced
+  await service.store.updateRouting({
+    direct: [
+      { id: 'd-packy', providerId: packy.id, model: 'gpt-5.4', tokenGroup: 'codex', label: 'PackyCode', enabled: true },
+    ],
+  });
+  const errChunks = [];
+  for await (const c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'ping' }],
+  })) {
+    errChunks.push(c);
+  }
+  assert.equal(calledUrls.length, 1, 'Restricted PackyCode slot must never perform HTTP streaming');
+  assert.equal(errChunks.at(-1)?.reason?.kind, 'error');
+  assert.match(errChunks.at(-1)?.reason?.failure?.message || '', /forbids direct HTTP streaming/iu);
+});

@@ -10,7 +10,7 @@ import { parseGithubRepo } from '#core/github-repo.mjs';
 
 export const DEFAULT_HERMES_REPO = 'EncoTime/Model_Scheduler';
 export const DEFAULT_HERMES_ASSET_NAME = 'hermes-model-scheduler.zip';
-export const DEFAULT_VERSION = '3.5.2';
+export const DEFAULT_VERSION = '3.5.3';
 export const UPDATE_COMMAND = 'hermes plugins update model-scheduler';
 export const MANAGED_UPDATE_MESSAGE = `Updates are managed by Hermes CLI. Run: ${UPDATE_COMMAND}`;
 

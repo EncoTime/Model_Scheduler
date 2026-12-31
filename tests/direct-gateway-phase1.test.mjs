@@ -16,6 +16,7 @@ import {
   createDirectRoutingExtension,
   isDirectModelActive,
 } from '#direct-gateway/routing-extension.mjs';
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 import { registerOpencodeDirectProvider } from '#opencode/host/direct-provider.mjs';
 import { createOpencodeHookController } from '#opencode/host/hooks.mjs';
 import { ModelSchedulerOpencodeService } from '#opencode/host/service.mjs';
@@ -164,7 +165,7 @@ describe('Phase 1 direct-gateway & decoupled dual-switch suite', () => {
     const gw = new DirectGatewayServer({
       service,
       nativeCli: 'pi',
-      version: '3.5.2',
+      version: '3.5.3',
       fetchImpl: async (url, init) => {
         fetchCalls.push({ url, auth: init.headers.authorization });
         if (failMode === 'all-fail') {
@@ -463,5 +464,207 @@ describe('Phase 1 direct-gateway & decoupled dual-switch suite', () => {
       assert.ok(rule, `Missing AGY boundary rule ${id}`);
       assert.match(sample, rule.pattern, `Rule ${id} failed to match ${sample}`);
     }
+  });
+
+  it('DirectGatewayServer forwards/derives x-opencode-session for OpenCode Go/Zen on chat & responses and preserves failover budget across restricted PackyCode slots', async () => {
+    const dir = await makeTempDir('ms-dg-oc-sess-');
+    const service = new ModelSchedulerPiService({ dataDir: dir, env: { MODEL_SCHEDULER_DEPTH: '0' } });
+    await service.init();
+
+    const packy = await service.store.addProvider({ templateId: 'packycode', name: 'PackyCode' });
+    await service.store.addKey(packy.id, {
+      label: 'CodexKey',
+      secret: 'sk-packy-codex-gw-111111111111',
+      tokenGroups: ['codex'],
+      groupSource: 'api',
+    });
+
+    const ocGo = await service.store.addProvider({
+      templateId: 'opencode',
+      name: 'OpenCode Go',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      wireApi: 'chat',
+    });
+    await service.store.updateProvider(ocGo.id, { selectedModels: ['deepseek-v4.1-flash'] });
+    await service.store.addKey(ocGo.id, { label: 'GO1', secret: 'oc_sk_gw_111111111111' });
+
+    const other = await service.store.addProvider({
+      templateId: 'custom',
+      name: 'Plain Relay',
+      baseUrl: 'https://plain-relay.example.com/v1',
+      wireApi: 'chat',
+    });
+    await service.store.updateProvider(other.id, { selectedModels: ['plain-m'] });
+    await service.store.addKey(other.id, { label: 'P1', secret: 'sk-plain-111111111111' });
+
+    await service.store.updateRouting({
+      workflowEnabled: false,
+      directModelEnabled: true,
+      maxProviderSwitches: 1,
+      direct: [
+        { id: 'd-packy', providerId: packy.id, model: 'gpt-5.4', tokenGroup: 'codex', enabled: true },
+        { id: 'd-oc', providerId: ocGo.id, model: 'deepseek-v4.1-flash', enabled: true },
+      ],
+    });
+
+    const seen = [];
+    const gw = new DirectGatewayServer({
+      service,
+      nativeCli: 'pi',
+      version: '3.5.3',
+      fetchImpl: async (url, init) => {
+        seen.push({ url: String(url), headers: { ...(init?.headers || {}) } });
+        return makeChatSseResponse('ok');
+      },
+    });
+    const info = await gw.start();
+    try {
+      // 1) Restricted PackyCode slot does not consume maxProviderSwitches=1 budget; OpenCode Go gets derived stable session
+      const r1 = await httpRequest({
+        port: info.port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${info.bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'auto',
+          stream: false,
+          messages: [{ role: 'user', content: 'same conv first turn' }],
+        }),
+      });
+      assert.equal(r1.status, 200, r1.text);
+
+      // 2) Turn 2 of same conversation keeps the exact same derived x-opencode-session
+      const r2 = await httpRequest({
+        port: info.port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${info.bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'auto',
+          stream: false,
+          messages: [
+            { role: 'user', content: 'same conv first turn' },
+            { role: 'assistant', content: 'ok' },
+            { role: 'user', content: 'follow up' },
+          ],
+        }),
+      });
+      assert.equal(r2.status, 200, r2.text);
+
+      // 3) Explicit header x-opencode-session is forwarded verbatim
+      const r3 = await httpRequest({
+        port: info.port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${info.bearerToken}`,
+          'Content-Type': 'application/json',
+          'x-opencode-session': 'ses_client_header_123',
+        },
+        body: JSON.stringify({
+          model: `${ocGo.id}/deepseek-v4.1-flash`,
+          stream: false,
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      });
+      assert.equal(r3.status, 200, r3.text);
+
+      // 4) /v1/responses forwards prompt_cache_key as x-opencode-session
+      const r4 = await httpRequest({
+        port: info.port,
+        path: '/v1/responses',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${info.bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: `${ocGo.id}/deepseek-v4.1-flash`,
+          prompt_cache_key: 'ses_codex_prompt_cache_42',
+          input: 'hi responses',
+          stream: false,
+        }),
+      });
+      assert.equal(r4.status, 200, r4.text);
+
+      // 5) Non-OpenCode provider does NOT receive x-opencode-session
+      const r5 = await httpRequest({
+        port: info.port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${info.bearerToken}`,
+          'Content-Type': 'application/json',
+          'x-opencode-session': 'ses_should_not_leak',
+        },
+        body: JSON.stringify({
+          model: `${other.id}/plain-m`,
+          stream: false,
+          messages: [{ role: 'user', content: 'hi plain' }],
+        }),
+      });
+      assert.equal(r5.status, 200, r5.text);
+
+      assert.equal(seen.length, 5);
+      assert.match(seen[0].headers['x-opencode-session'], /^ses_[0-9a-f]{24}$/u);
+      assert.equal(seen[0].headers['x-opencode-session'], seen[1].headers['x-opencode-session']);
+      assert.equal(seen[2].headers['x-opencode-session'], 'ses_client_header_123');
+      assert.equal(seen[3].headers['x-opencode-session'], 'ses_codex_prompt_cache_42');
+      assert.equal('x-opencode-session' in seen[4].headers, false);
+    } finally {
+      await gw.stop();
+      await service.shutdown();
+    }
+  });
+
+  it('createDirectRoutingUiMixin filters restricted PackyCode providers and token groups out of direct queue pickers', () => {
+    const restricted = new Set(['cc', 'codex', 'codex-sale']);
+    const groupsByProv = {
+      'packy-only-restricted': ['codex', 'cc'],
+      'packy-mixed': ['codex', 'deepseek-officially', 'gemini'],
+      'packy-empty': [],
+    };
+    const mixin = createDirectRoutingUiMixin(
+      {
+        byId: () => null,
+        idAttrs: () => '',
+        uiState: { data: {} },
+        tr: (k) => k,
+        esc: (s) => String(s),
+        renderInfoTip: () => '',
+        isConfigLockedByActiveRun: () => false,
+        getConfiguredPackyGroupsUi: (id) => groupsByProv[id] || [],
+        isPackyGroupRestrictedUi: (g) => restricted.has(String(g || '').trim().toLowerCase()),
+        isPackyRestrictedGroupUi: (p) =>
+          p?.templateId === 'packycode-codex' || p?.templateId === 'packycode-claude',
+        isUnifiedPackyProviderUi: (p) => p?.templateId === 'packycode',
+      },
+      { platformId: 'dsh', builtinCli: 'dsh', allowBuiltinInDirect: true },
+    );
+
+    const providers = [
+      { id: 'opencode', cli: 'opencode', kind: 'subscription', templateId: 'opencode' },
+      { id: 'dsh', cli: 'dsh', kind: 'subscription', templateId: 'dsh' },
+      { id: 'agy', cli: 'agy', kind: 'subscription', templateId: 'agy' },
+      { id: 'packy-codex', cli: 'codex', kind: 'payg', templateId: 'packycode-codex' },
+      { id: 'packy-claude', cli: 'claude', kind: 'payg', templateId: 'packycode-claude' },
+      { id: 'packy-only-restricted', cli: 'auto', kind: 'payg', templateId: 'packycode' },
+      { id: 'packy-mixed', cli: 'auto', kind: 'payg', templateId: 'packycode' },
+      { id: 'packy-empty', cli: 'auto', kind: 'payg', templateId: 'packycode' },
+    ];
+
+    const directProviders = mixin.routing.filterAddSlotProviders('direct', providers).map((p) => p.id);
+    assert.deepEqual(directProviders, ['opencode', 'dsh', 'packy-mixed', 'packy-empty']);
+    assert.equal(mixin.routing.filterAddSlotProviders('plan', providers).length, providers.length);
+
+    const allGroups = ['codex', 'codex-sale', 'cc', 'gemini', 'deepseek-officially'];
+    assert.deepEqual(mixin.routing.filterSlotPackyGroups('direct', allGroups), ['gemini', 'deepseek-officially']);
+    assert.deepEqual(mixin.routing.filterSlotPackyGroups('plan', allGroups), allGroups);
   });
 });

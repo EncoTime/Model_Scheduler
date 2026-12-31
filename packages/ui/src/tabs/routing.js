@@ -1357,7 +1357,10 @@ export function createRoutingTab(ctx) {
                   const rawRunner = slot.runner || 'auto';
                   const curRunner = isRunnerOptionDisabledUi(provObj, rawRunner, slotGroup) ? 'auto' : rawRunner;
                   const curEffort = isAgy ? '' : slot.effort || '';
-                  const packyGroupOpts = isUnifiedPacky ? getConfiguredPackyGroupsUi(slot.providerId) : [];
+                  const rawPackyGroupOpts = isUnifiedPacky ? getConfiguredPackyGroupsUi(slot.providerId) : [];
+                  const packyGroupOpts = routingExt?.filterSlotPackyGroups
+                    ? routingExt.filterSlotPackyGroups(stage, rawPackyGroupOpts, provObj)
+                    : rawPackyGroupOpts;
                   return `
             <div class="slot-row slot-row-stack" data-slot-stage="${stage}" data-slot-index="${idx}">
               <div class="inline-form">
@@ -2957,9 +2960,16 @@ export function createRoutingTab(ctx) {
       const nextLabel = row.querySelector('.edit-slot-label')?.value.trim() ?? '';
       const editGroupSel = row.querySelector('.edit-slot-packy-group');
       const nextTokenGroup = editGroupSel ? editGroupSel.value.trim().toLowerCase() : String(slot.tokenGroup || '').trim().toLowerCase();
-      if (isUnifiedPackyProviderUi(prov) && !nextTokenGroup) {
-        showToast(tr('packySlotGroupRequiredToast'));
-        return;
+      if (isUnifiedPackyProviderUi(prov)) {
+        const allowedGroups = routingExt?.filterSlotPackyGroups
+          ? routingExt.filterSlotPackyGroups(stage, nextTokenGroup ? [nextTokenGroup] : [], prov)
+          : nextTokenGroup
+            ? [nextTokenGroup]
+            : [];
+        if (!nextTokenGroup || !allowedGroups.includes(nextTokenGroup)) {
+          showToast(tr('packySlotGroupRequiredToast'));
+          return;
+        }
       }
       const rawNextRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, prov)) ||
@@ -3050,9 +3060,16 @@ export function createRoutingTab(ctx) {
       if (!provider || typeof provider !== 'object') return;
       const addGroupSel = form.querySelector('.add-slot-packy-group');
       const tokenGroup = isUnifiedPackyProviderUi(provider) ? (addGroupSel?.value || '').trim().toLowerCase() : '';
-      if (isUnifiedPackyProviderUi(provider) && !tokenGroup) {
-        showToast(tr('packySlotGroupRequiredToast'));
-        return;
+      if (isUnifiedPackyProviderUi(provider)) {
+        const allowedGroups = routingExt?.filterSlotPackyGroups
+          ? routingExt.filterSlotPackyGroups(stage, tokenGroup ? [tokenGroup] : [], provider)
+          : tokenGroup
+            ? [tokenGroup]
+            : [];
+        if (!tokenGroup || !allowedGroups.includes(tokenGroup)) {
+          showToast(tr('packySlotGroupRequiredToast'));
+          return;
+        }
       }
       const rawRunner =
         Boolean(routingExt?.isRunnerLockedToAuto?.(stage, provider)) ||

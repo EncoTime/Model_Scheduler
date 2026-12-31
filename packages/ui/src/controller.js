@@ -3654,6 +3654,8 @@ if (typeof extensionsOption === 'function') {
     copyTextToClipboard, selectCopyShortcutToast, translateServerMessage, translateUpdaterLog,
     syncHeaderHealth, ensureUpdatePolling, refreshStateAfterUpdate, showApplyUpdateToast,
     writeDismissedUpdateVersion, bumpStateEpoch, filterStaleIncomingCooldowns,
+    getConfiguredPackyGroupsUi, isPackyGroupRestrictedUi, isPackyRestrictedGroupUi,
+    isUnifiedPackyProviderUi,
   }) || {};
 }
 if (Array.isArray(extensions?.extraRefreshCooldownKeys)) {
@@ -4285,7 +4287,10 @@ function populateAddSlotDatalist(stage, providerId, tokenGroupOverride = undefin
     packyGroupField.hidden = !isUnifiedPacky;
   }
   if (isUnifiedPacky && packyGroupSel) {
-    const groups = getConfiguredPackyGroupsUi(providerId);
+    const rawGroups = getConfiguredPackyGroupsUi(providerId);
+    const groups = extensions?.routing?.filterSlotPackyGroups
+      ? extensions.routing.filterSlotPackyGroups(stage, rawGroups, prov)
+      : rawGroups;
     const prevSelected =
       tokenGroupOverride !== undefined
         ? String(tokenGroupOverride || '').trim().toLowerCase()

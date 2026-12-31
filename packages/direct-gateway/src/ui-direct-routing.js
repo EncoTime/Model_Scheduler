@@ -23,6 +23,10 @@ export function createDirectRoutingUiMixin(
     esc,
     renderInfoTip,
     isConfigLockedByActiveRun,
+    getConfiguredPackyGroupsUi,
+    isPackyGroupRestrictedUi,
+    isPackyRestrictedGroupUi,
+    isUnifiedPackyProviderUi,
   } = api;
 
   const readKeyGroupsInline = (k) => {
@@ -43,6 +47,13 @@ export function createDirectRoutingUiMixin(
 
   const isBuiltinDirectAllowed = (provider) =>
     Boolean(allowBuiltinInDirect && builtinCli && provider?.cli === builtinCli);
+
+  const isRestrictedDirectPackyGroup = (groupId) => {
+    const g = String(groupId ?? '').trim().toLowerCase();
+    if (!g) return false;
+    if (typeof isPackyGroupRestrictedUi === 'function') return Boolean(isPackyGroupRestrictedUi(g));
+    return g === 'cc' || g === 'codex' || g === 'codex-sale';
+  };
 
   return {
     getCustomSlotStatusBadge(slot, stage, provider, data, helpers) {
@@ -208,8 +219,30 @@ export function createDirectRoutingUiMixin(
         return providers.filter((p) => {
           if (!p || typeof p !== 'object' || p.cli === 'agy') return false;
           if (p.kind === 'subscription' && p.cli !== 'opencode' && !isBuiltinDirectAllowed(p)) return false;
+          const tpl = String(p.templateId || '').trim().toLowerCase();
+          if (tpl === 'packycode-codex' || tpl === 'packycode-claude') return false;
+          if (typeof isPackyRestrictedGroupUi === 'function' && isPackyRestrictedGroupUi(p)) return false;
+          if (
+            typeof isUnifiedPackyProviderUi === 'function' &&
+            isUnifiedPackyProviderUi(p) &&
+            typeof getConfiguredPackyGroupsUi === 'function'
+          ) {
+            const configured = getConfiguredPackyGroupsUi(p.id);
+            if (
+              Array.isArray(configured) &&
+              configured.length > 0 &&
+              !configured.some((g) => !isRestrictedDirectPackyGroup(g))
+            ) {
+              return false;
+            }
+          }
           return true;
         });
+      },
+      filterSlotPackyGroups(stage, groups) {
+        const list = Array.isArray(groups) ? groups : [];
+        if (stage !== 'direct') return list;
+        return list.filter((g) => !isRestrictedDirectPackyGroup(g));
       },
       renderSerialStageBadge(stage, tFn, eFn) {
         return stage === 'direct'

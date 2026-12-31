@@ -18,6 +18,11 @@ import {
 import { createSchedulerServer } from '#agy/index.mjs';
 import { findProviderTemplate, PROVIDER_TEMPLATES } from '#core/provider-templates.mjs';
 import { createDeltaRedactor, redactSecrets } from '#core/redactor.mjs';
+import {
+  buildOpencodeSessionHeaders,
+  resolveGeminiFallbackBaseUrl,
+  runHttpTask,
+} from '#core/runners/http-runner.mjs';
 
 test('OpenCode Zen template is registered as PAYG with all 4 wire protocols', () => {
   assert.ok(PROVIDER_TEMPLATES.length >= 33);
@@ -317,4 +322,71 @@ test('Round 6 catalog security: SSRF/file:// blocked, FQDN dot normalized, OpenR
     parseOpencodeModelsOutput('https://opencode.ai/docs\n/usr/local/bin/opencode\nopencode-go/deepseek-v4'),
     ['opencode-go/deepseek-v4'],
   );
+});
+
+test('http-runner attaches x-opencode-session and User-Agent for OpenCode Go/Zen inference and supports Go Gemini fallback URL', async () => {
+  assert.equal(
+    resolveGeminiFallbackBaseUrl('https://opencode.ai/inference/go/openai/v1'),
+    'https://opencode.ai/inference/go/google',
+  );
+  assert.equal(
+    resolveGeminiFallbackBaseUrl('https://opencode.ai/inference/openai/v1'),
+    'https://opencode.ai/inference/google',
+  );
+  assert.deepEqual(
+    buildOpencodeSessionHeaders({ url: 'https://api.openai.com/v1/chat/completions', prompt: 'hi' }),
+    {},
+  );
+  assert.deepEqual(
+    buildOpencodeSessionHeaders({ url: 'https://opencode.ai/inference/go/v1/usage', prompt: 'hi' }),
+    {},
+  );
+
+  const seenHeaders = [];
+  const fetchImpl = async (_url, init) => {
+    seenHeaders.push({ ...(init?.headers || {}) });
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: 'pong' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  // OpenCode Go inference receives derived x-opencode-session + User-Agent
+  const res1 = await runHttpTask({
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    wireApi: 'chat',
+    apiKey: 'oc_sk_runner_test_111111',
+    model: 'deepseek-v4.1-flash',
+    prompt: 'Explain the bug',
+    fetchImpl,
+  });
+  assert.equal(res1.ok, true, res1.error);
+  assert.match(seenHeaders[0]['x-opencode-session'], /^ses_[0-9a-f]{24}$/u);
+  assert.ok(seenHeaders[0]['User-Agent']);
+
+  // Explicit sessionId is honored on OpenCode Zen
+  const res2 = await runHttpTask({
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    wireApi: 'chat',
+    apiKey: 'oc_sk_runner_test_222222',
+    model: 'deepseek-v4.1-flash',
+    prompt: 'Explain the bug',
+    sessionId: 'ses_explicit_runner_99',
+    fetchImpl,
+  });
+  assert.equal(res2.ok, true, res2.error);
+  assert.equal(seenHeaders[1]['x-opencode-session'], 'ses_explicit_runner_99');
+
+  // Non-OpenCode host does NOT receive x-opencode-session
+  const res3 = await runHttpTask({
+    baseUrl: 'https://other-provider.example.com/v1',
+    wireApi: 'chat',
+    apiKey: 'sk-other-111111',
+    model: 'gpt-x',
+    prompt: 'hi',
+    sessionId: 'ses_should_not_send',
+    fetchImpl,
+  });
+  assert.equal(res3.ok, true, res3.error);
+  assert.equal('x-opencode-session' in seenHeaders[2], false);
 });

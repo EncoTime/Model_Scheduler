@@ -15,7 +15,7 @@ import { OpencodeReleaseChecker } from '#opencode/release-check.mjs';
 import * as opencodeStoreModule from '#opencode/store.mjs';
 import * as opencodeTriggersModule from '#opencode/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.5.2';
+export const PLUGIN_VERSION = '3.5.3';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);
 

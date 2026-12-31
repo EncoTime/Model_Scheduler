@@ -88,7 +88,7 @@ export const AGY_STORE_PROFILE = {
   providerTemplates: PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-backup',
   defaultHostSurface: 'app',
-  defaultPluginVersion: '3.5.2',
+  defaultPluginVersion: '3.5.3',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'model-scheduler-plugin.zip',
   resolveHostDataSurface,

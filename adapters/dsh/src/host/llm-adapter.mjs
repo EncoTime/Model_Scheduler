@@ -417,8 +417,28 @@ export function createModelSchedulerLlmAdapter(
     const now = Date.now();
     const ready = [];
     const cooling = [];
+    const skippedReasons = [];
     for (const candidate of rawChain) {
       const prov = ownProvider(config.providers, candidate.providerId);
+      if (!prov || prov.enabled === false) continue;
+      if (prov.cli !== 'dsh') {
+        const preBaseUrl = getEffectiveBaseUrl(prov);
+        if (preBaseUrl) {
+          const isUnifiedPacky = isUnifiedPackyProvider(prov, preBaseUrl);
+          const effectiveGroup = String(candidate.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
+          if (isUnifiedPacky && !effectiveGroup) {
+            skippedReasons.push(`${candidate.label}: PackyCode token group is required for direct streaming`);
+            continue;
+          }
+          const packyCompliance = getPackyGroupCompliance(prov, preBaseUrl, {
+            tokenGroupOverride: effectiveGroup,
+          });
+          if (packyCompliance.restricted) {
+            skippedReasons.push(`${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+            continue;
+          }
+        }
+      }
       const modelKey = resolveSlotCooldownModelKey(candidate, prov);
       const cdKey = modelKey ? `${candidate.providerId}:${modelKey}` : candidate.providerId;
       const cd = service.store.getProviderCooldown(cdKey, now) || service.store.getProviderCooldown(candidate.providerId, now);
@@ -439,7 +459,7 @@ export function createModelSchedulerLlmAdapter(
     const ordered = [...ready, ...nonExhaustedCooling].slice(0, maxProviderSwitches);
 
     const attemptErrors = [];
-    let lastCode = 'PROVIDER_ERROR';
+    let lastCode = ordered.length === 0 && skippedReasons.length > 0 ? 'INVALID_REQUEST' : 'PROVIDER_ERROR';
     let lastStatus;
     let lastRetryAfterMs;
 
@@ -760,8 +780,9 @@ export function createModelSchedulerLlmAdapter(
       if (providerSucceeded) return;
     }
 
-    const summary = attemptErrors.length > 0
-      ? `All Model Scheduler failover candidates failed: ${attemptErrors.join(' | ')}`
+    const allErrors = [...attemptErrors, ...skippedReasons];
+    const summary = allErrors.length > 0
+      ? `All Model Scheduler failover candidates failed: ${allErrors.join(' | ')}`
       : 'All Model Scheduler failover candidates failed.';
     yield {
       type: 'finish',

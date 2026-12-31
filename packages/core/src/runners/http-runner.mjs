@@ -10,6 +10,8 @@
  * without requiring any local CLI installation.
  */
 
+import { createHash, randomBytes } from 'node:crypto';
+
 import { normalizeBaseUrl } from '../catalog.mjs';
 import { isPackyConsoleUrl } from '../packycode.mjs';
 import { extractNetworkErrorCode, formatNetworkError } from '../net-retry.mjs';
@@ -115,9 +117,9 @@ function stripOpenAiV1Path(rawUrl) {
   }
 }
 
-// OpenCode Zen only exposes native Gemini generateContent under /inference/google; when the OpenAI-compatible
-// endpoint (/inference/openai[/v1]) rejects a Gemini model with HTTP 400, rewrite the base to /inference/google
-// so buildGeminiRequest appends /v1beta/models/<model>:generateContent to the supported path.
+// OpenCode Zen & Go only expose native Gemini generateContent under /inference[/go]/google; when the
+// OpenAI-compatible endpoint (/inference[/go]/openai[/v1]) rejects a Gemini model with HTTP 400, rewrite
+// the base so buildGeminiRequest appends /v1beta/models/<model>:generateContent to the supported path.
 export function resolveGeminiFallbackBaseUrl(baseUrl) {
   const raw = String(baseUrl ?? '').trim();
   const withScheme = raw && !/^https?:\/\//iu.test(raw) ? `https://${raw}` : raw;
@@ -128,14 +130,184 @@ export function resolveGeminiFallbackBaseUrl(baseUrl) {
     return stripOpenAiV1Path(raw);
   }
   const host = parsed.hostname.toLowerCase().replace(/\.$/u, '');
-  if (
-    (host === 'opencode.ai' || host.endsWith('.opencode.ai')) &&
-    /\/inference\/openai(?:\/v1)?\/?$/iu.test(parsed.pathname)
-  ) {
-    parsed.pathname = '/inference/google';
-    return parsed.toString().replace(/\/+$/u, '');
+  if (host === 'opencode.ai' || host.endsWith('.opencode.ai')) {
+    if (/^\/inference\/go\/openai(?:\/v1)?\/?$/iu.test(parsed.pathname)) {
+      parsed.pathname = '/inference/go/google';
+      return parsed.toString().replace(/\/+$/u, '');
+    }
+    if (/^\/inference\/openai(?:\/v1)?\/?$/iu.test(parsed.pathname)) {
+      parsed.pathname = '/inference/google';
+      return parsed.toString().replace(/\/+$/u, '');
+    }
   }
   return stripOpenAiV1Path(withScheme);
+}
+
+const OPENCODE_SESSION_ID_RE = /^[\x21-\x7e]{1,128}$/u;
+const OPENCODE_EXEMPT_PATH_RE = /\/(?:usage|models|embeddings|decisions|systemone)(?:\/|$)/iu;
+
+export function isOpencodeInferenceUrl(rawUrl) {
+  const raw = String(rawUrl ?? '').trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/u, '');
+    if (host !== 'opencode.ai' && !host.endsWith('.opencode.ai')) return false;
+    if (!/^\/(?:inference|zen)(?:\/|$)/iu.test(parsed.pathname)) return false;
+    if (OPENCODE_EXEMPT_PATH_RE.test(parsed.pathname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isOpencodeProvider(provider) {
+  if (!provider || typeof provider !== 'object') return false;
+  const cli = String(provider.cli ?? '').trim().toLowerCase();
+  const id = String(provider.id ?? '').trim().toLowerCase();
+  const tpl = String(provider.templateId ?? '').trim().toLowerCase();
+  return cli === 'opencode' || id === 'opencode' || tpl === 'opencode' || tpl === 'opencode-zen';
+}
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl ?? '')).hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeOpencodeSessionId(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 128) return '';
+  return OPENCODE_SESSION_ID_RE.test(trimmed) ? trimmed : '';
+}
+
+function extractSessionFingerprintText(content) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const item of content) {
+    if (typeof item === 'string') {
+      if (item.trim()) parts.push(item.trim());
+    } else if (item && typeof item === 'object') {
+      if (typeof item.text === 'string' && item.text.trim()) parts.push(item.text.trim());
+      else if (item.type === 'image' || item.type === 'image_url') parts.push('[image]');
+      else if (item.type === 'file' && item.attachment?.name) parts.push(`[file:${item.attachment.name}]`);
+      else if (item.type === 'tool-call' && item.name) parts.push(`[tool:${item.name}]`);
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function readHeaderCaseInsensitive(headers, targetLower) {
+  if (!headers || typeof headers !== 'object') return '';
+  for (const [k, v] of Object.entries(headers)) {
+    if (String(k).toLowerCase() === targetLower) {
+      if (Array.isArray(v)) return typeof v[0] === 'string' ? v[0] : '';
+      return typeof v === 'string' ? v : '';
+    }
+  }
+  return '';
+}
+
+/**
+ * Derive a stable, per-conversation `x-opencode-session` value compliant with OpenCode Go:
+ * 1. Explicit caller/host session ID (when valid printable ASCII <= 128 chars).
+ * 2. Native session fields on `options` (`sessionId`, `conversationId`, `threadId`, `chatId`,
+ *    `promptCacheKey`, `cacheKey`, `metadata.*`, or `headers['x-opencode-session'|'x-session-id'|'session_id']`).
+ * 3. Deterministic conversation fingerprint derived from the first `user` message in `options.messages`
+ *    (stays constant across multi-turn tool-call loops & follow-ups even when dynamic system timestamps change;
+ *    distinct across different conversations).
+ * 4. Single-shot `prompt` fingerprint, or random `ses_<hex>` if all inputs are empty.
+ */
+export function deriveOpencodeSessionId({ explicitSessionId = '', options = null, prompt = '' } = {}) {
+  const direct = sanitizeOpencodeSessionId(explicitSessionId);
+  if (direct) return direct;
+
+  if (options && typeof options === 'object') {
+    const meta = options.metadata && typeof options.metadata === 'object' ? options.metadata : null;
+    const optHeaders = options.headers && typeof options.headers === 'object' ? options.headers : null;
+    const candidates = [
+      options.sessionId,
+      options.conversationId,
+      options.threadId,
+      options.chatId,
+      options.promptCacheKey,
+      options.cacheKey,
+      meta?.sessionId,
+      meta?.session_id,
+      meta?.conversationId,
+      meta?.conversation_id,
+      readHeaderCaseInsensitive(optHeaders, 'x-opencode-session'),
+      readHeaderCaseInsensitive(optHeaders, 'x-session-id'),
+      readHeaderCaseInsensitive(optHeaders, 'session_id'),
+    ];
+    for (const cand of candidates) {
+      const clean = sanitizeOpencodeSessionId(cand);
+      if (clean) return clean;
+    }
+
+    const messages = Array.isArray(options.messages) ? options.messages : [];
+    let anchor = '';
+    for (const msg of messages) {
+      if (!msg || typeof msg !== 'object') continue;
+      if (String(msg.role || '').toLowerCase() === 'user') {
+        const text = extractSessionFingerprintText(msg.content);
+        if (text) {
+          anchor = `u:${text}`;
+          break;
+        }
+      }
+    }
+    if (!anchor) {
+      for (const msg of messages) {
+        if (!msg || typeof msg !== 'object') continue;
+        const text = extractSessionFingerprintText(msg.content);
+        if (text) {
+          anchor = `m:${String(msg.role || '')}:${text}`;
+          break;
+        }
+      }
+    }
+    if (!anchor && typeof options.system === 'string' && options.system.trim()) {
+      anchor = `s:${options.system.trim()}`;
+    }
+    if (anchor) {
+      const digest = createHash('sha256').update(anchor, 'utf8').digest('hex').slice(0, 24);
+      return `ses_${digest}`;
+    }
+  }
+
+  if (typeof prompt === 'string' && prompt.trim()) {
+    const digest = createHash('sha256').update(`p:${prompt.trim()}`, 'utf8').digest('hex').slice(0, 24);
+    return `ses_${digest}`;
+  }
+
+  return `ses_${randomBytes(12).toString('hex')}`;
+}
+
+/**
+ * Return `{ 'x-opencode-session': '<id>' }` when targeting OpenCode Go/Zen inference endpoints
+ * (or a loopback test endpoint bound to an OpenCode provider); returns `{}` for all other hosts.
+ */
+export function buildOpencodeSessionHeaders({
+  url = '',
+  provider = null,
+  sessionId = '',
+  options = null,
+  prompt = '',
+  existingHeaders = null,
+} = {}) {
+  const isTarget = isOpencodeInferenceUrl(url) || (isLoopbackUrl(url) && isOpencodeProvider(provider));
+  if (!isTarget) return {};
+  const existing = sanitizeOpencodeSessionId(readHeaderCaseInsensitive(existingHeaders, 'x-opencode-session'));
+  if (existing) return {};
+  return {
+    'x-opencode-session': deriveOpencodeSessionId({ explicitSessionId: sessionId, options, prompt }),
+  };
 }
 
 const CANCEL_READER_TIMEOUT_MS = 1000;
@@ -613,6 +785,7 @@ export async function runHttpTask({
   apiKey,
   stage = 'plan',
   effort = '',
+  sessionId = '',
   timeoutSec = 300,
   signal,
   secrets = [],
@@ -758,6 +931,23 @@ export async function runHttpTask({
     };
   }
 
+  const applyOpencodeHeaders = (targetUrl, hdrs) => {
+    const ocHeaders = buildOpencodeSessionHeaders({
+      url: targetUrl,
+      sessionId,
+      prompt,
+      existingHeaders: hdrs,
+    });
+    if (Object.keys(ocHeaders).length === 0) return hdrs;
+    const hasUa = Boolean(readHeaderCaseInsensitive(hdrs, 'user-agent'));
+    return {
+      ...(hasUa ? {} : { 'User-Agent': 'model-scheduler/1.0' }),
+      ...hdrs,
+      ...ocHeaders,
+    };
+  };
+  headers = applyOpencodeHeaders(endpoint, headers);
+
   let originalMaxTokens = Object.hasOwn(body, 'max_tokens') ? body.max_tokens : undefined;
   if (wireApi !== 'gemini') {
     const thinking = applyThinkingParams(body, {
@@ -826,7 +1016,7 @@ export async function runHttpTask({
           effort,
         });
         endpoint = geminiReq.endpoint;
-        headers = geminiReq.headers;
+        headers = applyOpencodeHeaders(endpoint, geminiReq.headers);
         body = geminiReq.body;
         originalMaxTokens = Object.hasOwn(body, 'max_tokens') ? body.max_tokens : undefined;
         appliedThinkingParams = geminiReq.appliedThinkingParams;

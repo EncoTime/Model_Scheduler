@@ -13,6 +13,7 @@ import { normalizeBaseUrl } from '#core/catalog.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
 import {
   applyThinkingParams,
+  buildOpencodeSessionHeaders,
   isThinkingParamRejection,
   resolveGeminiFallbackBaseUrl,
   stripThinkingParams,
@@ -30,8 +31,8 @@ const MAX_STREAM_WALL_TIMEOUT_MS = 20 * 60 * 1000;
  * Build DSH attribution headers matching `@deepseek-ai/dsh-llm/attribution`.
  * Preserves `DSH_USER_AGENT_SUFFIX` when valid.
  */
-export function getDefaultGatewayHeaders({ version = '3.5.2' } = {}) {
-  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.5.2').trim()}` };
+export function getDefaultGatewayHeaders({ version = '3.5.3' } = {}) {
+  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.5.3').trim()}` };
 }
 
 export function getDshAttributionHeaders({ version = '0.4.0-rc.1', env = process.env } = {}) {
@@ -296,7 +297,16 @@ function projectChatMessages(options, { preserveReasoningOnToolCalls = false, ho
   return out;
 }
 
-export function buildChatStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
+export function buildChatStreamRequest({
+  baseUrl,
+  apiKey,
+  model,
+  options = {},
+  effort = '',
+  attributionHeaders = getDshAttributionHeaders(),
+  provider = null,
+  sessionId = '',
+}) {
   const normalized = normalizeBaseUrl(baseUrl, 'chat');
   if (!normalized || !parseSafeHttpUrl(normalized)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
@@ -353,6 +363,7 @@ export function buildChatStreamRequest({ baseUrl, apiKey, model, options = {}, e
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
+    ...buildOpencodeSessionHeaders({ url, provider, sessionId, options, existingHeaders: attributionHeaders }),
     ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
   };
   return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
@@ -402,7 +413,16 @@ function projectResponsesInput(options) {
   return { instructions: instructionsParts.join('\n\n'), input };
 }
 
-export function buildResponsesStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
+export function buildResponsesStreamRequest({
+  baseUrl,
+  apiKey,
+  model,
+  options = {},
+  effort = '',
+  attributionHeaders = getDshAttributionHeaders(),
+  provider = null,
+  sessionId = '',
+}) {
   const normalized = normalizeBaseUrl(baseUrl, 'responses');
   if (!normalized || !parseSafeHttpUrl(normalized)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
@@ -446,6 +466,7 @@ export function buildResponsesStreamRequest({ baseUrl, apiKey, model, options = 
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
+    ...buildOpencodeSessionHeaders({ url, provider, sessionId, options, existingHeaders: attributionHeaders }),
     ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
   };
   return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
@@ -543,7 +564,16 @@ function projectAnthropicMessages(options) {
   return { system: systemParts.join('\n\n'), messages, missingSignatureOnTurnToolUse };
 }
 
-export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
+export function buildAnthropicStreamRequest({
+  baseUrl,
+  apiKey,
+  model,
+  options = {},
+  effort = '',
+  attributionHeaders = getDshAttributionHeaders(),
+  provider = null,
+  sessionId = '',
+}) {
   const rawNormalized = normalizeBaseUrl(baseUrl, 'anthropic');
   if (!rawNormalized || !parseSafeHttpUrl(rawNormalized)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
@@ -604,6 +634,7 @@ export function buildAnthropicStreamRequest({ baseUrl, apiKey, model, options = 
     accept: 'text/event-stream',
     'anthropic-version': DEFAULT_ANTHROPIC_VERSION,
     ...attributionHeaders,
+    ...buildOpencodeSessionHeaders({ url, provider, sessionId, options, existingHeaders: attributionHeaders }),
     ...authHeaders,
   };
   return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
@@ -690,7 +721,16 @@ function projectGeminiContents(options) {
   return { systemText: systemParts.join('\n\n'), contents };
 }
 
-export function buildGeminiStreamRequest({ baseUrl, apiKey, model, options = {}, effort = '', attributionHeaders = getDshAttributionHeaders() }) {
+export function buildGeminiStreamRequest({
+  baseUrl,
+  apiKey,
+  model,
+  options = {},
+  effort = '',
+  attributionHeaders = getDshAttributionHeaders(),
+  provider = null,
+  sessionId = '',
+}) {
   const rawNormalized = normalizeBaseUrl(baseUrl, 'gemini');
   if (!rawNormalized || !parseSafeHttpUrl(rawNormalized)) {
     throw createWireStreamError('Base URL is invalid or blocked.', { code: 'INVALID_REQUEST' });
@@ -747,13 +787,15 @@ export function buildGeminiStreamRequest({ baseUrl, apiKey, model, options = {},
       typeof body.max_tokens === 'number' &&
       (originalMaxTokens === undefined || body.max_tokens > originalMaxTokens),
   );
+  const url = parsedUrl.toString();
   const headers = {
     'content-type': 'application/json',
     accept: 'text/event-stream',
     ...attributionHeaders,
+    ...buildOpencodeSessionHeaders({ url, provider, sessionId, options, existingHeaders: attributionHeaders }),
     ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
   };
-  return { url: parsedUrl.toString(), headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
+  return { url, headers, body, appliedThinkingParams, originalMaxTokens, raisedMaxTokens };
 }
 
 // ---- Wire-to-StreamChunk Translators ----
@@ -1358,6 +1400,7 @@ export async function* streamWireProvider({
   model,
   options = {},
   effort = '',
+  sessionId = '',
   signal,
   fetchImpl = fetch,
   attributionHeaders = getDshAttributionHeaders(),
@@ -1367,7 +1410,7 @@ export async function* streamWireProvider({
 }) {
   const effectiveSecrets = apiKey ? [...(Array.isArray(secrets) ? secrets : []), apiKey] : (Array.isArray(secrets) ? secrets : []);
   const wireApi = String(provider?.wireApi || 'chat').trim().toLowerCase();
-  const builderArgs = { baseUrl, apiKey, model, options, effort, attributionHeaders };
+  const builderArgs = { baseUrl, apiKey, model, options, effort, attributionHeaders, provider, sessionId };
   let req;
   if (wireApi === 'responses') req = buildResponsesStreamRequest(builderArgs);
   else if (wireApi === 'anthropic') req = buildAnthropicStreamRequest(builderArgs);
