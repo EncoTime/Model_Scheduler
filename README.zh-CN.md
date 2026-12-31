@@ -69,6 +69,12 @@
 
 4. **故障转移保护与断点接力**
    自定义额度保留底线、限流与异常冷却时长、跨渠道切换上限与单渠道密钥重试次数；哪怕写代码写到一半遇到突发报错，也会把已修改的文件无缝交接给备用模型继续完成。
+5. **Token 消耗统计看板（「统计」页签 · 8 档时间窗口、会话明细与区间清理）**
+   按 **5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 12 小时 / 1 天 / 1 月 / 1 年** 实时查看输入、输出、缓存读取与推理 Token 消耗趋势、服务商与模型占比，以及按会话 ID 分组的逐任务消耗明细（按真实已产生消耗累加，含重试与失败分支）。支持按自定义时间范围预览并清理历史统计数据；在非 Antigravity 平台中支持筛选「全部 / 调度流 / 主对话」来源，在 Antigravity 中出于合规要求仅统计本插件调度的任务并附有清晰提示。
+
+<p align="center">
+  <img src="./docs/images/console-stats-zh.png" alt="Token 统计看板 — 多时间窗口趋势、模型分布与会话明细" width="100%" />
+</p>
 
 ### 一站式可视化控制台
 
@@ -91,7 +97,7 @@ Model Scheduler 同样原生支持 **DeepSeek Harness**，在 DeepSeek Harness �
 </p>
 
 - **双内置入口**：支持从 DeepSeek Harness 左侧导航栏打开全页控制台，也支持在会话右侧栏停靠或浮窗伴随面板，并可在插件详情页一键直达。
-- **独立双开关自由组合（OpenCode / Codex / Pi / Hermes 同样支持）**：**「细节规划与具体实施」**（四步多模型协作流）与 **「接入主对话模型」**（直连故障转移队列，直接在聊天模型选择器中暴露 **Auto Failover** 与已配置的第三方模型）各自独立开关，既可单开其一，也可双开同时使用。
+- **独立双开关自由组合（OpenCode / Codex / Pi / Hermes 同样支持）**：**「细节规划与具体实施」**（四步多模型协作流）与 **「接入主对话模型」**（直连故障转移队列，直接在聊天模型选择器中暴露 **Auto Failover** 与已配置的第三方模型）各自独立开关，既可单开其一，也可双开同时使用；检测到 DeepSeek Harness 原生 **Agent Teams** 会话时自动让位，直连模型层按请求隔离上下文并支持多成员并发调用。
 - **内置账号余额置顶与免重启热更**：顶部直接展示已登录的 DeepSeek Harness 账号与 CNY/USD 钱包余额（无账号时自动回退全局 DeepSeek API Key）；内置 SHA-256 校验更新，同时提供可复制的 `dsh plugin` 回退命令。
 - **多端配置互通**：一次配置，在 DeepSeek Harness 桌面端、Web 端与无头 CLI 之间无缝共享。
 
@@ -170,10 +176,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.5.3.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.6.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.5.3.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.6.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -193,7 +199,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.5.3.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.6.0.tgz
 ```
 
 ### OpenCode
@@ -230,7 +236,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.5.3.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.6.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ### Pi Coding Agent
 
@@ -256,7 +262,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.5.3.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.6.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
 
 ### Hermes Agent
 
@@ -278,7 +284,7 @@ Windows（PowerShell）：
 
 **方式二：手动下载预构建包**
 
-1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.5.3.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
+1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.6.0.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
 2. 执行 `hermes plugins enable model-scheduler` 启用插件。
 3. 安装后在 Hermes 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式；后续更新请运行 `hermes plugins update model-scheduler`（或重新执行上方安装命令）。
 

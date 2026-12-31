@@ -368,5 +368,9 @@ export function createDirectRoutingUiMixin(
           : '';
       },
     },
+
+    stats: {
+      supportsSourceFilter: true,
+    },
   };
 }

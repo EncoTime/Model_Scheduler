@@ -39,6 +39,13 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'direct-gateway-endpoint', pattern: /app_direct_gateway_/u },
   { id: 'direct-llm-stream', pattern: /llm-stream/u },
   { id: 'direct-llm-adapter', pattern: /llm-adapter/u },
+  // Direct main-chat token recording & AGY main-chat transcript/DB probing bans
+  { id: 'direct-chat-stats-recorder', pattern: /\brecordChatTokenUsage\b|\bbuildChatTokenEvent\b/u },
+  { id: 'agy-ui-source-filter-enabled', pattern: /\bsupportsSourceFilter\s*:\s*(?:true|!0)\b/u },
+  { id: 'agy-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'agy-vscode-db-scrape', pattern: /\bstate\.vscdb\b|globalStorage[\\/]/u },
+  { id: 'agy-conversations-api-scrape', pattern: /\/api\/conversations\b|conversations[\\/]index\.json/u },
   { id: 'codex-config-sync', pattern: /codex-config-sync|\bsyncCodexHostConfig\b|\brestoreCodexHostConfig\b/u },
   { id: 'hermes-config-sync', pattern: /hermes-config-sync|\bsyncHermesHostConfig\b|\brestoreHermesHostConfig\b/u },
   { id: 'dsh-package-name', pattern: /dsh-model-scheduler/u },
@@ -119,6 +126,30 @@ export async function verifyAgyBoundary({
       if (m) {
         violations.push(`${rel}: matched forbidden rule "${rule.id}" (${m[0]})`);
       }
+    }
+  }
+
+  // Verify packaged AGY server enforces workflow-only token stats and app-only visibility
+  const serverPath = join(distPluginDir, 'server', 'index.mjs');
+  if (existsSync(serverPath)) {
+    const serverSrc = await readFile(serverPath, 'utf8');
+    if (!/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,650}source\s*:\s*["']workflow["']/u.test(serverSrc)) {
+      violations.push('server/index.mjs: app_get_token_stats must enforce source: "workflow" on AGY');
+    }
+    for (const toolName of ['app_get_token_stats', 'app_clear_token_stats']) {
+      const metaRe = new RegExp(`registerTool\\(\\s*["']${toolName}["'][\\s\\S]{0,500}_meta\\s*:`, 'u');
+      if (!metaRe.test(serverSrc)) {
+        violations.push(`server/index.mjs: ${toolName} must declare app-only _meta visibility`);
+      }
+    }
+  }
+
+  // Verify packaged AGY UI carries the mandatory compliance notice explaining why native main-chat usage is excluded
+  const uiPath = join(distPluginDir, 'ui', 'app.html');
+  if (existsSync(uiPath)) {
+    const uiHtml = await readFile(uiPath, 'utf8');
+    if (!uiHtml.includes('statsAgyComplianceTip')) {
+      violations.push('ui/app.html: missing AGY stats compliance notice key (statsAgyComplianceTip)');
     }
   }
 

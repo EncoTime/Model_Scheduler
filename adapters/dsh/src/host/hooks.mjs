@@ -104,6 +104,7 @@ export function createHookController(ctx, service) {
   function onPreStep(payload) {
     if (isHooksDisabled()) return;
     if (service.store.config?.routing?.workflowEnabled === false) return;
+    if (service.shouldYieldToAgentTeam?.(payload?.agent)) return;
     const key = getSessionKey(payload?.agent);
     if (!key) return;
     const text = extractTextFromMessages(payload?.messages);
@@ -122,6 +123,7 @@ export function createHookController(ctx, service) {
   function evaluatePreExecute(exec) {
     if (isHooksDisabled()) return { kind: 'allow' };
     if (service.store.config?.routing?.workflowEnabled === false) return { kind: 'allow' };
+    if (service.shouldYieldToAgentTeam?.(exec?.agent)) return { kind: 'allow' };
     const toolName = String(exec?.name || '');
     const key = getSessionKey(exec?.agent);
     const state = key ? turnStates.get(key) : null;

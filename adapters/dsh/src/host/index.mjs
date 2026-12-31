@@ -25,6 +25,7 @@ export async function apply(ctx, config = {}) {
     getPluginManager: () => ctx?.get?.('pluginManager') || null,
     getHmr: () => ctx?.get?.('hmr') || null,
     getLlm: () => ctx?.get?.('llm') || null,
+    getAgentTeams: () => ctx?.get?.('agentTeams') || ctx?.agentTeams || null,
   });
 
   await service.init();

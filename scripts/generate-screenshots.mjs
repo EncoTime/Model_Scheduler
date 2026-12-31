@@ -12,6 +12,11 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  appendTokenUsageEvent,
+  createEmptyTokenStats,
+  queryTokenStats,
+} from '../packages/core/src/token-stats.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(rootDir, 'docs', 'images');
@@ -174,6 +179,56 @@ function buildScenarioPresetsMock(lang) {
       },
     },
   ];
+}
+
+function buildTokenStatsMock(lang) {
+  const isZh = lang === 'zh';
+  const nowMs = Date.now();
+  const store = createEmptyTokenStats();
+  const hour = 60 * 60 * 1000;
+  const min = 60 * 1000;
+
+  const sampleEvents = [
+    // Previous 24h baseline (so delta badge renders realistically)
+    { ts: nowMs - 30 * hour, cid: 'conv-prev-01', title: isZh ? '重构路由队列校验' : 'Refactor routing queue checks', stage: 'plan', mode: 'ensemble', pid: 'agy', model: 'gemini-4-carbon', in: 22400, out: 6200, cr: 8400, rt: 1800, dur: 11200, att: 1 },
+    { ts: nowMs - 29 * hour, cid: 'conv-prev-01', title: isZh ? '重构路由队列校验' : 'Refactor routing queue checks', stage: 'implement', mode: 'serial', pid: 'openai', model: 'gpt-5.4', in: 38600, out: 14800, cr: 14200, rt: 0, dur: 24800, att: 1 },
+    { ts: nowMs - 26 * hour, cid: 'conv-prev-02', title: isZh ? '修复配置导入边界测试' : 'Fix backup import boundary tests', stage: 'implement', mode: 'serial', pid: 'deepseek', model: 'deepseek-chat', in: 19200, out: 7100, cr: 5200, rt: 0, dur: 14500, att: 2 },
+    // Current 24h window — realistic distribution across hours & sessions
+    { ts: nowMs - 19 * hour, cid: 'conv-8f31a2', title: isZh ? '实现 Token 统计页签与数学聚合引擎' : 'Build Token Stats tab & aggregation engine', stage: 'plan', mode: 'ensemble', pid: 'agy', model: 'gemini-4-carbon', in: 28400, out: 7900, cr: 11200, rt: 2400, dur: 13800, att: 1 },
+    { ts: nowMs - 18 * hour - 40 * min, cid: 'conv-8f31a2', title: isZh ? '实现 Token 统计页签与数学聚合引擎' : 'Build Token Stats tab & aggregation engine', stage: 'implement', mode: 'serial', pid: 'openai', model: 'gpt-5.4', in: 54200, out: 19600, cr: 21500, rt: 0, dur: 31400, att: 1 },
+    { ts: nowMs - 14 * hour, cid: 'conv-4b92c7', title: isZh ? '排查流式响应断连与重试冷却' : 'Diagnose streaming disconnect & retry cooldown', stage: 'plan', mode: 'race', pid: 'deepseek', model: 'deepseek-reasoner', in: 18600, out: 6400, cr: 6800, rt: 3900, dur: 15200, att: 1 },
+    { ts: nowMs - 13 * hour - 25 * min, cid: 'conv-4b92c7', title: isZh ? '排查流式响应断连与重试冷却' : 'Diagnose streaming disconnect & retry cooldown', stage: 'implement', mode: 'serial', pid: 'opencode', model: 'glm-5', in: 31800, out: 11400, cr: 9600, rt: 0, dur: 22100, att: 2 },
+    { ts: nowMs - 9 * hour, cid: 'conv-7d10e5', title: isZh ? '优化多语言字典与辅助无障碍属性' : 'Polish i18n dictionaries & a11y attributes', stage: 'plan', mode: 'serial', pid: 'openai', model: 'gpt-5.4', in: 15400, out: 4800, cr: 4200, rt: 0, dur: 9400, att: 1 },
+    { ts: nowMs - 8 * hour - 20 * min, cid: 'conv-7d10e5', title: isZh ? '优化多语言字典与辅助无障碍属性' : 'Polish i18n dictionaries & a11y attributes', stage: 'implement', mode: 'parallel', pid: 'deepseek', model: 'deepseek-chat', in: 27900, out: 10800, cr: 8100, rt: 0, dur: 18600, att: 1 },
+    { ts: nowMs - 4 * hour - 15 * min, cid: 'conv-8f31a2', title: isZh ? '补充六端合规红线静态与沙盒测试' : 'Add 6-platform compliance boundary & sandbox tests', stage: 'plan', mode: 'ensemble', pid: 'agy', model: 'gemini-4-carbon', in: 24100, out: 6800, cr: 9400, rt: 2100, dur: 12100, att: 1 },
+    { ts: nowMs - 3 * hour - 30 * min, cid: 'conv-8f31a2', title: isZh ? '补充六端合规红线静态与沙盒测试' : 'Add 6-platform compliance boundary & sandbox tests', stage: 'implement', mode: 'serial', pid: 'openai', model: 'gpt-5.4', in: 46800, out: 17200, cr: 18900, rt: 0, dur: 27600, att: 2 },
+    { ts: nowMs - 1 * hour - 10 * min, cid: 'conv-8f31a2', title: isZh ? '验证多分辨率时间桶与区间清理预览' : 'Verify multi-resolution buckets & range cleanup preview', stage: 'implement', mode: 'serial', pid: 'deepseek', model: 'deepseek-reasoner', in: 21500, out: 8900, cr: 7200, rt: 4200, dur: 16400, att: 1 },
+    { ts: nowMs - 18 * min, cid: 'conv-2e64b9', title: isZh ? '更新双语指引与自动化截图' : 'Update bilingual guide & automated screenshots', stage: 'plan', mode: 'serial', pid: 'opencode', model: 'glm-5', in: 12800, out: 3900, cr: 3100, rt: 0, dur: 8200, att: 1 },
+  ];
+
+  sampleEvents.forEach((item, idx) => {
+    appendTokenUsageEvent(store, {
+      id: `evt-demo-${idx + 1}`,
+      ts: item.ts,
+      cid: item.cid,
+      title: item.title,
+      src: 'workflow',
+      stage: item.stage,
+      mode: item.mode,
+      pid: item.pid,
+      model: item.model,
+      st: 'succeeded',
+      dur: item.dur,
+      in: item.in,
+      out: item.out,
+      cr: item.cr,
+      rt: item.rt,
+      att: item.att,
+      hu: true,
+    });
+  });
+
+  return queryTokenStats(store, { range: '1d', source: 'workflow', sortBy: 'tokens', nowMs });
 }
 
 function buildMockPayload(lang, version) {
@@ -673,6 +728,7 @@ function buildMockPayload(lang, version) {
         },
       ],
     },
+    tokenStats: buildTokenStatsMock(lang),
   };
 }
 
@@ -798,6 +854,8 @@ function buildHostMockScript(mocksJson) {
       else if (name === 'app_refresh_opencode_quota') data = { opencodeQuota: mock.state.opencodeQuota };
       else if (name === 'app_refresh_provider_quotas') data = { providerQuotas: mock.state.providerQuotas };
       else if (name === 'app_get_runs') data = { activeRun: null, activeRuns: [], runs: mock.state.runs || [], cooldowns: {} };
+      else if (name === 'app_get_token_stats') data = mock.tokenStats;
+      else if (name === 'app_clear_token_stats') data = { ok: true, mode: 'last', preset: '1h', deletedEvents: 1, deletedBuckets: 1, remainingEvents: 12 };
       else if (name === 'app_cli_detect') data = { clis: mock.state.clis };
       else if (name === 'app_get_packy_catalog') data = mock.state.packyCatalog;
       else if (name === 'app_get_quotas') data = { agyQuota: mock.state.agyQuota, opencodeQuota: mock.state.opencodeQuota, colabQuota: mock.state.colabQuota, providerQuotas: mock.state.providerQuotas };
@@ -936,6 +994,11 @@ async function applyViewSetup(cdp, view, lang) {
       document.querySelector('[data-tab="triggers"]')?.click();
     })()`);
     await wait(350);
+  } else if (view === 'stats' || view === 'stats-annotated') {
+    await runExpr(`(() => {
+      document.querySelector('[data-tab="stats"]')?.click();
+    })()`);
+    await wait(450);
   } else if (view === 'runs') {
     await runExpr(`(() => {
       document.querySelector('[data-tab="runs"]')?.click();
@@ -1170,6 +1233,12 @@ function buildAnnotationSpecs() {
       { num: 2, selector: '[data-id="toggle-yield-orchestrator"]', side: 'left', dist: 34 },
       { num: 3, selector: '[data-id="btn-add-trigger"]', side: 'top', dist: 28 },
     ],
+    stats: [
+      { num: 1, selector: '.stats-range-group', side: 'top', dist: 24, dx: -20 },
+      { num: 2, selector: '[data-id="btn-stats-clear-toggle"]', side: 'left', dist: 30 },
+      { num: 3, selector: '.stats-chart-card', side: 'top', dist: 24, dx: 60 },
+      { num: 4, selector: '.stats-sessions-card', side: 'top', dist: 24, dx: -160 },
+    ],
     runs: [
       { num: 1, selector: '.runs-task-list', side: 'right', dist: 30 },
       { num: 2, selector: '.trace-chain', side: 'right', dist: 30 },
@@ -1235,6 +1304,8 @@ async function main() {
       ['console-scenario-presets-zh.png', 'scenario-presets', 'zh', null],
       ['console-providers-en.png', 'providers', 'en', null],
       ['console-providers-zh.png', 'providers', 'zh', null],
+      ['console-stats-en.png', 'stats', 'en', null],
+      ['console-stats-zh.png', 'stats', 'zh', null],
       ['console-colab-en.png', 'colab', 'en', null],
       ['console-colab-zh.png', 'colab', 'zh', null],
       ['console-colab-presets-en.png', 'colab-presets', 'en', null],
@@ -1258,6 +1329,8 @@ async function main() {
       ['guide-colab-presets-zh.png', 'colab-presets', 'zh', ann.colabPresets],
       ['guide-triggers-en.png', 'triggers', 'en', ann.triggers],
       ['guide-triggers-zh.png', 'triggers', 'zh', ann.triggers],
+      ['guide-stats-en.png', 'stats-annotated', 'en', ann.stats],
+      ['guide-stats-zh.png', 'stats-annotated', 'zh', ann.stats],
       ['guide-runs-backup-en.png', 'runs', 'en', ann.runs],
       ['guide-runs-backup-zh.png', 'runs', 'zh', ann.runs],
     ];
@@ -1413,6 +1486,8 @@ async function main() {
             else if (ep === 'app_refresh_colab_quota') val = { colabQuota: mock.state.colabQuota };
             else if (ep === 'app_refresh_provider_quotas') val = { providerQuotas: mock.state.providerQuotas };
             else if (ep === 'app_get_runs') val = { activeRun: null, activeRuns: [], runs: mock.state.runs || [], cooldowns: {} };
+            else if (ep === 'app_get_token_stats') val = mock.tokenStats;
+            else if (ep === 'app_clear_token_stats') val = { ok: true, mode: 'last', preset: '1h', deletedEvents: 1, deletedBuckets: 1, remainingEvents: 12 };
             else if (ep === 'app_cli_detect') val = { clis: mock.state.clis };
             return { ok: true, value: val };
           },

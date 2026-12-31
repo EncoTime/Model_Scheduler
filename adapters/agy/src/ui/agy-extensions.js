@@ -118,6 +118,14 @@ export function createAgyExtensions(api) {
       },
     },
 
+    stats: {
+      renderComplianceNotice() {
+        return `<div class="notice stats-compliance-tip" role="note">
+          <span>${esc(tr('statsAgyComplianceTip'))}</span>
+        </div>`;
+      },
+    },
+
     runs: {
       getRepoSlug(data) {
         return data?.updaterStatus?.effectiveRepo || 'EncoTime/Model_Scheduler';

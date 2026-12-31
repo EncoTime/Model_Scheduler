@@ -44,46 +44,63 @@ export function buildColabPresetsPromptText(
 
 export function registerSchedulerPromptSections(ctx, service) {
   ctx.inject(['systemPrompt'], (spCtx) => {
-    spCtx.systemPrompt.section({
-      name: 'model-scheduler:workflow',
-      order: 320,
-      interpolate: false,
-      text: () => buildWorkflowPromptText(service.store.config),
-      replacement: 'The Model Scheduler workflow policy has changed.',
-      retirement: 'The Model Scheduler workflow policy no longer applies.',
-    });
+    const workflowWhen = ({ agent } = {}) =>
+      service.store.config?.routing?.workflowEnabled !== false && !service.shouldYieldToAgentTeam?.(agent);
 
-    spCtx.systemPrompt.section({
-      name: 'model-scheduler:scenario-presets',
-      order: 321,
-      interpolate: false,
-      text: () =>
-        service.store.config?.routing?.workflowEnabled === false
-          ? ''
-          : buildScenarioPresetsIndexBlock(service.store.config, {
-              scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
-              summaryToolName: 'get_routing_summary',
-              planToolName: 'run_detail_plan',
-              implToolName: 'run_code_implement',
-            }),
-      replacement: 'The Model Scheduler scenario presets index has changed.',
-      retirement: 'No Model Scheduler scenario presets are currently active.',
-    });
+    spCtx.systemPrompt.section(
+      {
+        name: 'model-scheduler:workflow',
+        order: 320,
+        interpolate: false,
+        text: (secCtx) =>
+          secCtx?.agent && service.shouldYieldToAgentTeam?.(secCtx.agent)
+            ? ''
+            : buildWorkflowPromptText(service.store.config),
+        replacement: 'The Model Scheduler workflow policy has changed.',
+        retirement: 'The Model Scheduler workflow policy no longer applies.',
+      },
+      { when: workflowWhen },
+    );
 
-    spCtx.systemPrompt.section({
-      name: 'model-scheduler:stage1-prompt',
-      order: 322,
-      interpolate: false,
-      text: () =>
-        service.store.config?.routing?.workflowEnabled === false
-          ? ''
-          : buildStage1PromptBlock(service.store.config, {
-              scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
-              planToolName: 'run_detail_plan',
-            }),
-      replacement: 'The Model Scheduler Stage 1 main agent requirements have changed.',
-      retirement: 'The Model Scheduler Stage 1 main agent requirements no longer apply.',
-    });
+    spCtx.systemPrompt.section(
+      {
+        name: 'model-scheduler:scenario-presets',
+        order: 321,
+        interpolate: false,
+        text: (secCtx) =>
+          service.store.config?.routing?.workflowEnabled === false ||
+          (secCtx?.agent && service.shouldYieldToAgentTeam?.(secCtx.agent))
+            ? ''
+            : buildScenarioPresetsIndexBlock(service.store.config, {
+                scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
+                summaryToolName: 'get_routing_summary',
+                planToolName: 'run_detail_plan',
+                implToolName: 'run_code_implement',
+              }),
+        replacement: 'The Model Scheduler scenario presets index has changed.',
+        retirement: 'No Model Scheduler scenario presets are currently active.',
+      },
+      { when: workflowWhen },
+    );
+
+    spCtx.systemPrompt.section(
+      {
+        name: 'model-scheduler:stage1-prompt',
+        order: 322,
+        interpolate: false,
+        text: (secCtx) =>
+          service.store.config?.routing?.workflowEnabled === false ||
+          (secCtx?.agent && service.shouldYieldToAgentTeam?.(secCtx.agent))
+            ? ''
+            : buildStage1PromptBlock(service.store.config, {
+                scope: service.store.config?.triggerMode === 'global' ? 'workflow' : 'keywords',
+                planToolName: 'run_detail_plan',
+              }),
+        replacement: 'The Model Scheduler Stage 1 main agent requirements have changed.',
+        retirement: 'The Model Scheduler Stage 1 main agent requirements no longer apply.',
+      },
+      { when: workflowWhen },
+    );
 
     spCtx.systemPrompt.section({
       name: 'model-scheduler:colab-presets',

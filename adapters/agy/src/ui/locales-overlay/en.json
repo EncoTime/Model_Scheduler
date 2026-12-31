@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "Enabled: pauses Model Scheduler while using Antigravity's Orchestrator mode, and resumes automatically when you switch back to another model.",
   "triggerYieldOrchGlobalOff": "Disabled: Model Scheduler continues taking over coding and analysis tasks even while using Antigravity's Orchestrator mode.",
   "toastOrchestratorYieldSaved": "Orchestrator auto-yield setting saved",
-  "errCustomOpencodeDisallowed": "Custom providers cannot bind the official OpenCode subscription CLI"
+  "errCustomOpencodeDisallowed": "Custom providers cannot bind the official OpenCode subscription CLI",
+  "statsAgyComplianceTip": "Compliance note: In accordance with Antigravity platform guidelines, this view counts only tasks executed through Model Scheduler and does not collect Antigravity native main-chat token usage."
 }

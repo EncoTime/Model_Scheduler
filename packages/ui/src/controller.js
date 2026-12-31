@@ -23,6 +23,7 @@ import { createBackupTab } from './tabs/backup.js';
 import { createRunsTab } from './tabs/runs.js';
 import { createLanguageTab } from './tabs/language.js';
 import { createTriggersTab } from './tabs/triggers.js';
+import { createStatsTab } from './tabs/stats.js';
 
 export function mountConsole(rootEl, options = {}) {
   if (!rootEl) {
@@ -100,6 +101,7 @@ export function mountConsole(rootEl, options = {}) {
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-clis")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="clis">CLI 环境</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-colab")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="colab" hidden>Colab</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-triggers")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="triggers">触发词</button>
+        <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-stats")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="stats">统计</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-backup")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="backup">配置备份</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-runs")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="runs">追踪与诊断</button>
         <button type="button" class="tab-btn" role="tab" ${idAttrs("tab-language")} aria-controls="${domId("panel-root")}" aria-selected="false" tabindex="-1" data-tab="language">语言/Language</button>
@@ -660,6 +662,7 @@ function syncStaticChrome({ force = false } = {}) {
     clis: tr('tabClis'),
     colab: tr('tabColab'),
     triggers: tr('tabTriggers'),
+    stats: tr('tabStats'),
     backup: tr('tabBackup'),
     runs: tr('tabRuns'),
     language: tr('tabLanguage'),
@@ -2603,6 +2606,9 @@ function setTab(tabName, { focusTab = false } = {}) {
   } else {
     render();
   }
+  if (tabName === 'stats') {
+    void statsTab.fetchTokenStats({ silent: true });
+  }
   if (tabName === 'colab' && uiState.data?.config?.colabMonitor?.enabled) {
     if (!uiState.colabDriveStatus?.ok && uiState.colabSubTab === 'files') {
       armColabDriveAuthWatch();
@@ -3801,6 +3807,7 @@ const backupTab = createBackupTab(tabCtx);
 const runsTab = createRunsTab(tabCtx);
 const languageTab = createLanguageTab(tabCtx);
 const triggersTab = createTriggersTab(tabCtx);
+const statsTab = createStatsTab(tabCtx);
 
 let cachedOverlayScrollbars = null;
 let vscrollCleanup = null;
@@ -4197,6 +4204,7 @@ function render({ preserveView = false } = {}) {
   else if (uiState.tab === 'clis') panelRoot.innerHTML = clisTab.renderClisTab();
   else if (uiState.tab === 'colab') panelRoot.innerHTML = colabTab.renderColabTab();
   else if (uiState.tab === 'triggers') panelRoot.innerHTML = triggersTab.renderTriggersTab();
+  else if (uiState.tab === 'stats') panelRoot.innerHTML = statsTab.renderStatsTab();
   else if (uiState.tab === 'backup') panelRoot.innerHTML = backupTab.renderBackupTab();
   else if (uiState.tab === 'runs') panelRoot.innerHTML = runsTab.renderRunsTab();
   else if (uiState.tab === 'language') panelRoot.innerHTML = languageTab.renderLanguageTab();
@@ -4812,6 +4820,7 @@ function bindPanelEvents() {
   keysTab.bindKeysTabEvents();
   clisTab.bindClisTabEvents();
   triggersTab.bindTriggersTabEvents();
+  statsTab.bindStatsTabEvents();
   runsTab.bindRunsTabEvents();
 }
 
@@ -5005,6 +5014,9 @@ topRefreshBtn?.addEventListener('click', async () => {
         }
       : fresh;
     syncLangFromConfig(uiState.data?.config);
+    if (uiState.tab === 'stats') {
+      void statsTab.fetchTokenStats({ silent: true });
+    }
     // Sync UI immediately after app_get_state so DOM never desyncs during slow quota refreshes
     if (!uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
       render({ preserveView: true });
@@ -5266,6 +5278,9 @@ async function boot() {
         }
       }
       render();
+      if (uiState.tab === "stats") {
+        void statsTab.fetchTokenStats();
+      }
       if (!hostBridge.initialColabOverview) {
         triggerBackgroundQuotaSync();
       }

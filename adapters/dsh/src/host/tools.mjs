@@ -138,6 +138,14 @@ export function createModelSchedulerTools(service) {
       timeoutMs: 180_000,
       isConcurrencySafe: () => true,
       async execute(args, exec) {
+        if (service.shouldYieldToAgentTeam?.(exec?.agent)) {
+          return {
+            ok: false,
+            status: 'yielded',
+            stage: 'plan',
+            text: 'Model Scheduler workflow automatically yielded because DeepSeek Harness Agent Teams is enabled for this session. Proceed natively with Agent Teams (turn off Agent Teams in the composer to use the Model Scheduler workflow).',
+          };
+        }
         const sessionId = args?.sessionId || exec?.agent?.session?.id || '';
         const res = await service.runStageTool({
           stage: 'plan',
@@ -178,6 +186,14 @@ export function createModelSchedulerTools(service) {
       timeoutMs: 180_000,
       isConcurrencySafe: (args) => Array.isArray(args?.targetFiles) && args.targetFiles.length > 0,
       async execute(args, exec) {
+        if (service.shouldYieldToAgentTeam?.(exec?.agent)) {
+          return {
+            ok: false,
+            status: 'yielded',
+            stage: 'implement',
+            text: 'Model Scheduler workflow automatically yielded because DeepSeek Harness Agent Teams is enabled for this session. Proceed natively with Agent Teams (turn off Agent Teams in the composer to use the Model Scheduler workflow).',
+          };
+        }
         const sessionId = args?.sessionId || exec?.agent?.session?.id || '';
         const res = await service.runStageTool({
           stage: 'implement',
@@ -237,11 +253,13 @@ export function registerSchedulerTools(ctx, service) {
       }
     };
 
+    const workflowWhen = ({ agent } = {}) => !service.shouldYieldToAgentTeam?.(agent);
+
     const syncWorkflowTools = () => {
       const enabled = service.store.config?.routing?.workflowEnabled !== false;
       if (enabled && workflowDisposers.length === 0) {
         for (const def of workflow) {
-          const d = toolCtx.tools.register(def);
+          const d = toolCtx.tools.register(def, { when: workflowWhen });
           workflowDisposers.push(typeof d === 'function' ? d : () => {});
         }
       } else if (!enabled && workflowDisposers.length > 0) {

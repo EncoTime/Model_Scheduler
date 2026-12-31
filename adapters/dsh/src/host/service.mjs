@@ -21,7 +21,7 @@ import { ReleaseChecker } from '#dsh/release-check.mjs';
 import * as dshStoreModule from '#dsh/store.mjs';
 import * as dshTriggersModule from '#dsh/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.5.3';
+export const PLUGIN_VERSION = '3.6.0';
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set([
@@ -40,6 +40,7 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
     getPluginManager = null,
     getHmr = null,
     getLlm = null,
+    getAgentTeams = null,
   } = {}) {
     super({
       dataDir,
@@ -60,7 +61,23 @@ export class ModelSchedulerService extends ModelSchedulerHostService {
     this._getPluginManager = typeof getPluginManager === 'function' ? getPluginManager : null;
     this._getHmr = typeof getHmr === 'function' ? getHmr : null;
     this._getLlm = typeof getLlm === 'function' ? getLlm : null;
+    this._getAgentTeams = typeof getAgentTeams === 'function' ? getAgentTeams : null;
     this.dshQuotaCache = null;
+  }
+
+  isAgentTeamsEnabledForAgent(agent) {
+    if (!agent) return false;
+    const agentTeams = this._getAgentTeams?.() || null;
+    if (!agentTeams || typeof agentTeams.isEnabled !== 'function') return false;
+    try {
+      return Boolean(agentTeams.isEnabled(agent));
+    } catch {
+      return false;
+    }
+  }
+
+  shouldYieldToAgentTeam(agent) {
+    return this.isAgentTeamsEnabledForAgent(agent);
   }
 
   _initAdapterCaches() {

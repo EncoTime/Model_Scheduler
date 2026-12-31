@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "Включено: приостанавливает Model Scheduler в режиме Orchestrator Antigravity и автоматически возобновляет работу при переключении на другую модель.",
   "triggerYieldOrchGlobalOff": "Выключено: Model Scheduler продолжает автоматически брать на себя задачи программирования и анализа даже в режиме Orchestrator Antigravity.",
   "toastOrchestratorYieldSaved": "Настройка автоуступки Orchestrator сохранена",
-  "errCustomOpencodeDisallowed": "Пользовательские каналы не могут использовать официальный подписочный CLI OpenCode"
+  "errCustomOpencodeDisallowed": "Пользовательские каналы не могут использовать официальный подписочный CLI OpenCode",
+  "statsAgyComplianceTip": "Примечание о соответствии: согласно правилам платформы Antigravity, здесь учитывается только расход токенов задач, выполненных через Model Scheduler, без статистики встроенного основного чата Antigravity."
 }

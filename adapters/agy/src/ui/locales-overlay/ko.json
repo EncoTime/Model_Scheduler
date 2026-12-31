@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "켜짐: Antigravity의 Orchestrator 모드를 사용할 때는 Model Scheduler를 일시 중지하고, 다른 모델로 전환하면 자동 복귀합니다.",
   "triggerYieldOrchGlobalOff": "꺼짐: Antigravity의 Orchestrator 모드에서도 코딩과 분석 작업은 계속 Model Scheduler가 자동으로 처리합니다.",
   "toastOrchestratorYieldSaved": "Orchestrator 자동 양보 설정이 저장되었습니다",
-  "errCustomOpencodeDisallowed": "사용자 지정 종량제 채널은 공식 OpenCode 구독 CLI를 연결할 수 없습니다"
+  "errCustomOpencodeDisallowed": "사용자 지정 종량제 채널은 공식 OpenCode 구독 CLI를 연결할 수 없습니다",
+  "statsAgyComplianceTip": "컴플라이언스 안내: Antigravity 플랫폼 정책에 따라 여기에서는 Model Scheduler를 통해 실행된 작업의 사용량만 집계하며, Antigravity 기본 메인 채팅의 토큰 통계는 제공하지 않습니다."
 }

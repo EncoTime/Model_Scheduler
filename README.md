@@ -69,6 +69,12 @@ Start in the dedicated **Quotas** and **Routing** tabs to monitor balances and o
 
 4. **Failover Protection & Seamless Handoff**
    Tune quota reserve thresholds, rate-limit and timeout cooldowns, max provider switches, and per-provider key retries. Even if a provider fails mid-edit, in-progress changes hand off cleanly to the next backup model.
+5. **Token Usage Statistics (`Stats` Tab — 8 Time Windows, Session Drill-Down & Range Cleanup)**
+   Track input, output, cache-read, and reasoning token usage across **5m / 15m / 1h / 6h / 12h / 1d / 1M / 1Y** windows with stacked trend charts, provider/model breakdowns, and per-session (`conversationId`) task drill-downs (counting all actual tokens consumed, including retries and failed attempts). Preview and clear local stats by preset or custom date range anytime; non-Antigravity platforms support filtering by **All / Workflow / Chat**, while Antigravity strictly tracks plugin-routed workflow tasks with a clear compliance notice.
+
+<p align="center">
+  <img src="./docs/images/console-stats-en.png" alt="Token Usage Statistics — Multi-Window Trends, Model Breakdown & Session Drill-Down" width="100%" />
+</p>
 
 ### All-in-One Visual Console
 
@@ -92,7 +98,7 @@ Model Scheduler also provides a native plugin for **DeepSeek Harness**, bringing
 </p>
 
 - **Two Native Entry Points**: Open the full-page console from the DeepSeek Harness left sidebar, or keep a companion panel docked/floating in the session right sidebar—plus a quick launch button on the plugin details page.
-- **Independent Dual Switches (Also on OpenCode, Codex, Pi & Hermes)**: Toggle **Detail Planning & Implementation** (4-step multi-model workflow) and **Connect to Main Chat Model** (direct failover queue exposing **Auto Failover** and your configured third-party models directly in the chat model picker) independently—use either one alone, or turn both on together.
+- **Independent Dual Switches (Also on OpenCode, Codex, Pi & Hermes)**: Toggle **Detail Planning & Implementation** (4-step multi-model workflow) and **Connect to Main Chat Model** (direct failover queue exposing **Auto Failover** and your configured third-party models directly in the chat model picker) independently—use either one alone, or turn both on together. Automatically yields when a DeepSeek Harness native **Agent Teams** session is active, while keeping direct model calls concurrency-safe across teammates.
 - **Built-In Account Balance & Seamless Sync**: Displays your signed-in DeepSeek Harness account and CNY/USD wallet balances at the top (falling back cleanly to your global DeepSeek API key), with in-app SHA-256-verified updates and copyable `dsh plugin` fallback commands.
 - **Shared Across All DSH Surfaces**: One local configuration is shared across DeepSeek Harness Desktop, Web, and Headless CLI.
 
@@ -173,10 +179,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.5.3.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.6.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.5.3.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.6.0.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -196,7 +202,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.5.3.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.6.0.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -235,7 +241,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.5.3.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.6.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 ### For Pi Coding Agent
 
@@ -261,7 +267,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-Alternatively, download `pi-model-scheduler-3.5.3.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+Alternatively, download `pi-model-scheduler-3.6.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
 
 ### For Hermes Agent
 
@@ -283,7 +289,7 @@ Windows (PowerShell):
 
 **Option B: Manual Release Download**
 
-1. Download `hermes-model-scheduler-3.5.3.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) and extract it to `~/.hermes/plugins/model-scheduler/`.
+1. Download `hermes-model-scheduler-3.6.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) and extract it to `~/.hermes/plugins/model-scheduler/`.
 2. Enable it with `hermes plugins enable model-scheduler`.
 3. Run `/ms` in Hermes to open the visual console, check routing status, or switch modes. To update later, run `hermes plugins update model-scheduler` (or re-run the installer above).
 

@@ -4,7 +4,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.5.3';
+export const FALLBACK_VERSION = '3.6.0';
 
 export const CODEX_PLATFORM_PROFILE = Object.freeze({
   id: 'codex',
@@ -319,6 +319,7 @@ export function createCodexExtensions(api) {
     },
     getCustomSlotStatusBadge: directUi.getCustomSlotStatusBadge,
     triggers: directUi.triggers,
+    stats: directUi.stats,
 
     routing: {
       ...directUi.routing,

@@ -110,11 +110,15 @@ export const FORBIDDEN_HERMES_PATTERNS = Object.freeze([
   { id: 'pi-package-name', pattern: /pi-model-scheduler/u },
   { id: 'pi-backup-format', pattern: /model-scheduler-pi-backup/u },
   { id: 'pi-data-dir-env', pattern: /MODEL_SCHEDULER_PI_DATA_DIR/u },
-  // Hermes private credential reads (Catalog Rule 11 + plugin-guard-v18)
+  // Hermes private credential & session DB reads (Catalog Rule 11 + plugin-guard-v18)
   { id: 'hermes-env-scrape', pattern: /\.hermes[\\/]\.env\b/u },
   { id: 'hermes-auth-json-scrape', pattern: /\.hermes[\\/]auth\.json\b/u },
   { id: 'hermes-env-literal', pattern: /["'`]\.env["'`]/u },
   { id: 'hermes-auth-json-literal', pattern: /["'`]auth\.json["'`]/u },
+  { id: 'hermes-sessions-scrape', pattern: /\.hermes[\\/](?:sessions|state\.db|history\.jsonl)\b/u },
+  { id: 'host-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'vscode-state-db-scrape', pattern: /\bstate\.vscdb\b/u },
   // Self-update prohibition (Catalog Rule 3)
   { id: 'self-update-updater-class', pattern: /\bPluginUpdater\b/u },
   { id: 'self-update-apply-fn', pattern: /\bapplyGithubUpdate\b/u },

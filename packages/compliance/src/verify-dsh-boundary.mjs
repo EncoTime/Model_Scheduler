@@ -48,6 +48,11 @@ export const FORBIDDEN_DSH_PATTERNS = Object.freeze([
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   { id: 'cross-config-sync', pattern: /codex-config-sync|hermes-config-sync|\bapp_direct_gateway_/u },
+  // Host transcript / private session database scraping bans
+  { id: 'host-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'vscode-state-db-scrape', pattern: /\bstate\.vscdb\b/u },
+  { id: 'dsh-private-session-scrape', pattern: /\.dsh[\\/](?:sessions|conversations|history\.jsonl|db\.sqlite)/u },
   // Machine-local absolute path leaks (open-source redaction)
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },

@@ -71,9 +71,13 @@ export const FORBIDDEN_PI_PATTERNS = Object.freeze([
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   { id: 'cross-config-sync', pattern: /codex-config-sync|hermes-config-sync|\bapp_direct_gateway_/u },
-  // Private Pi credential/settings scraping (POSIX & Windows)
+  // Private Pi credential/settings/session scraping (POSIX & Windows)
   { id: 'pi-auth-json-scrape', pattern: /\.pi[\\/]agent[\\/]auth\.json/u },
   { id: 'pi-settings-json-scrape', pattern: /\.pi[\\/]agent[\\/]settings\.json/u },
+  { id: 'pi-sessions-scrape', pattern: /\.pi[\\/]agent[\\/]sessions\b/u },
+  { id: 'host-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'vscode-state-db-scrape', pattern: /\bstate\.vscdb\b/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },

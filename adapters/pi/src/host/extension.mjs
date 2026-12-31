@@ -253,10 +253,18 @@ export function createPiExtension({
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
         const svc = await ensureReady();
         onUpdate?.({ content: [{ type: 'text', text: 'Starting read-only detail planning...' }] });
+        const piSessionId = String(
+          params?.sessionId ||
+            params?.conversationId ||
+            ctx?.sessionManager?.getSessionId?.() ||
+            ctx?.sessionId ||
+            '',
+        ).trim();
         const res = await svc.runStageTool({
           stage: 'plan',
           args: {
             ...(params && typeof params === 'object' ? params : {}),
+            ...(piSessionId ? { sessionId: piSessionId, conversationId: piSessionId } : {}),
             workspacePath: params?.workspacePath || ctx?.cwd || process.cwd(),
           },
           signal,
@@ -292,10 +300,18 @@ export function createPiExtension({
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
         const svc = await ensureReady();
         onUpdate?.({ content: [{ type: 'text', text: 'Starting code implementation...' }] });
+        const piSessionId = String(
+          params?.sessionId ||
+            params?.conversationId ||
+            ctx?.sessionManager?.getSessionId?.() ||
+            ctx?.sessionId ||
+            '',
+        ).trim();
         const res = await svc.runStageTool({
           stage: 'implement',
           args: {
             ...(params && typeof params === 'object' ? params : {}),
+            ...(piSessionId ? { sessionId: piSessionId, conversationId: piSessionId } : {}),
             spec: params?.spec ?? params?.specification ?? '',
             workspacePath: params?.workspacePath || ctx?.cwd || process.cwd(),
           },

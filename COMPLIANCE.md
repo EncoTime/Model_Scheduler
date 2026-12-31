@@ -8,7 +8,7 @@
 packages/
   core/           Shared domain engine (router, runners, store factory, host-service, loopback-console-server, quotas, CLI/Colab ops)
   direct-gateway/ Optional main-chat direct failover gateway (`#direct-gateway/*`, strictly isolated from core/ui/AGY; used by DSH/OpenCode/Codex/Pi/Hermes)
-  ui/             Shared 10-tab console controller (Quotas, Routing, Providers, Keys, CLIs, Colab, Triggers, Backup, Runs, Language), DOM scoping helper, layered base CSS, core 6-locale dicts
+  ui/             Shared 11-tab console controller (Quotas, Routing, Providers, Keys, CLIs, Colab, Triggers, Stats, Backup, Runs, Language), DOM scoping helper, layered base CSS, core 6-locale dicts
   compliance/     Automated 6-platform boundary, style-rule, and locale parity validators
 adapters/
   agy/            Google Antigravity MCP server, Hooks, Marketplace-aware updater, Orchestrator yield UI overlay
@@ -28,7 +28,7 @@ scripts/
 ## 2. Hard Isolation Rules
 
 ### AGY Compliance Redlines (`A1`–`A6`)
-- **A1**: No main-chat takeover or LLM adapter hijacking (`registerAdapter`, `workflowEnabled`, `directModelEnabled`, `routing.direct`, `DirectGatewayServer`, `direct-gateway`, `llm-stream`, `llm-adapter`) inside `packages/core/`, `packages/ui/`, or `adapters/agy/`.
+- **A1**: No main-chat takeover, LLM adapter hijacking, or main-chat token-usage probing (`registerAdapter`, `workflowEnabled`, `directModelEnabled`, `routing.direct`, `DirectGatewayServer`, `direct-gateway`, `llm-stream`, `llm-adapter`, `recordChatTokenUsage`, `supportsSourceFilter: true`, `transcript.jsonl`, `.gemini/antigravity/brain`, `state.vscdb`, `/api/conversations`) inside `packages/core/`, `packages/ui/`, or `adapters/agy/`. On AGY, `app_get_token_stats` strictly enforces `source: "workflow"` and the UI displays the mandatory compliance notice (`statsAgyComplianceTip`).
 - **A2**: No undocumented host RPCs or self-restart hacks (`RefreshMcpServers`, `JetboxWriteState`, `DeletePlugin`, `InstallCustomization`, `pluginManager`, `hmr.reconcileProfile`).
 - **A3**: Preserve Antigravity native `Orchestrator` dual-mode auto-yield and `PreToolUse` hard guardrails in `adapters/agy/`.
 - **A4**: Preserve official Antigravity Marketplace managed/read-only detection and never overwrite `${PLUGIN_ROOT}` when Marketplace-managed or when `agy plugin list` fails to respond.
@@ -66,11 +66,12 @@ scripts/
 - **H4**: Pure offline `managed_by_hermes` update handling with zero in-app GitHub release fetching (`MODEL_SCHEDULER_HERMES_CATALOG=1`, Catalog Rule 3) and bundled disclosure `README.md` (Catalog Rule 13).
 - **H5**: Default-deny non-interactive surfaces (`gateway`/`cron`/forks/delegated children) from browser auto-open (Catalog Rule 12) and enforce physical left-to-right symlink containment with `allow_spawn=False` teardown guards.
 
-### Shared Redlines (`C1`–`C4`)
-- **C1**: Config backups never export or overwrite `uiLanguage` (preserving local client language preference).
+### Shared Redlines (`C1`–`C5`)
+- **C1**: Config backups never export or overwrite `uiLanguage` (preserving local client language preference) and never export token usage statistics (`token-stats.json`).
 - **C2**: User-facing UI copy and READMEs avoid internal engineering jargon across all 6 languages.
 - **C3**: Zero local absolute paths, drive letters, personal usernames, or secrets in code, tests, docs, or release bundles.
 - **C4**: Version bumps, Git commits/tags, and Releases happen only on explicit user release requests.
+- **C5**: Token usage statistics (`app_get_token_stats` / `app_clear_token_stats`) stay strictly app-only (zero LLM model tool exposure across all 6 platforms) and NEVER scrape host private transcripts, SQLite state DBs, or session history files (`transcript.jsonl`, `state.vscdb`, `.gemini/antigravity/brain`, `.dsh/sessions`, `opencode/storage`, `.codex/sessions`, `.pi/agent/sessions`, `.hermes/sessions`); non-AGY main-chat stats come exclusively from Model Scheduler's own direct-gateway / LLM adapter streams.
 
 ## 3. Automated Verification Gates
 

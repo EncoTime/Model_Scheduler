@@ -765,8 +765,8 @@ test('Option A Colab Sub-Tab Workbench and normalized CSS design system invarian
   assert.ok(renderFnSlice.includes('syncColabTabVisibility();'), 'render() must call syncColabTabVisibility()');
 });
 
-test('packages/ui/src/controller.js imports all 9 modular tab files under packages/ui/src/tabs/', async () => {
-  assert.equal(UI_TAB_MODULE_FILES.length, 9);
+test('packages/ui/src/controller.js imports all 10 modular tab files under packages/ui/src/tabs/', async () => {
+  assert.equal(UI_TAB_MODULE_FILES.length, 10);
   const entrySrc = await readFile(resolve('packages/ui/src/controller.js'), 'utf8');
   for (const rel of UI_TAB_MODULE_FILES) {
     assert.equal(existsSync(resolve(rel)), true, `missing tab module ${rel}`);

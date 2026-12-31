@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "已开启：使用官方 Orchestrator 时自动暂停本插件，交由官方模式处理；切回其他模型后自动恢复。",
   "triggerYieldOrchGlobalOff": "已关闭：即使使用官方 Orchestrator，仍优先由本插件自动接管编程与分析任务。",
   "toastOrchestratorYieldSaved": "已更新 Orchestrator 自动让位设置",
-  "errCustomOpencodeDisallowed": "自定义按量渠道不可绑定官方 OpenCode 订阅 CLI"
+  "errCustomOpencodeDisallowed": "自定义按量渠道不可绑定官方 OpenCode 订阅 CLI",
+  "statsAgyComplianceTip": "合规提示：根据 Antigravity 平台合规规范，此处仅统计经 Model Scheduler 调度执行的任务消耗，不提供 Antigravity 原生主对话的 Token 统计。"
 }

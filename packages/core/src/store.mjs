@@ -69,6 +69,16 @@ import {
   validateTriggerPhrase,
 } from './triggers-core.mjs';
 import { parseGithubRepo } from './github-repo.mjs';
+import {
+  backfillTokenStatsFromRuns,
+  buildWorkflowTokenEvent,
+  clearTokenStatsRange,
+  createEmptyTokenStats,
+  mergeTokenStatsStores,
+  normalizeTokenStatsStore,
+  pruneTokenStats,
+  queryTokenStats,
+} from './token-stats.mjs';
 
 export const KEY_OUTCOME_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_KEY_OUTCOME_EVENTS = 500;
@@ -1490,11 +1500,13 @@ class SchedulerStore {
     this.configPath = join(dataDir, 'config.json');
     this.secretsPath = join(dataDir, 'secrets.json');
     this.runsPath = join(dataDir, 'runs.json');
+    this.tokenStatsPath = join(dataDir, 'token-stats.json');
     this.syncMetaPath = join(dataDir, 'sync-meta.json');
     this.lockPath = join(dataDir, '.store.lock');
     this.config = createDefaultConfig();
     this.secrets = createDefaultSecrets();
     this.runs = [];
+    this.tokenStats = createEmptyTokenStats();
     this.providerCooldowns = new Map();
     this._writeQueue = Promise.resolve();
     this._cachedSecretVariants = null;
@@ -1503,6 +1515,8 @@ class SchedulerStore {
     this._configFp = '';
     this._secretsFp = '';
     this._runsFp = '';
+    this._tokenStatsFp = '';
+    this._tokenStatsLoaded = false;
     this._syncMetaFp = '';
     this._diskRoundRobinCursor = {};
     this._heldLockInode = 0;
@@ -4093,6 +4107,113 @@ class SchedulerStore {
       this.runs = nextRuns;
       this._runsFp = await this._statFingerprint(this.runsPath);
       await this._recordSyncProvenance('runs', nowIso);
+      try {
+        const statsEvent = buildWorkflowTokenEvent(stamped);
+        if (statsEvent) {
+          await this._appendTokenStatsEventUnlocked(statsEvent);
+        }
+      } catch {
+        // Token stats persistence must never fail or abort run history writes.
+      }
+    });
+  }
+
+  async _loadTokenStatsUnlocked({ backfill = true } = {}) {
+    const fp = await this._statFingerprint(this.tokenStatsPath);
+    if (fp === 'missing') {
+      const fresh = createEmptyTokenStats();
+      if (backfill && !this.tokenStats?.backfilledRuns) {
+        let diskRuns = Array.isArray(this.runs) ? this.runs : [];
+        try {
+          const runsRes = await readJsonDetailed(this.runsPath);
+          if (runsRes?.status === 'ok' && Array.isArray(runsRes.data)) {
+            diskRuns = runsRes.data;
+          }
+        } catch {
+          // fallback to in-memory runs
+        }
+        const added = backfillTokenStatsFromRuns(fresh, diskRuns, Date.now());
+        if (added > 0) {
+          await writeJsonAtomic(this.tokenStatsPath, fresh, 0o644);
+          this._tokenStatsFp = await this._statFingerprint(this.tokenStatsPath);
+        } else {
+          this._tokenStatsFp = 'missing';
+        }
+      } else {
+        fresh.backfilledRuns = Boolean(this.tokenStats?.backfilledRuns);
+        this._tokenStatsFp = 'missing';
+      }
+      this.tokenStats = fresh;
+      this._tokenStatsLoaded = true;
+      return this.tokenStats;
+    }
+
+    if (!this._tokenStatsLoaded || fp !== this._tokenStatsFp) {
+      const diskRes = await readJsonDetailed(this.tokenStatsPath);
+      if (diskRes?.status === 'fs_error') {
+        throw diskRes.error || new Error('Failed to read token-stats.json');
+      }
+      this.tokenStats =
+        diskRes?.status === 'ok' && diskRes.data
+          ? normalizeTokenStatsStore(diskRes.data)
+          : createEmptyTokenStats();
+      pruneTokenStats(this.tokenStats, Date.now());
+      this._tokenStatsFp = fp;
+      this._tokenStatsLoaded = true;
+    }
+    return this.tokenStats;
+  }
+
+  async _appendTokenStatsEventUnlocked(rawEvent) {
+    if (!rawEvent || typeof rawEvent !== 'object') return { added: false };
+    const nowMs = Date.now();
+    const base = await this._loadTokenStatsUnlocked({ backfill: true });
+    const { store: nextStats, added } = mergeTokenStatsStores(base, [rawEvent], nowMs);
+    if (added > 0 || this._tokenStatsFp === 'missing') {
+      await writeJsonAtomic(this.tokenStatsPath, nextStats, 0o644);
+      this._tokenStatsFp = await this._statFingerprint(this.tokenStatsPath);
+    }
+    this.tokenStats = nextStats;
+    this._tokenStatsLoaded = true;
+    return { added: added > 0 };
+  }
+
+  async recordTokenUsageEvent(rawEvent) {
+    return this._enqueue(async () => this._appendTokenStatsEventUnlocked(rawEvent));
+  }
+
+  async getTokenStats(params = {}) {
+    return this._enqueue(async () => {
+      const stats = await this._loadTokenStatsUnlocked({ backfill: true });
+      return queryTokenStats(stats, {
+        range: params?.range,
+        source: params?.source,
+        query: params?.query,
+        sessionId: params?.sessionId,
+        sortBy: params?.sortBy,
+        limit: params?.limit,
+        nowMs: Number.isFinite(Number(params?.nowMs)) ? Number(params.nowMs) : Date.now(),
+      });
+    });
+  }
+
+  async clearTokenStats(params = {}) {
+    return this._enqueue(async () => {
+      const dryRun = Boolean(params?.dryRun);
+      const stats = await this._loadTokenStatsUnlocked({ backfill: false });
+      const working = dryRun ? stats : structuredClone(stats);
+      const nowMs = Number.isFinite(Number(params?.nowMs)) ? Number(params.nowMs) : Date.now();
+      const res = clearTokenStatsRange(working, params, nowMs, { dryRun });
+      if (!res.ok) {
+        throw new Error(res.error || 'Invalid cleanup range.');
+      }
+      if (!dryRun) {
+        await writeJsonAtomic(this.tokenStatsPath, working, 0o644);
+        this.tokenStats = working;
+        this._tokenStatsFp = await this._statFingerprint(this.tokenStatsPath);
+        this._tokenStatsLoaded = true;
+      }
+      return res;
     });
   }
 
@@ -4113,6 +4234,9 @@ class SchedulerStore {
 
   if (configExtension?.attachMethods) {
     configExtension.attachMethods(SchedulerStore.prototype);
+  }
+  if (routingExtension?.attachMethods) {
+    routingExtension.attachMethods(SchedulerStore.prototype);
   }
 
   return {

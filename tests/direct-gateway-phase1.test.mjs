@@ -165,7 +165,7 @@ describe('Phase 1 direct-gateway & decoupled dual-switch suite', () => {
     const gw = new DirectGatewayServer({
       service,
       nativeCli: 'pi',
-      version: '3.5.3',
+      version: '3.6.0',
       fetchImpl: async (url, init) => {
         fetchCalls.push({ url, auth: init.headers.authorization });
         if (failMode === 'all-fail') {
@@ -511,7 +511,7 @@ describe('Phase 1 direct-gateway & decoupled dual-switch suite', () => {
     const gw = new DirectGatewayServer({
       service,
       nativeCli: 'pi',
-      version: '3.5.3',
+      version: '3.6.0',
       fetchImpl: async (url, init) => {
         seen.push({ url: String(url), headers: { ...(init?.headers || {}) } });
         return makeChatSseResponse('ok');

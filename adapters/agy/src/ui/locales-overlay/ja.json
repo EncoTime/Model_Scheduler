@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "オン：Antigravity の Orchestrator モード使用中は Model Scheduler を一時停止して標準モードに任せ、他のモデルへ戻すと自動復帰します。",
   "triggerYieldOrchGlobalOff": "オフ：Antigravity の Orchestrator モード使用中でも、コーディングや分析タスクは引き続き Model Scheduler が自動で引き受けます。",
   "toastOrchestratorYieldSaved": "Orchestrator 自動譲歩設定を保存しました",
-  "errCustomOpencodeDisallowed": "カスタム従量課金チャネルには公式 OpenCode サブスクリプション CLI を紐づけできません"
+  "errCustomOpencodeDisallowed": "カスタム従量課金チャネルには公式 OpenCode サブスクリプション CLI を紐づけできません",
+  "statsAgyComplianceTip": "コンプライアンス案内：Antigravity プラットフォームの規約に従い、ここでは Model Scheduler 経由で実行されたタスクの消費量のみを集計しており、Antigravity 標準メインチャットのトークン統計は提供していません。"
 }

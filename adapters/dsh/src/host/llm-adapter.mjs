@@ -27,6 +27,7 @@ const NATIVE_DSH_ROUTES = ['deepseek-account', 'deepseek-api-key', 'deepseek-off
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 const DEFAULT_MAX_TOKENS = 8_192;
+const DEFAULT_SUBSCRIPTION_WAIT_TIMEOUT_MS = 45_000;
 
 export const DIRECT_REASONING_EFFORTS = Object.freeze([
   Object.freeze({ id: 'off', name: 'Off' }),
@@ -95,6 +96,25 @@ const NO_RETRY_POLICY = Object.freeze({
 function ownProvider(providers, providerId) {
   if (!providers || typeof providers !== 'object' || typeof providerId !== 'string' || !providerId) return null;
   return Object.hasOwn(providers, providerId) ? providers[providerId] : null;
+}
+
+function extractUsageFromStreamChunk(chunk) {
+  if (!chunk || typeof chunk !== 'object') return null;
+  if (chunk.usage && typeof chunk.usage === 'object') return chunk.usage;
+  if (
+    chunk.type === 'usage' &&
+    (chunk.inputTokens !== undefined ||
+      chunk.outputTokens !== undefined ||
+      chunk.input_tokens !== undefined ||
+      chunk.output_tokens !== undefined ||
+      chunk.prompt_tokens !== undefined ||
+      chunk.completion_tokens !== undefined ||
+      chunk.totalTokens !== undefined ||
+      chunk.total_tokens !== undefined)
+  ) {
+    return chunk;
+  }
+  return null;
 }
 
 function splitModelRouteId(rawModelId) {
@@ -361,9 +381,101 @@ function toFailureObject(message, code = 'PROVIDER_ERROR', { status, providerRet
 export function createModelSchedulerLlmAdapter(
   service,
   getLlm = () => null,
-  { fetchImpl = fetch, attributionHeadersFn = getDshAttributionHeaders } = {},
+  {
+    fetchImpl = fetch,
+    attributionHeadersFn = getDshAttributionHeaders,
+    subscriptionWaitTimeoutMs = DEFAULT_SUBSCRIPTION_WAIT_TIMEOUT_MS,
+  } = {},
 ) {
   const subscriptionInFlight = new Map();
+  const subscriptionWaiters = new Map();
+
+  const acquireSubscriptionSlot = (providerId, { waitMs = 0, signal = null } = {}) => {
+    if ((subscriptionInFlight.get(providerId) || 0) < 1) {
+      subscriptionInFlight.set(providerId, 1);
+      return Promise.resolve({ acquired: true, reason: 'immediate' });
+    }
+    if (signal?.aborted) {
+      return Promise.resolve({ acquired: false, reason: 'aborted' });
+    }
+    const maxWait = Number.isFinite(waitMs) ? Math.max(0, Math.floor(waitMs)) : 0;
+    if (maxWait <= 0) {
+      return Promise.resolve({ acquired: false, reason: 'busy' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      let queue = subscriptionWaiters.get(providerId);
+      if (!queue) {
+        queue = [];
+        subscriptionWaiters.set(providerId, queue);
+      }
+
+      const removeFromQueue = () => {
+        const idx = queue.indexOf(waiter);
+        if (idx >= 0) queue.splice(idx, 1);
+        if (queue.length === 0 && subscriptionWaiters.get(providerId) === queue) {
+          subscriptionWaiters.delete(providerId);
+        }
+      };
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        timer = null;
+        removeFromQueue();
+        resolve({ acquired: false, reason: 'aborted' });
+      };
+
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+
+      const waiter = {
+        grant() {
+          if (settled) return false;
+          settled = true;
+          cleanup();
+          resolve({ acquired: true, reason: 'queued' });
+          return true;
+        },
+      };
+
+      queue.push(waiter);
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        removeFromQueue();
+        resolve({ acquired: false, reason: 'timeout' });
+      }, maxWait);
+      if (typeof timer?.unref === 'function') timer.unref();
+    });
+  };
+
+  const releaseSubscriptionSlot = (providerId) => {
+    const queue = subscriptionWaiters.get(providerId);
+    while (queue && queue.length > 0) {
+      const nextWaiter = queue.shift();
+      if (queue.length === 0 && subscriptionWaiters.get(providerId) === queue) {
+        subscriptionWaiters.delete(providerId);
+      }
+      if (nextWaiter && nextWaiter.grant()) {
+        // Atomic handoff: slot stays occupied at 1 for the woken FIFO waiter.
+        subscriptionInFlight.set(providerId, 1);
+        return;
+      }
+    }
+    subscriptionInFlight.delete(providerId);
+  };
   const resolveModelInfo = (provider, model) => {
     const catalog = buildDirectModelCatalog(service.store.config);
     const match = catalog.find((m) => m.id === model);
@@ -463,7 +575,28 @@ export function createModelSchedulerLlmAdapter(
     let lastStatus;
     let lastRetryAfterMs;
 
-    for (const { candidate, cdKey } of ordered) {
+    const isCandidateCurrentlyBusy = (cand) => {
+      const p = ownProvider(config.providers, cand.providerId);
+      if (!p || p.enabled === false) return true;
+      return p.kind === 'subscription' && p.cli !== 'dsh' && (subscriptionInFlight.get(p.id) || 0) >= 1;
+    };
+
+    const hasNonBusyCandidateAfter = (items, startIdx) => {
+      for (let j = startIdx + 1; j < items.length; j++) {
+        if (!isCandidateCurrentlyBusy(items[j].candidate)) return true;
+      }
+      return false;
+    };
+
+    const deferredBusySubs = [];
+    const passes = [
+      { items: ordered, allowSpillover: true },
+      { items: deferredBusySubs, allowSpillover: false },
+    ];
+
+    for (const pass of passes) {
+    for (let idx = 0; idx < pass.items.length; idx++) {
+      const { candidate, cdKey } = pass.items[idx];
       if (signal?.aborted) {
         yield {
           type: 'finish',
@@ -510,8 +643,14 @@ export function createModelSchedulerLlmAdapter(
         };
         let yieldedAny = false;
         let preOutputError = null;
+        let lastNativeUsage = null;
+        const nativeStartedAt = Date.now();
         try {
           for await (const chunk of llm.stream(nativeOptions)) {
+            const nativeChunkUsage = extractUsageFromStreamChunk(chunk);
+            if (nativeChunkUsage) {
+              lastNativeUsage = nativeChunkUsage;
+            }
             if (chunk?.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted') && !yieldedAny) {
               if (chunk.reason.kind === 'aborted' || signal?.aborted) {
                 yield chunk;
@@ -552,8 +691,36 @@ export function createModelSchedulerLlmAdapter(
             }
             yield chunk;
           }
-          if (!preOutputError) return;
+          if (!preOutputError) {
+            if (lastNativeUsage && typeof service.store?.recordChatTokenUsage === 'function') {
+              void service.store
+                .recordChatTokenUsage({
+                  ts: Date.now(),
+                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  providerId: prov.id,
+                  model: nativeModel,
+                  durationMs: Math.max(1, Date.now() - nativeStartedAt),
+                  usage: lastNativeUsage,
+                  status: 'succeeded',
+                })
+                .catch(() => {});
+            }
+            return;
+          }
         } catch (err) {
+          if (lastNativeUsage && typeof service.store?.recordChatTokenUsage === 'function') {
+            void service.store
+              .recordChatTokenUsage({
+                ts: Date.now(),
+                sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                providerId: prov.id,
+                model: nativeModel,
+                durationMs: Math.max(1, Date.now() - nativeStartedAt),
+                usage: lastNativeUsage,
+                status: signal?.aborted ? 'aborted' : 'failed',
+              })
+              .catch(() => {});
+          }
           if (yieldedAny || signal?.aborted) {
             yield {
               type: 'finish',
@@ -600,11 +767,49 @@ export function createModelSchedulerLlmAdapter(
       const effectiveProv = effectiveWireApi !== prov.wireApi ? { ...prov, wireApi: effectiveWireApi } : prov;
 
       const isSubProvider = prov.kind === 'subscription';
-      if (isSubProvider && (subscriptionInFlight.get(prov.id) || 0) >= 1) {
-        attemptErrors.push(`${candidate.label}: subscription channel busy (max concurrency 1)`);
-        continue;
+      let acquiredSubSlot = false;
+      if (isSubProvider) {
+        if ((subscriptionInFlight.get(prov.id) || 0) >= 1) {
+          if (pass.allowSpillover && hasNonBusyCandidateAfter(pass.items, idx)) {
+            // Spill over concurrent team requests to remaining PAYG / built-in slots without cooldown
+            deferredBusySubs.push({ candidate, cdKey });
+            continue;
+          }
+          const acq = await acquireSubscriptionSlot(prov.id, {
+            waitMs: subscriptionWaitTimeoutMs,
+            signal,
+          });
+          if (!acq.acquired) {
+            if (acq.reason === 'aborted' || signal?.aborted) {
+              yield {
+                type: 'finish',
+                reason: {
+                  kind: 'aborted',
+                  failure: toFailureObject('Request aborted.', 'ABORTED', { secrets }),
+                },
+              };
+              return;
+            }
+            attemptErrors.push(`${candidate.label}: subscription channel busy (max concurrency 1)`);
+            continue;
+          }
+          acquiredSubSlot = true;
+        } else {
+          subscriptionInFlight.set(prov.id, 1);
+          acquiredSubSlot = true;
+        }
       }
 
+      const endpoints = [baseUrl];
+      if (prov.endpointFailover) {
+        const alt = getAlternatePackyEndpoint(baseUrl);
+        if (alt) endpoints.push(alt);
+      }
+
+      let providerSucceeded = false;
+      let rateOrQuotaFailures = 0;
+      let lastRateOrQuotaFailure = null;
+      try {
       const keyCandidates = service.store
         .selectCandidateKeys(prov.id, Date.now(), { advanceCursor: true, tokenGroup: effectiveGroup })
         .filter((k) => {
@@ -624,21 +829,6 @@ export function createModelSchedulerLlmAdapter(
         attemptErrors.push(`${candidate.label}: no healthy API keys`);
         continue;
       }
-
-      if (isSubProvider) {
-        subscriptionInFlight.set(prov.id, (subscriptionInFlight.get(prov.id) || 0) + 1);
-      }
-
-      const endpoints = [baseUrl];
-      if (prov.endpointFailover) {
-        const alt = getAlternatePackyEndpoint(baseUrl);
-        if (alt) endpoints.push(alt);
-      }
-
-      let providerSucceeded = false;
-      let rateOrQuotaFailures = 0;
-      let lastRateOrQuotaFailure = null;
-      try {
       for (const keyEntry of keyCandidates) {
         if (signal?.aborted) {
           yield {
@@ -655,6 +845,7 @@ export function createModelSchedulerLlmAdapter(
         for (const ep of endpoints) {
           const started = Date.now();
           let yieldedAny = false;
+          let lastWireUsage = null;
           try {
             const gen = streamWireProvider({
               provider: effectiveProv,
@@ -669,16 +860,46 @@ export function createModelSchedulerLlmAdapter(
               secrets,
             });
             for await (const chunk of gen) {
+              const wireChunkUsage = extractUsageFromStreamChunk(chunk);
+              if (wireChunkUsage) {
+                lastWireUsage = wireChunkUsage;
+              }
               if (isOutputChunk(chunk)) yieldedAny = true;
               yield chunk;
             }
             const latencyMs = Math.max(1, Date.now() - started);
             await service.store.recordKeyOutcome(prov.id, keyEntry.id, { ok: true, latencyMs }).catch(() => {});
             service.store.clearProviderCooldown(prov.id, resolveSlotCooldownModelKey(candidate, prov));
+            if (lastWireUsage && typeof service.store?.recordChatTokenUsage === 'function') {
+              void service.store
+                .recordChatTokenUsage({
+                  ts: Date.now(),
+                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  providerId: prov.id,
+                  model: candidate.model,
+                  durationMs: latencyMs,
+                  usage: lastWireUsage,
+                  status: 'succeeded',
+                })
+                .catch(() => {});
+            }
             providerSucceeded = true;
             return;
           } catch (err) {
             const latencyMs = Math.max(1, Date.now() - started);
+            if (lastWireUsage && typeof service.store?.recordChatTokenUsage === 'function') {
+              void service.store
+                .recordChatTokenUsage({
+                  ts: Date.now(),
+                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  providerId: prov.id,
+                  model: candidate.model,
+                  durationMs: latencyMs,
+                  usage: lastWireUsage,
+                  status: signal?.aborted || err?.code === 'ABORTED' ? 'aborted' : 'failed',
+                })
+                .catch(() => {});
+            }
             if (yieldedAny || err?.afterOutput) {
               const kind = signal?.aborted ? 'aborted' : 'error';
               yield {
@@ -770,14 +991,13 @@ export function createModelSchedulerLlmAdapter(
         });
       }
       } finally {
-        if (isSubProvider) {
-          const cur = subscriptionInFlight.get(prov.id) || 0;
-          if (cur <= 1) subscriptionInFlight.delete(prov.id);
-          else subscriptionInFlight.set(prov.id, cur - 1);
+        if (acquiredSubSlot) {
+          releaseSubscriptionSlot(prov.id);
         }
       }
 
       if (providerSucceeded) return;
+    }
     }
 
     const allErrors = [...attemptErrors, ...skippedReasons];

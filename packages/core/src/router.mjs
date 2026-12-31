@@ -2267,6 +2267,7 @@ export class ModelRouter {
 
         let res;
         let failure = null;
+        let attemptUsage = null;
         while (true) {
           failure = null;
           if (signal.aborted) {
@@ -2348,6 +2349,9 @@ export class ModelRouter {
                 durationMs: Date.now() - attemptStartedAt,
                 exitCode: 1,
               };
+            }
+            if (res.usage && typeof res.usage === 'object') {
+              attemptUsage = mergeUsage(attemptUsage, res.usage);
             }
           } catch (err) {
             const aborted = signal.aborted || err?.name === 'AbortError';
@@ -2492,6 +2496,7 @@ export class ModelRouter {
             failureKind: null,
             durationMs: res.durationMs || 0,
             exitCode: res.exitCode ?? null,
+            ...(attemptUsage ? { usage: attemptUsage } : {}),
             error: '',
           });
           finalStatus = 'cancelled_by_race';
@@ -2544,13 +2549,14 @@ export class ModelRouter {
             failureKind: null,
             durationMs: res.durationMs,
             exitCode: res.exitCode ?? 0,
+            ...(attemptUsage ? { usage: attemptUsage } : {}),
             error: '',
             ...(persistenceWarning ? { persistenceWarning } : {}),
           });
           winner = slot;
           winningModel = effModel || provider.defaultModel || '';
           finalOutput = res.output;
-          finalUsage = res.usage || null;
+          finalUsage = attemptUsage || res.usage || null;
           finalStatus = 'succeeded';
           finalError = '';
           break;
@@ -2644,6 +2650,7 @@ export class ModelRouter {
           failureKind: failure.kind,
           durationMs: res.durationMs,
           exitCode: res.exitCode ?? null,
+          ...(attemptUsage ? { usage: attemptUsage } : {}),
           error: safeShortMessage(failure.summary, secrets, 160),
           ...(persistenceWarning ? { persistenceWarning } : {}),
         });

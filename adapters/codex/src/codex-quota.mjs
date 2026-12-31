@@ -21,7 +21,7 @@ import {
   resolveChildSpawnSpec,
 } from '#core/runners/base.mjs';
 
-export const DEFAULT_PLUGIN_VERSION = '3.5.3';
+export const DEFAULT_PLUGIN_VERSION = '3.6.0';
 export const DEFAULT_CODEX_QUOTA_TTL_SEC = 120;
 export const MANUAL_CODEX_BURST_GUARD_SEC = 10;
 export const CODEX_ERROR_RETRY_TTL_SEC = 15;

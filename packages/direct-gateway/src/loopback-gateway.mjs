@@ -462,7 +462,7 @@ export class DirectGatewayServer {
   constructor({
     service,
     nativeCli = '',
-    version = '3.5.3',
+    version = '3.6.0',
     fetchImpl = fetch,
     logger = null,
     host = '127.0.0.1',
@@ -472,7 +472,7 @@ export class DirectGatewayServer {
   } = {}) {
     this.service = service;
     this.nativeCli = nativeCli;
-    this.version = String(version || '3.5.3');
+    this.version = String(version || '3.6.0');
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.host = host === '127.0.0.1' ? host : '127.0.0.1';
@@ -1034,7 +1034,10 @@ export class DirectGatewayServer {
         const toolCallEmittedName = new Map();
         const toolCallOrder = [];
         let lastUsage = null;
+        let lastRawUsage = null;
         let finishKind = 'stop';
+        const attemptStartedAt = Date.now();
+        let attemptStatus = 'failed';
 
         try {
           const gen = streamWireProvider({
@@ -1190,6 +1193,7 @@ export class DirectGatewayServer {
                   });
                 }
               } else if (chunk.type === 'usage') {
+                lastRawUsage = chunk.usage;
                 lastUsage = mapUsageToOpenAi(chunk.usage);
               } else if (chunk.type === 'finish') {
                 finishKind = chunk.reason?.kind || 'stop';
@@ -1229,6 +1233,7 @@ export class DirectGatewayServer {
                   slot.args = String(chunk.block.arguments || slot.args || '{}');
                 }
               } else if (chunk.type === 'usage') {
+                lastRawUsage = chunk.usage;
                 lastUsage = mapUsageToOpenAi(chunk.usage);
               } else if (chunk.type === 'finish') {
                 finishKind = chunk.reason?.kind || 'stop';
@@ -1287,6 +1292,7 @@ export class DirectGatewayServer {
               ...(lastUsage ? { usage: lastUsage } : {}),
             });
           }
+          attemptStatus = 'succeeded';
           return { succeeded: true };
         } catch (err) {
           if (headersSentObj.value || res.headersSent) {
@@ -1313,6 +1319,21 @@ export class DirectGatewayServer {
             return { terminal: true };
           }
           throw err;
+        } finally {
+          if (lastRawUsage && typeof this.service?.store?.recordChatTokenUsage === 'function') {
+            void this.service.store
+              .recordChatTokenUsage({
+                id: `${completionId}_${cand.providerId || effectiveProv?.id || 'gw'}`,
+                ts: Date.now(),
+                sessionId: requestSessionId,
+                providerId: cand.providerId || effectiveProv?.id || '',
+                model: cand.model || requestedModel,
+                durationMs: Math.max(1, Date.now() - attemptStartedAt),
+                usage: lastRawUsage,
+                status: attemptStatus,
+              })
+              .catch(() => {});
+          }
         }
       },
     });
@@ -1364,7 +1385,10 @@ export class DirectGatewayServer {
         let yieldedAny = false;
         let startedStream = false;
         let lastUsage = null;
+        let lastRawUsage = null;
         let nextOutputIndex = 0;
+        const attemptStartedAt = Date.now();
+        let attemptStatus = 'failed';
 
         let reasoningItem = null;
         let messageItem = null;
@@ -1528,6 +1552,7 @@ export class DirectGatewayServer {
                 slot.args = chunk.block.arguments;
               }
             } else if (chunk.type === 'usage') {
+              lastRawUsage = chunk.usage;
               lastUsage = mapUsageToResponses(chunk.usage);
             }
           }
@@ -1624,6 +1649,7 @@ export class DirectGatewayServer {
               output_text: messageItem?.text || '',
             });
           }
+          attemptStatus = 'succeeded';
           return { succeeded: true };
         } catch (err) {
           if (headersSentObj.value || res.headersSent) {
@@ -1649,6 +1675,21 @@ export class DirectGatewayServer {
             return { terminal: true };
           }
           throw err;
+        } finally {
+          if (lastRawUsage && typeof this.service?.store?.recordChatTokenUsage === 'function') {
+            void this.service.store
+              .recordChatTokenUsage({
+                id: `${responseId}_${cand.providerId || effectiveProv?.id || 'gw'}`,
+                ts: Date.now(),
+                sessionId: requestSessionId,
+                providerId: cand.providerId || effectiveProv?.id || '',
+                model: cand.model || requestedModel,
+                durationMs: Math.max(1, Date.now() - attemptStartedAt),
+                usage: lastRawUsage,
+                status: attemptStatus,
+              })
+              .catch(() => {});
+          }
         }
       },
     });

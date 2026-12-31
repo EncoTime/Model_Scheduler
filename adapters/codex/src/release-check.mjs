@@ -15,7 +15,7 @@ import { resolveSafeHomedir } from '#core/runners/base.mjs';
 
 export const DEFAULT_CODEX_REPO = 'EncoTime/Model_Scheduler';
 export const DEFAULT_CODEX_ASSET_NAME = 'codex-model-scheduler.zip';
-export const DEFAULT_VERSION = '3.5.3';
+export const DEFAULT_VERSION = '3.6.0';
 const MARKETPLACE_NAME = 'model-scheduler-marketplace';
 
 /**

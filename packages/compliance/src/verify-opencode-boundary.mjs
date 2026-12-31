@@ -52,9 +52,13 @@ export const FORBIDDEN_OPENCODE_PATTERNS = Object.freeze([
   { id: 'dsh-plugin-manager-update', pattern: /pluginManager\.updateBundle/u },
   { id: 'dsh-cordis-import', pattern: /@deepseek-ai\/cordis/u },
   { id: 'dsh-css-token', pattern: /--dsw-alias-/u },
-  // Private OpenCode credential scraping / policy tampering
+  // Private OpenCode credential scraping / policy tampering / session DB scraping
   { id: 'opencode-auth-json-scrape', pattern: /opencode[\\/]auth\.json/u },
   { id: 'opencode-policy-tamper', pattern: /opencode\.config\.policy/u },
+  { id: 'opencode-session-db-scrape', pattern: /opencode[\\/](?:storage|sessions|opencode\.db|db\.sqlite)/u },
+  { id: 'host-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'vscode-state-db-scrape', pattern: /\bstate\.vscdb\b/u },
   // Codex-only adapter internals
   { id: 'codex-package-name', pattern: /codex-model-scheduler/u },
   { id: 'codex-backup-format', pattern: /model-scheduler-codex-backup/u },

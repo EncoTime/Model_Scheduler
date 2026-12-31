@@ -110,7 +110,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.5.3';
+export const PLUGIN_VERSION = '3.6.0';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -3866,6 +3866,69 @@ export async function createSchedulerServer({
         return okResult('Run history cleared', { ok: true, runs: [] });
       } catch (err) {
         return errResult(err?.message || 'Failed to clear runs');
+      }
+    },
+  );
+
+  server.registerTool(
+    'app_get_token_stats',
+    {
+      title: 'Get Token Usage Statistics',
+      description: 'Query aggregated token usage statistics by time range and session.',
+      inputSchema: {
+        range: z.enum(['5m', '15m', '1h', '6h', '12h', '1d', '1M', '1Y']).optional(),
+        query: z.string().max(120).optional(),
+        sessionId: z.string().max(128).optional(),
+        sortBy: z.enum(['tokens', 'recent']).optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ range, query, sessionId, sortBy, limit } = {}) => {
+      try {
+        await reloadAndSync();
+        const stats = await store.getTokenStats({
+          range,
+          source: 'workflow',
+          query,
+          sessionId,
+          sortBy,
+          limit,
+        });
+        return okResult('Token stats loaded', stats);
+      } catch (err) {
+        return errResult(safeShortMessage(err?.message || String(err), store.getAllSecretValues()));
+      }
+    },
+  );
+
+  server.registerTool(
+    'app_clear_token_stats',
+    {
+      title: 'Clear Token Usage Statistics',
+      description: 'Clear or preview clearing token usage statistics within a chosen time range.',
+      inputSchema: {
+        mode: z.enum(['all', 'last', 'older_than', 'custom']).optional(),
+        preset: z.enum(['5m', '15m', '1h', '6h', '12h', '1d', '7d', '1M', '30d', '90d']).optional(),
+        fromTs: z.number().min(0).optional(),
+        toTs: z.number().min(0).optional(),
+        dryRun: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ mode, preset, fromTs, toTs, dryRun } = {}) => {
+      try {
+        await reloadAndSync();
+        const res = await store.clearTokenStats({
+          mode,
+          preset,
+          fromTs,
+          toTs,
+          dryRun: Boolean(dryRun),
+        });
+        return okResult(dryRun ? 'Token stats cleanup previewed' : 'Token stats cleared', res);
+      } catch (err) {
+        return errResult(safeShortMessage(err?.message || String(err), store.getAllSecretValues()));
       }
     },
   );

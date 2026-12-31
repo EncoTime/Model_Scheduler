@@ -606,3 +606,271 @@ test('adapter skips restricted PackyCode codex slot without consuming maxProvide
   assert.equal(errChunks.at(-1)?.reason?.kind, 'error');
   assert.match(errChunks.at(-1)?.reason?.failure?.message || '', /forbids direct HTTP streaming/iu);
 });
+
+test('Agent Teams concurrent requests spill over from busy subscription slot to PAYG without cooldown, and FIFO-queue when subscription is the only slot', async (t) => {
+  const service = await createTempService(t);
+  const ocGo = await service.store.addProvider({
+    templateId: 'opencode',
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    wireApi: 'chat',
+  });
+  const payg = await service.store.addProvider({
+    templateId: 'custom',
+    name: 'Team Spillover PAYG',
+    baseUrl: 'https://spillover.example.com/v1',
+    wireApi: 'chat',
+  });
+  await service.store.updateProvider(ocGo.id, { selectedModels: ['deepseek-v4.1-flash'] });
+  await service.store.updateProvider(payg.id, { selectedModels: ['deepseek-chat'] });
+  await service.store.addKey(ocGo.id, { label: 'GO1', secret: 'oc_sk_go_team_111111111111' });
+  await service.store.addKey(payg.id, { label: 'P1', secret: 'sk-payg-team-111111111111' });
+
+  // Scenario A: [OpenCode Go (sub), PAYG] — concurrent request 2 spills over cleanly to PAYG
+  await service.store.updateRouting({
+    workflowEnabled: false,
+    directModelEnabled: true,
+    direct: [
+      { id: 'd-sub', providerId: ocGo.id, model: 'deepseek-v4.1-flash', label: 'OpenCode Go', enabled: true },
+      { id: 'd-payg', providerId: payg.id, model: 'deepseek-chat', label: 'Team Spillover PAYG', enabled: true },
+    ],
+  });
+
+  let releaseFirst;
+  const firstEntered = new Promise((res) => {
+    releaseFirst = { markEntered: res };
+  });
+  let unblockFirst;
+  const firstGate = new Promise((res) => {
+    unblockFirst = res;
+  });
+
+  let subInFlight = 0;
+  let maxSubInFlight = 0;
+  const hitUrls = [];
+  const fetchSpillover = async (url) => {
+    const sUrl = String(url);
+    hitUrls.push(sUrl);
+    if (sUrl.includes('opencode.ai')) {
+      subInFlight++;
+      maxSubInFlight = Math.max(maxSubInFlight, subInFlight);
+      releaseFirst.markEntered();
+      await firstGate;
+      subInFlight--;
+      return makeSseTextResponse('from-sub');
+    }
+    return makeSseTextResponse('from-spillover-payg');
+  };
+
+  const adapterA = createModelSchedulerLlmAdapter(service, () => null, {
+    fetchImpl: fetchSpillover,
+    subscriptionWaitTimeoutMs: 500,
+  });
+
+  const collectText = async (gen) => {
+    const chunks = [];
+    for await (const c of gen) chunks.push(c);
+    return {
+      text: chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''),
+      finish: chunks.at(-1),
+    };
+  };
+
+  const req1 = collectText(adapterA.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Lead task' }],
+  }));
+  await firstEntered;
+
+  const req2 = collectText(adapterA.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Teammate task' }],
+  }));
+  const res2 = await req2;
+  unblockFirst();
+  const res1 = await req1;
+
+  assert.equal(res1.text, 'from-sub');
+  assert.equal(res2.text, 'from-spillover-payg');
+  assert.equal(maxSubInFlight, 1, 'Subscription slot must never exceed concurrency 1');
+  assert.equal(service.store.getProviderCooldown(ocGo.id), null, 'Spillover must not mark subscription slot in cooldown');
+
+  // Scenario B: [OpenCode Go (sub)] only — concurrent teammate waits in bounded FIFO queue and succeeds sequentially
+  await service.store.updateRouting({
+    direct: [
+      { id: 'd-sub', providerId: ocGo.id, model: 'deepseek-v4.1-flash', label: 'OpenCode Go', enabled: true },
+    ],
+  });
+
+  let queueInFlight = 0;
+  let maxQueueInFlight = 0;
+  const order = [];
+  let enterOne;
+  const oneStarted = new Promise((r) => { enterOne = r; });
+  let finishOne;
+  const oneGate = new Promise((r) => { finishOne = r; });
+  let callNum = 0;
+
+  const fetchQueue = async () => {
+    const myNum = ++callNum;
+    queueInFlight++;
+    maxQueueInFlight = Math.max(maxQueueInFlight, queueInFlight);
+    order.push(`start-${myNum}`);
+    if (myNum === 1) {
+      enterOne();
+      await oneGate;
+    }
+    order.push(`end-${myNum}`);
+    queueInFlight--;
+    return makeSseTextResponse(`queued-${myNum}`);
+  };
+
+  const adapterB = createModelSchedulerLlmAdapter(service, () => null, {
+    fetchImpl: fetchQueue,
+    subscriptionWaitTimeoutMs: 2_000,
+  });
+
+  const q1 = collectText(adapterB.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Team A' }],
+  }));
+  await oneStarted;
+
+  const q2 = collectText(adapterB.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Team B' }],
+  }));
+
+  // Also test signal abort while waiting in FIFO queue
+  const ac = new AbortController();
+  const qAborted = collectText(adapterB.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    signal: ac.signal,
+    messages: [{ role: 'user', content: 'Team C aborted' }],
+  }));
+  ac.abort();
+  const abortedRes = await qAborted;
+  assert.equal(abortedRes.finish?.reason?.kind, 'aborted');
+
+  finishOne();
+  const [r1, r2] = await Promise.all([q1, q2]);
+  assert.equal(r1.text, 'queued-1');
+  assert.equal(r2.text, 'queued-2');
+  assert.equal(maxQueueInFlight, 1, 'Queued subscription slot must strictly serialize concurrency at 1');
+  assert.deepEqual(order, ['start-1', 'end-1', 'start-2', 'end-2']);
+
+  // Scenario C: Bounded queue timeout returns a clean concurrency error without corrupting the in-flight slot
+  let enterHold;
+  const holdEntered = new Promise((r) => { enterHold = r; });
+  let releaseHold;
+  const holdGate = new Promise((r) => { releaseHold = r; });
+  const adapterC = createModelSchedulerLlmAdapter(service, () => null, {
+    fetchImpl: async () => {
+      enterHold();
+      await holdGate;
+      return makeSseTextResponse('held-ok');
+    },
+    subscriptionWaitTimeoutMs: 40,
+  });
+  const h1 = collectText(adapterC.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Hold' }],
+  }));
+  await holdEntered;
+  const hTimeout = await collectText(adapterC.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'Timeout' }],
+  }));
+  assert.equal(hTimeout.finish?.reason?.kind, 'error');
+  assert.match(hTimeout.finish?.reason?.failure?.message || '', /subscription channel busy \(max concurrency 1\)/iu);
+  releaseHold();
+  const h1Res = await h1;
+  assert.equal(h1Res.text, 'held-ok');
+});
+
+test('DSH llm-adapter records main-chat token usage for both native dsh and HTTP routes and serves RPC stats/cleanup', async (t) => {
+  const service = await createTempService(t);
+  const p1 = await service.store.addProvider({
+    templateId: 'custom',
+    name: 'StatsRelay',
+    baseUrl: 'https://stats-relay.example.com/v1',
+    wireApi: 'chat',
+  });
+  await service.store.addKey(p1.id, { label: 'S1', secret: 'sk-stats-111111111111' });
+  await service.store.updateRouting({
+    workflowEnabled: false,
+    direct: [
+      { id: 'ds-http', providerId: p1.id, model: 'stats-model', label: 'StatsHTTP', enabled: true },
+      { id: 'ds-dsh', providerId: 'dsh', model: 'deepseek-chat', label: 'DSH', enabled: true },
+    ],
+  });
+
+  // 1. Third-party HTTP stream with usage chunk
+  const enc = new TextEncoder();
+  const fetchImpl = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'hello' } }] })}\n\n`));
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 420, completion_tokens: 80 } })}\n\n`));
+      controller.enqueue(enc.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+
+  const mockLlm = {
+    listProviders: () => [
+      { id: DIRECT_PROVIDER_ID, name: 'Model Scheduler' },
+      { id: 'deepseek-account', name: 'DeepSeek Account' },
+    ],
+    async *stream() {
+      yield { type: 'block-start', index: 0, blockType: 'text' };
+      yield { type: 'text-delta', index: 0, text: 'native hi' };
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'native hi' } };
+      yield { type: 'usage', inputTokens: 300, outputTokens: 120, cacheReadTokens: 50 };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+
+  const adapter = createModelSchedulerLlmAdapter(service, () => mockLlm, { fetchImpl });
+
+  // Stream HTTP route
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    sessionId: 'dsh-sess-1',
+    messages: [{ role: 'user', content: 'hi http' }],
+  })) { /* drain */ }
+
+  // Stream native DSH route explicitly
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: 'dsh/deepseek-chat',
+    sessionId: 'dsh-sess-1',
+    messages: [{ role: 'user', content: 'hi native' }],
+  })) { /* drain */ }
+
+  // Give fire-and-forget recordChatTokenUsage promises a moment to flush to store
+  await new Promise((r) => setTimeout(r, 60));
+
+  const statsRes = await service.dispatchRpc('app_get_token_stats', { range: '1h', source: 'chat' });
+  assert.equal(statsRes.ok, true);
+  assert.equal(statsRes.summary.inputTokens, 720);
+  assert.equal(statsRes.summary.outputTokens, 200);
+  assert.equal(statsRes.summary.cacheReadTokens, 50);
+  assert.equal(statsRes.summary.sessionCount, 1);
+  assert.equal(statsRes.selectedSession.conversationId, 'dsh-sess-1');
+  assert.equal(statsRes.selectedSession.tasks.length, 2);
+
+  // Clear via RPC
+  const clearRes = await service.dispatchRpc('app_clear_token_stats', { mode: 'all', dryRun: false });
+  assert.equal(clearRes.ok, true);
+  assert.equal(clearRes.deletedEvents, 2);
+  const afterClear = await service.dispatchRpc('app_get_token_stats', { range: '1h', source: 'all' });
+  assert.equal(afterClear.summary.totalTokens, 0);
+});

@@ -7,6 +7,8 @@
  * to preserve Redline A1 (zero main-chat takeover in Antigravity).
  */
 
+import { buildChatTokenEvent } from '#core/token-stats.mjs';
+
 function makeShortId() {
   try {
     if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -130,6 +132,16 @@ export function createDirectRoutingExtension({ defaultDirectSlot = null } = {}) 
         typeof cfg.routing.directModelEnabled !== 'boolean'
       ) {
         throw paramErr();
+      }
+    },
+    attachMethods: (proto) => {
+      if (!proto || typeof proto !== 'object') return;
+      if (typeof proto.recordChatTokenUsage !== 'function') {
+        proto.recordChatTokenUsage = async function recordChatTokenUsage(params) {
+          const ev = buildChatTokenEvent(params);
+          if (!ev) return { added: false };
+          return this.recordTokenUsageEvent(ev);
+        };
       }
     },
   };

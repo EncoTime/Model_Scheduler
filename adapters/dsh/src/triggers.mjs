@@ -122,6 +122,7 @@ export function buildWorkflowSkillContent(config = {}) {
     '',
     `Trigger mode: \`${triggerMode}\`.`,
     `Active triggers: ${phrases.length > 0 ? phrases.map((p) => `\`${p}\``).join(', ') : '(none)'}.`,
+    'DSH Agent Teams compatibility: automatically yields per session whenever DeepSeek Harness Agent Teams is enabled.',
   ];
   const scenarioBlock =
     config?.routing?.workflowEnabled === false
@@ -155,7 +156,7 @@ export function buildWorkflowPromptText(config = {}) {
   if (triggerMode === 'global') {
     return [
       '[Model Scheduler: Global Mode Active]',
-      'For substantive coding, refactoring, debugging, or multi-file analysis tasks, orchestrate via `run_detail_plan` (Stage 2 read-only) and `run_code_implement` (Stage 3 write) before completing Stage 4 review. Never bypass Stage 2/3 with direct source edits (including self-edits). Read-only analysis/review tasks stop after `run_detail_plan` without calling `run_code_implement`. Simple Q&A, pure prose docs (`.md`/`.mdx`/`.txt`), console requests, or explicit user opt-outs stay on the native model.',
+      'For substantive coding, refactoring, debugging, or multi-file analysis tasks, orchestrate via `run_detail_plan` (Stage 2 read-only) and `run_code_implement` (Stage 3 write) before completing Stage 4 review. Never bypass Stage 2/3 with direct source edits (including self-edits). Read-only analysis/review tasks stop after `run_detail_plan` without calling `run_code_implement`. Simple Q&A, pure prose docs (`.md`/`.mdx`/`.txt`), console requests, or explicit user opt-outs stay on the native model. Automatically yield to DeepSeek Harness Agent Teams whenever Agent Teams is enabled for the current session.',
     ].join('\n');
   }
   const hasCustom = phrases.some((p) => p.toLowerCase() !== 'model scheduler');
@@ -182,7 +183,7 @@ export function getActiveTriggerPhrases(triggers) {
 
 function formatSkillDescriptionFromPhrases(phrases) {
   const quoted = phrases.map((p) => JSON.stringify(String(p))).join(', ');
-  return `On-demand 4-stage multi-model engineering workflow powered by Model Scheduler. Trigger ONLY when the user's message contains one of these trigger phrases (any language): ${quoted}. Do NOT trigger for simple Q&A or routine single-model tasks without these trigger phrases.`;
+  return `On-demand 4-stage multi-model engineering workflow powered by Model Scheduler. Trigger ONLY when the user's message contains one of these trigger phrases (any language): ${quoted}. Do NOT trigger for simple Q&A or routine single-model tasks without these trigger phrases. Automatically yield whenever DeepSeek Harness Agent Teams is enabled for the current session.`;
 }
 
 export function measureSkillDescriptionLength(triggers) {
@@ -191,7 +192,7 @@ export function measureSkillDescriptionLength(triggers) {
 
 export function buildSkillDescription(triggers, triggerMode = 'keywords') {
   if (triggerMode === 'global') {
-    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (run_detail_plan / run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after run_detail_plan without calling run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), or explicit user opt-outs.';
+    return '4-stage multi-model engineering workflow powered by Model Scheduler (Global Mode active). Automatically run this workflow for substantive engineering, coding, debugging, refactoring, or codebase analysis tasks without waiting for a trigger keyword. Never bypass Stage 2/3 (run_detail_plan / run_code_implement) with direct source edits, including self-edits to Model Scheduler. Read-only analysis/review tasks end after run_detail_plan without calling run_code_implement. Skip simple Q&A, chitchat, console/quota requests, pure docs (.md/.mdx/.txt), or explicit user opt-outs. Automatically yield whenever DeepSeek Harness Agent Teams is enabled for the current session.';
   }
   const phrases = getActiveTriggerPhrases(triggers);
   const fitted = [];

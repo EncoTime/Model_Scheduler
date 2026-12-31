@@ -15,6 +15,7 @@ export const UI_TAB_MODULE_FILES = Object.freeze([
   'packages/ui/src/tabs/keys.js',
   'packages/ui/src/tabs/clis.js',
   'packages/ui/src/tabs/triggers.js',
+  'packages/ui/src/tabs/stats.js',
   'packages/ui/src/tabs/runs.js',
 ]);
 

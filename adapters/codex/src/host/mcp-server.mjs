@@ -4,6 +4,7 @@
  * Launches the authenticated loopback 9-tab visual console lazily on `open_scheduler_console`.
  */
 
+import { randomBytes } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +30,22 @@ const NESTED_SERVER_INSTRUCTIONS =
 export async function startCodexMcpServer() {
   const here = dirname(fileURLToPath(import.meta.url));
   const pluginRoot = process.env.PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT || resolve(here, '..');
+  const mcpSessionFallbackId = `codex-${randomBytes(6).toString('hex')}`;
+  const resolveCodexSessionId = (args, extra) => {
+    const candidates = [
+      args?.conversationId,
+      args?.sessionId,
+      extra?._meta?.conversationId,
+      extra?._meta?.rootConversationId,
+      extra?._meta?.sessionId,
+      extra?.sessionId,
+      mcpSessionFallbackId,
+    ];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    return mcpSessionFallbackId;
+  };
   const service = new ModelSchedulerCodexService({ pluginRoot });
   await service.init();
 
@@ -113,6 +130,7 @@ export async function startCodexMcpServer() {
         workspacePath: z.string().min(1).describe('Absolute path to the target local workspace.'),
         contextSummary: z.string().optional().describe('Optional concise findings from Stage 1 research.'),
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
+        conversationId: z.string().optional().describe('Optional host session/conversation identifier.'),
         sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
         presetId: z.string().optional().describe('Optional matched scenario preset ID.'),
@@ -125,9 +143,10 @@ export async function startCodexMcpServer() {
       },
     },
     async (args, extra) => {
+      const sessionId = resolveCodexSessionId(args, extra);
       const res = await service.runStageTool({
         stage: 'plan',
-        args,
+        args: { ...args, sessionId, conversationId: sessionId },
         signal: extra?.signal,
       });
       return {
@@ -152,6 +171,7 @@ export async function startCodexMcpServer() {
           .optional()
           .describe('Workspace-relative target file boundaries (required and disjoint for parallel mode).'),
         preferredProvider: z.string().optional().describe('Optional one-shot provider id or display name override.'),
+        conversationId: z.string().optional().describe('Optional host session/conversation identifier.'),
         sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
         presetId: z.string().optional().describe('Optional matched scenario preset ID.'),
@@ -164,9 +184,10 @@ export async function startCodexMcpServer() {
       },
     },
     async (args, extra) => {
+      const sessionId = resolveCodexSessionId(args, extra);
       const res = await service.runStageTool({
         stage: 'implement',
-        args,
+        args: { ...args, sessionId, conversationId: sessionId },
         signal: extra?.signal,
       });
       return {

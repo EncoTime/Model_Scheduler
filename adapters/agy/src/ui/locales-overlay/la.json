@@ -30,5 +30,6 @@
   "triggerYieldOrchGlobalOn": "Activum: Model Scheduler intermittitur dum modus Orchestrator Antigravity adhibetur, et sponte resumit cum ad aliud exemplar transis.",
   "triggerYieldOrchGlobalOff": "Inactivum: Model Scheduler opera programmandi et analysis sponte suscipere pergit etiam dum modus Orchestrator Antigravity adhibetur.",
   "toastOrchestratorYieldSaved": "Consilium cessionis Orchestrator servatum est",
-  "errCustomOpencodeDisallowed": "Canales proprii CLI subscriptionis officiali OpenCode coniungi non possunt"
+  "errCustomOpencodeDisallowed": "Canales proprii CLI subscriptionis officiali OpenCode coniungi non possunt",
+  "statsAgyComplianceTip": "Monitum regularum: secundum leges Antigravity, hic solum opera per Model Scheduler acta numerantur, sine rationibus colloquii nativi Antigravity."
 }

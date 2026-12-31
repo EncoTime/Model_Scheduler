@@ -185,3 +185,16 @@ test('DSH routing.renderTopCards hides card when signed out or unavailable and r
   assert.match(signedInHtml, /dsh-quota-card/u);
   assert.match(signedInHtml, /42\.5 CNY/u);
 });
+
+test('DSH triggers extension keeps no manual Agent Teams toggle and documents mandatory auto-yield across all 6 locale tips', async () => {
+  const ext = createDshExtensions({ uiState: {}, tr: (k) => k });
+  assert.equal(ext.triggers?.renderModeCardExtra, undefined, 'DSH Agent Teams yield must be mandatory with no toggle switch');
+
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
+    const dict = JSON.parse(await readFile(join(rootDir, 'adapters', 'dsh', 'src', 'client', 'locales-overlay', `${lang}.json`), 'utf8'));
+    assert.ok(dict.triggerModeKeywordsHint, `${lang} must define triggerModeKeywordsHint`);
+    assert.ok(dict.triggerModeGlobalHint, `${lang} must define triggerModeGlobalHint`);
+    assert.ok(dict.workflowToggleDescOn.startsWith('• ') && dict.workflowToggleDescOn.includes('\n• '), `${lang} workflowToggleDescOn should use concise bullet points`);
+    assert.ok(dict.directQueueHint.startsWith('• ') && dict.directQueueHint.includes('\n• '), `${lang} directQueueHint should use concise bullet points`);
+  }
+});

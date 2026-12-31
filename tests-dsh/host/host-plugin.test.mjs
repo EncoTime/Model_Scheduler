@@ -407,3 +407,113 @@ test('built lib/index.js loads cleanly and exports Cordis plugin entry', async (
   assert.equal(typeof built.apply, 'function');
   assert.equal(typeof built.ModelSchedulerService, 'function');
 });
+
+test('DSH Agent Teams mandatory session-scoped auto-yield hides workflow tools/prompts and lifts write gate', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ms-dsh-team-yield-'));
+  const registeredTools = [];
+  const registeredSections = [];
+  const teamSessions = new Set(['team-sess-1']);
+
+  const ctx = createMockCtx({
+    profileContext: { name: 'web' },
+    agentTeams: {
+      isEnabled: (agent) => Boolean(agent?.session?.id && teamSessions.has(agent.session.id)),
+    },
+    tools: {
+      register: (def, opts) => {
+        registeredTools.push({ def, opts });
+        return () => {};
+      },
+    },
+    skills: {
+      register: () => () => {},
+    },
+    systemPrompt: {
+      section: (sec, opts) => {
+        registeredSections.push({ sec, opts });
+        return () => {};
+      },
+    },
+  });
+
+  const prevDepth = process.env.MODEL_SCHEDULER_DEPTH;
+  const prevDisableHooks = process.env.MODEL_SCHEDULER_DISABLE_HOOKS;
+  delete process.env.MODEL_SCHEDULER_DEPTH;
+  delete process.env.MODEL_SCHEDULER_DISABLE_HOOKS;
+
+  try {
+    await apply(ctx, { dataDir });
+    const service = ctx.get('modelScheduler');
+    const teamAgent = { session: { id: 'team-sess-1' } };
+    const normalAgent = { session: { id: 'normal-sess-2' } };
+
+    // No configurable toggle field is stored — auto-yield is always enforced per session
+    assert.equal('agentTeamYield' in service.store.config, false);
+
+    // 1. Workflow tools carry native `{ when }` filter that hides them ONLY for Agent Teams sessions
+    const planEntry = registeredTools.find((t) => t.def.name === 'run_detail_plan');
+    const implEntry = registeredTools.find((t) => t.def.name === 'run_code_implement');
+    const pollEntry = registeredTools.find((t) => t.def.name === 'poll_scheduler_run');
+    const consoleEntry = registeredTools.find((t) => t.def.name === 'open_scheduler_console');
+    const summaryEntry = registeredTools.find((t) => t.def.name === 'get_routing_summary');
+    assert.equal(typeof planEntry?.opts?.when, 'function');
+    assert.equal(typeof implEntry?.opts?.when, 'function');
+    assert.equal(typeof pollEntry?.opts?.when, 'function');
+    assert.equal(consoleEntry?.opts, undefined, 'open_scheduler_console must remain visible in Agent Teams');
+    assert.equal(summaryEntry?.opts, undefined, 'get_routing_summary must remain visible in Agent Teams');
+
+    assert.equal(planEntry.opts.when({ agent: teamAgent }), false);
+    assert.equal(implEntry.opts.when({ agent: teamAgent }), false);
+    assert.equal(pollEntry.opts.when({ agent: teamAgent }), false);
+    assert.equal(planEntry.opts.when({ agent: normalAgent }), true);
+    assert.equal(implEntry.opts.when({ agent: normalAgent }), true);
+
+    // Defensive execute() guard returns clean yielded status if called anyway
+    const yieldedPlan = await planEntry.def.execute({ task: 'x', workspacePath: dataDir }, { agent: teamAgent });
+    assert.equal(yieldedPlan.ok, false);
+    assert.equal(yieldedPlan.status, 'yielded');
+
+    // 2. Workflow prompt sections hide via `{ when }` while colab-presets stays active
+    const wfSec = registeredSections.find((s) => s.sec.name === 'model-scheduler:workflow');
+    const presetSec = registeredSections.find((s) => s.sec.name === 'model-scheduler:scenario-presets');
+    const stage1Sec = registeredSections.find((s) => s.sec.name === 'model-scheduler:stage1-prompt');
+    const colabSec = registeredSections.find((s) => s.sec.name === 'model-scheduler:colab-presets');
+    assert.equal(wfSec.opts.when({ agent: teamAgent }), false);
+    assert.equal(presetSec.opts.when({ agent: teamAgent }), false);
+    assert.equal(stage1Sec.opts.when({ agent: teamAgent }), false);
+    assert.equal(wfSec.opts.when({ agent: normalAgent }), true);
+    assert.equal(colabSec.opts, undefined, 'colab-presets stays available in Agent Teams');
+
+    // 3. Global mode write-gate always yields for Agent Teams sessions while still gating normal sessions
+    await service.store.updateTriggerMode('global');
+    const hooks = createHookController(ctx, service);
+    hooks.onPreStep({ agent: teamAgent, turn: 1, messages: [{ role: 'user', content: 'implement feature' }] });
+    assert.equal(
+      hooks.evaluatePreExecute({ agent: teamAgent, name: 'edit', arguments: { path: 'src/app.ts' } }).kind,
+      'allow',
+    );
+    hooks.onPreStep({ agent: normalAgent, turn: 1, messages: [{ role: 'user', content: 'implement feature' }] });
+    assert.equal(
+      hooks.evaluatePreExecute({ agent: normalAgent, name: 'edit', arguments: { path: 'src/app.ts' } }).kind,
+      'deny',
+    );
+
+    // 4. Turning off Agent Teams on that session restores workflow tools, prompt sections, and write gate immediately
+    teamSessions.delete('team-sess-1');
+    assert.equal(planEntry.opts.when({ agent: teamAgent }), true);
+    assert.equal(wfSec.opts.when({ agent: teamAgent }), true);
+    hooks.onPreStep({ agent: teamAgent, turn: 2, messages: [{ role: 'user', content: 'implement feature' }] });
+    assert.equal(
+      hooks.evaluatePreExecute({ agent: teamAgent, name: 'edit', arguments: { path: 'src/app.ts' } }).kind,
+      'deny',
+    );
+
+    await ctx.disposeAll();
+  } finally {
+    if (prevDepth === undefined) delete process.env.MODEL_SCHEDULER_DEPTH;
+    else process.env.MODEL_SCHEDULER_DEPTH = prevDepth;
+    if (prevDisableHooks === undefined) delete process.env.MODEL_SCHEDULER_DISABLE_HOOKS;
+    else process.env.MODEL_SCHEDULER_DISABLE_HOOKS = prevDisableHooks;
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

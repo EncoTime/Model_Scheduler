@@ -67,8 +67,12 @@ export const FORBIDDEN_CODEX_PATTERNS = Object.freeze([
   { id: 'hermes-backup-format', pattern: /model-scheduler-hermes-backup/u },
   { id: 'hermes-data-dir-env', pattern: /MODEL_SCHEDULER_HERMES_DATA_DIR/u },
   { id: 'hermes-config-sync', pattern: /hermes-config-sync|\bsyncHermesHostConfig\b|\brestoreHermesHostConfig\b/u },
-  // Private Codex auth scraping
+  // Private Codex auth & session transcript scraping
   { id: 'codex-auth-json-scrape', pattern: /\.codex[\\/]auth\.json/u },
+  { id: 'codex-sessions-scrape', pattern: /\.codex[\\/](?:sessions|history\.jsonl)\b/u },
+  { id: 'host-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
+  { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
+  { id: 'vscode-state-db-scrape', pattern: /\bstate\.vscdb\b/u },
   // Machine-local absolute path leaks
   { id: 'leak-macos-users', pattern: /\/Users\/[A-Za-z0-9._-]+\//u },
   { id: 'leak-macos-volumes', pattern: /\/Volumes\/[A-Za-z0-9._-]+\//u },

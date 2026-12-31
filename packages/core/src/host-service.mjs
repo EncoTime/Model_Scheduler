@@ -2612,6 +2612,29 @@ export class ModelSchedulerHostService {
         return { ok: true, runs: [] };
       }
 
+      case 'app_get_token_stats': {
+        await this.reloadAndSync();
+        return this.store.getTokenStats({
+          range: args.range,
+          source: args.source,
+          query: args.query,
+          sessionId: args.sessionId,
+          sortBy: args.sortBy,
+          limit: args.limit,
+        });
+      }
+
+      case 'app_clear_token_stats': {
+        await this.reloadAndSync();
+        return this.store.clearTokenStats({
+          mode: args.mode,
+          preset: args.preset,
+          fromTs: args.fromTs,
+          toTs: args.toTs,
+          dryRun: Boolean(args.dryRun),
+        });
+      }
+
       case 'app_get_diagnostics': {
         await this.reloadAndSync();
         const report = buildDiagnosticsReport({

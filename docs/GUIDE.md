@@ -13,7 +13,7 @@
 - [1. 3-Minute Quick Start](#1-3-minute-quick-start)
   - [1.1 Four-Step First-Run Loop](#11-four-step-first-run-loop)
   - [1.2 Top Status Bar & Common Controls](#12-top-status-bar--common-controls)
-- [2. Complete Walkthrough of All 10 Tabs](#2-complete-walkthrough-of-all-10-tabs)
+- [2. Complete Walkthrough of All 11 Tabs](#2-complete-walkthrough-of-all-11-tabs)
   - [2.1 Quotas (Live Balances & Adaptive API Grid)](#21-quotas-live-balances--adaptive-api-grid)
   - [2.2 Routing (Queues, Dual Switches & Scenario Presets)](#22-routing-queues-dual-switches--scenario-presets)
   - [2.3 Providers & Models](#23-providers--models)
@@ -21,9 +21,10 @@
   - [2.5 CLI Tools (Official Coding CLI Manager)](#25-cli-tools-official-coding-cli-manager)
   - [2.6 Colab Workbench (Optional Cloud GPU / TPU)](#26-colab-workbench-optional-cloud-gpu--tpu)
   - [2.7 Triggers (On-Demand vs. Global Takeover)](#27-triggers-on-demand-vs-global-takeover)
-  - [2.8 Backup (Secret-Free Config Migration)](#28-backup-secret-free-config-migration)
-  - [2.9 Traces & Diagnostics (History, Logs & Updates)](#29-traces--diagnostics-history-logs--updates)
-  - [2.10 Language](#210-language)
+  - [2.8 Stats (Token Trends, Session Breakdown & Range Cleanup)](#28-stats-token-trends-session-breakdown--range-cleanup)
+  - [2.9 Backup (Secret-Free Config Migration)](#29-backup-secret-free-config-migration)
+  - [2.10 Traces & Diagnostics (History, Logs & Updates)](#210-traces--diagnostics-history-logs--updates)
+  - [2.11 Language](#211-language)
 - [3. Ready-to-Import JSON Preset Library (Links)](#3-ready-to-import-json-preset-library-links)
   - [3.1 Engineering Scenario Presets (6-Preset Starter Pack + 4 Extensions)](#31-engineering-scenario-presets-6-preset-starter-pack--4-extensions)
   - [3.2 Google Colab 4-Tier Image & Video Presets (MiniMax H3 L1–L4)](#32-google-colab-4-tier-image--video-presets-minimax-h3-l1l4)
@@ -66,7 +67,7 @@
 
 ---
 
-## 2. Complete Walkthrough of All 10 Tabs
+## 2. Complete Walkthrough of All 11 Tabs
 
 ### 2.1 Quotas (Live Balances & Adaptive API Grid)
 
@@ -336,48 +337,74 @@ Add phrases in any language (1–60 chars, up to 20 total). The built-in `Model 
 
 ---
 
-### 2.8 Backup (Secret-Free Config Migration)
+### 2.8 Stats (Token Trends, Session Breakdown & Range Cleanup)
 
-#### 2.8.1 Generate & Download Backup
+![Annotated Stats Tab](./images/guide-stats-en.png)
 
-Click **Generate Backup** to create a version-tagged JSON snapshot, then **Copy** or **Download JSON**.
+> Red callouts in the image: ① 8 time-range presets (`5m` to `1Y`) ② Range-based data cleanup trigger ③ Stacked input/output trend chart & provider/model breakdown ④ Per-session (`conversationId`) task drill-down
 
-#### 2.8.2 Verified Import & Local Items Always Preserved
+#### 2.8.1 Eight Time Windows, Actual Usage Accounting & Platform Scope
 
-Pick a `.json` file or paste backup JSON and click **Verify & Import**. API keys and tokens are **never** exported or overwritten; your local **language preference** is always kept local, and local Colab presets are preserved if a backup omits them. Older versions safely reject backups from newer versions.
+- **8 Time Windows**: Switch instantly between **5m / 15m / 1h / 6h / 12h / 1d / 1M / 1Y**. Four KPI cards summarize total tokens (with period-over-period delta), input tokens (with cache reads), output tokens (with reasoning tokens), and active sessions/tasks.
+- **Actual Usage Accounting**: Accumulates all real tokens incurred across every executed attempt, including retries, failover hops, and race/ensemble branches.
+- **Platform Scope**:
+  - On **Google Antigravity**, for compliance reasons Model Scheduler never reads or probes Antigravity's native main conversation usage—a dedicated compliance tip at the top clarifies that only plugin-dispatched planning and implementation runs are counted.
+  - On **DeepSeek Harness / OpenCode / Codex / Pi / Hermes**, a source selector (**All / Workflow / Chat**) lets you combine or separate plugin-routed main chat calls and multi-model workflow runs.
+
+#### 2.8.2 Session-Level (`conversationId`) & Per-Task Drill-Down
+
+- The lower master-detail panel groups usage by `conversationId` on the left (with live search, copyable session ID, and sorting by **Most Tokens** or **Most Recent**).
+- Selecting any session displays its per-task breakdown table on the right—showing stage/source badge, provider & model, attempt count, duration, input/output/total tokens, and timestamp.
+
+#### 2.8.3 Range-Based Local Data Cleanup
+
+- Click **Clear Data** to open the cleanup drawer with 4 modes: **Last (`5m`–`1M`)**, **Older than (`1d`–`90d`)**, **Custom Start/End Range**, or **Clear All**.
+- Every selection runs a live preview showing how many events will be deleted and how many remain before you confirm. Clearing stats only affects local token statistics and never removes config or run history.
 
 ---
 
-### 2.9 Traces & Diagnostics (History, Logs & Updates)
+### 2.9 Backup (Secret-Free Config Migration)
+
+#### 2.9.1 Generate & Download Backup
+
+Click **Generate Backup** to create a version-tagged JSON snapshot, then **Copy** or **Download JSON**.
+
+#### 2.9.2 Verified Import & Local Items Always Preserved
+
+Pick a `.json` file or paste backup JSON and click **Verify & Import**. API keys, tokens, and local token statistics are **never** exported or overwritten; your local **language preference** is always kept local, and local Colab presets are preserved if a backup omits them. Older versions safely reject backups from newer versions.
+
+---
+
+### 2.10 Traces & Diagnostics (History, Logs & Updates)
 
 ![Annotated Traces & Diagnostics Tab](./images/guide-runs-backup-en.png)
 
 > Red callouts in the image: ① Conversation list ② Trace chain, preset badge & modified files ③ Copy redacted diagnostics button
 
-#### 2.9.1 Run History, Scenario Preset Badges, Files & Token Counts
+#### 2.10.1 Run History, Scenario Preset Badges, Files & Token Counts
 
 - Left sidebar groups runs by conversation (workspace name, stage dots, time, duration); click a conversation ID to copy it.
 - Right cards show stage, mode, **preset badge** (e.g. `Preset: Debug & Bugfix`), **`Fallback used`** badge when a preferred model wasn't available (hover for details), attempt trace chain, modified files, and token counts.
 - Running tasks show **Abort Run** / **Abort All** buttons.
 
-#### 2.9.2 Logs & Redacted Diagnostics
+#### 2.10.2 Logs & Redacted Diagnostics
 
 - **Diagnostics**: Copies a safe report with **zero API keys, zero prompt text, and zero local paths** for troubleshooting or bug reports.
 - **Logs**: Toggle logging, filter by level (`info`/`warn`/`error`) or category, adjust retention hours, or clear logs.
 
-#### 2.9.3 GitHub Update Source & Verified In-App Upgrades
+#### 2.10.3 GitHub Update Source & Verified In-App Upgrades
 
 Expand the updater card at the bottom to check GitHub releases, configure a custom `owner/repo` source, and run checksum-verified background updates. On Hermes Agent, updates are managed directly via `hermes plugins update model-scheduler` (no in-app update button).
 
 ---
 
-### 2.10 Language
+### 2.11 Language
 
-#### 2.10.1 Sync App Language & English Fallback
+#### 2.11.1 Sync App Language & English Fallback
 
 Defaults to **Sync App Language**, updating live whenever your app language changes. Unsupported app languages fall back automatically to **English**.
 
-#### 2.10.2 Manual Selection (6 Built-In Languages)
+#### 2.11.2 Manual Selection (6 Built-In Languages)
 
 Switch manually anytime between **简体中文, English, 日本語, 한국어, Русский, and Latina**. Your choice stays local and is never overwritten by backups.
 
