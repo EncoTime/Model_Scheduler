@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "残高通知（CU、0 でオフ）",
   "colabOpenBilling": "Colab プラン管理 / チャージ ↗",
   "copyCommand": "コマンドをコピー",
+  "clickToCopyCommand": "クリックしてコマンドをコピー",
   "toastCommandCopied": "コマンドをコピーしました",
   "toastColabQuotaRefreshed": "Google Colab コンピュートを更新しました",
   "toastColabSettingsSaved": "Google Colab 監視設定を保存しました",

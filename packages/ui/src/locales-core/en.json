@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "Low-balance alert (CU, 0 off)",
   "colabOpenBilling": "Manage Colab Plan / Refill ↗",
   "copyCommand": "Copy Command",
+  "clickToCopyCommand": "Click to copy command",
   "toastCommandCopied": "Command copied",
   "toastColabQuotaRefreshed": "Google Colab compute refreshed",
   "toastColabSettingsSaved": "Google Colab monitor settings saved",

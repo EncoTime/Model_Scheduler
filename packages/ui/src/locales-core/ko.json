@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "저잔액 알림 (CU, 0 끄기)",
   "colabOpenBilling": "Colab 요금제 / 충전 ↗",
   "copyCommand": "명령 복사",
+  "clickToCopyCommand": "클릭하여 명령 복사",
   "toastCommandCopied": "명령이 복사되었습니다",
   "toastColabQuotaRefreshed": "Google Colab 연산량이 새로고침되었습니다",
   "toastColabSettingsSaved": "Google Colab 모니터링 설정이 저장되었습니다",

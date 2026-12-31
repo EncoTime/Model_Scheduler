@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "Monitum reliqui parvi (CU, 0 silent)",
   "colabOpenBilling": "Consilium Colab / Refice ↗",
   "copyCommand": "Iussum Exscribe",
+  "clickToCopyCommand": "Preme ad iussum exscribendum",
   "toastCommandCopied": "Iussum exscriptum est",
   "toastColabQuotaRefreshed": "Computatio Google Colab renovata est",
   "toastColabSettingsSaved": "Optiones custodiae Google Colab servatae sunt",

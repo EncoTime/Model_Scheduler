@@ -2880,3 +2880,25 @@ test('model picker renders Scheme A1 footer with select-all and clear-selected b
   assert.match(providersSrc, /byId\('btn-clear-selected-models'\)\?\.addEventListener\('click'/u);
   assert.match(providersSrc, /selectedSet\.clear\(\)/u);
 });
+
+test('terminal command blocks (.cmd-code) support click and keyboard auto-copy across all 6 locales', async () => {
+  const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
+  const cssSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'styles', 'base.css'), 'utf8');
+
+  assert.match(controllerSrc, /panelRoot\.querySelectorAll\('\.cmd-code'\)\.forEach/u);
+  assert.match(controllerSrc, /tr\('clickToCopyCommand'\)/u);
+  assert.match(controllerSrc, /codeEl\.setAttribute\('role',\s*'button'\)/u);
+  assert.match(controllerSrc, /codeEl\.classList\.add\('is-copied'\)/u);
+  assert.match(controllerSrc, /codeEl\.addEventListener\('keydown'/u);
+  assert.match(cssSrc, /\.ms-root\s+\.cmd-code\s*\{[\s\S]*?cursor:\s*pointer;/u);
+  assert.match(cssSrc, /\.ms-root\s+\.cmd-code\.is-copied\s*\{/u);
+  assert.match(cssSrc, /\.ms-root\s+\.cmd-code:hover\s*\{/u);
+
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
+    const dict = await readAgyLocaleDict(lang);
+    assert.ok(
+      typeof dict.clickToCopyCommand === 'string' && dict.clickToCopyCommand.trim().length > 0,
+      `${lang}.json missing non-empty clickToCopyCommand`,
+    );
+  }
+});

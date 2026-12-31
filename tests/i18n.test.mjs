@@ -241,7 +241,7 @@ test('all 6 locales have 466 keys and translateServerMessage maps config-locked 
 
   for (const lang of ['zh', 'en', 'ja', 'ko', 'ru', 'la']) {
     const dict = await readAgyLocaleDict(lang);
-    assert.equal(Object.keys(dict).length, 836, `${lang}.json must have exactly 836 keys`);
+    assert.equal(Object.keys(dict).length, 837, `${lang}.json must have exactly 837 keys`);
     if (lang === 'zh') {
       const hostWordHits = Object.entries(dict).filter(([, v]) => String(v).includes('宿主'));
       assert.deepEqual(hostWordHits, [], `zh.json must not contain 宿主 wording: ${JSON.stringify(hostWordHits)}`);

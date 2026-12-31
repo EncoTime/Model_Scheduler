@@ -88,17 +88,17 @@ test('SchedulerStore persists quotaCardOrder across routing updates and backups'
     await assert.rejects(() => store.updateRouting({ quotaCardOrder: ['bad'] }));
     await assert.rejects(() => store.updateRouting({ quotaCardOrder: ['agy', 'agy'] }));
 
-    const backup = store.exportSafeConfig('3.5.1');
+    const backup = store.exportSafeConfig('3.5.2');
     assert.deepEqual(backup.config.routing.quotaCardOrder, customOrder);
 
     // Import legacy backup without quotaCardOrder -> defaults cleanly to []
     const legacyBackup = structuredClone(backup);
     delete legacyBackup.config.routing.quotaCardOrder;
-    await store.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.1' });
+    await store.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.2' });
     assert.deepEqual(store.config.routing.quotaCardOrder, []);
 
     // Re-import backup with customOrder
-    await store.importSafeConfig(backup, { currentPluginVersion: '3.5.1' });
+    await store.importSafeConfig(backup, { currentPluginVersion: '3.5.2' });
     assert.deepEqual(store.config.routing.quotaCardOrder, customOrder);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
@@ -256,11 +256,11 @@ test('SchedulerStore persists providerQuotaOrder, validates input, prunes delete
     assert.deepEqual(reloaded.config.routing.providerQuotaOrder, [p3.id, p2.id]);
 
     // Legacy backup without providerQuotaOrder defaults cleanly to []
-    const backup = reloaded.exportSafeConfig('3.5.1');
+    const backup = reloaded.exportSafeConfig('3.5.2');
     assert.deepEqual(backup.config.routing.providerQuotaOrder, [p3.id, p2.id]);
     const legacyBackup = structuredClone(backup);
     delete legacyBackup.config.routing.providerQuotaOrder;
-    await reloaded.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.1' });
+    await reloaded.importSafeConfig(legacyBackup, { currentPluginVersion: '3.5.2' });
     assert.deepEqual(reloaded.config.routing.providerQuotaOrder, []);
   } finally {
     await rm(dataDir, { recursive: true, force: true });

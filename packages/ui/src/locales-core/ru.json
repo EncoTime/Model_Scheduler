@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "Уведомление о низком балансе (CU, 0 выкл.)",
   "colabOpenBilling": "Тариф / пополнение Colab ↗",
   "copyCommand": "Копировать команду",
+  "clickToCopyCommand": "Нажмите, чтобы скопировать команду",
   "toastCommandCopied": "Команда скопирована",
   "toastColabQuotaRefreshed": "Баланс Google Colab обновлён",
   "toastColabSettingsSaved": "Настройки мониторинга Google Colab сохранены",

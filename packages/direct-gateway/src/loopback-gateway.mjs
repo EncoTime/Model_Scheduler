@@ -426,7 +426,7 @@ export class DirectGatewayServer {
   constructor({
     service,
     nativeCli = '',
-    version = '3.5.1',
+    version = '3.5.2',
     fetchImpl = fetch,
     logger = null,
     host = '127.0.0.1',
@@ -436,7 +436,7 @@ export class DirectGatewayServer {
   } = {}) {
     this.service = service;
     this.nativeCli = nativeCli;
-    this.version = String(version || '3.5.1');
+    this.version = String(version || '3.5.2');
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.host = host === '127.0.0.1' ? host : '127.0.0.1';

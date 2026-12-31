@@ -7,7 +7,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.5.1';
+export const FALLBACK_VERSION = '3.5.2';
 
 export const HERMES_PLATFORM_PROFILE = Object.freeze({
   id: 'hermes',
@@ -89,7 +89,7 @@ export function createHermesExtensions(api) {
             <span class="badge ${running ? 'badge-ok' : 'badge-muted'}">${esc(tr(running ? 'directGwRunning' : 'directGwStopped'))}</span>
             <span class="badge ${synced ? 'badge-info' : 'badge-muted'}">${esc(tr(synced ? 'directGwSynced' : 'directGwNotSynced'))}</span>
           </div>
-          ${v1BaseUrl ? `<code class="mono cmd-code">${esc(v1BaseUrl)}</code>` : ''}
+          ${v1BaseUrl ? `<code class="mono cmd-code" data-copy-toast-key="toastCopied" title="${esc(tr('directGwCopyUrlBtn'))}">${esc(v1BaseUrl)}</code>` : ''}
         </div>
         <div class="muted direct-gw-hint">${esc(tr('directGwHint'))}</div>
         <div class="direct-gw-actions">

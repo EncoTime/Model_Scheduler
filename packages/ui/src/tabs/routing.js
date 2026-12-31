@@ -1150,7 +1150,7 @@ export function createRoutingTab(ctx) {
             <div class="notice warn notice-stack">
               <span>${esc(tr('colabNotLoggedIn'))}</span>
               <div class="cmd-row">
-                <code class="mono cmd-code">${esc(loginCmd)}</code>
+                <code class="mono cmd-code" data-colab-login-cmd="1">${esc(loginCmd)}</code>
                 <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(loginCmd)}" data-colab-login-cmd="1">${esc(tr('copyCommand'))}</button>
               </div>
             </div>`;

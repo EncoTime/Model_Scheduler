@@ -489,6 +489,7 @@
   "colabLowBalThresholdLabel": "低余额提醒（CU，0 关闭）",
   "colabOpenBilling": "前往 Colab 管理订阅 / 充值 ↗",
   "copyCommand": "复制命令",
+  "clickToCopyCommand": "点击复制命令",
   "toastCommandCopied": "命令已复制",
   "toastColabQuotaRefreshed": "Google Colab 算力已刷新",
   "toastColabSettingsSaved": "Google Colab 监控设置已保存",

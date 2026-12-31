@@ -48,7 +48,7 @@ export const HERMES_STORE_PROFILE = {
   providerTemplates: HERMES_PROVIDER_TEMPLATES,
   backupFormat: 'model-scheduler-hermes-backup',
   defaultHostSurface: 'cli',
-  defaultPluginVersion: '3.5.1',
+  defaultPluginVersion: '3.5.2',
   defaultUpdaterRepo: 'EncoTime/Model_Scheduler',
   defaultUpdaterAssetName: 'hermes-model-scheduler.zip',
   resolveHostDataSurface,

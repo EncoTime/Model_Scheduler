@@ -479,7 +479,7 @@ describe('Round-2 v3.4.4 sandbox audit regression suite (0 P0 + 9 P1)', () => {
         isEditingFormInput: () => false,
         translateServerMessage: (_l, m) => m,
         topUpdateBtn: makeFakeButton('top-update'),
-        FALLBACK_VERSION: '3.5.1',
+        FALLBACK_VERSION: '3.5.2',
       });
       ext.routing.bindEvents({}, { saveRoutingLocked: async () => true });
       const clickP = buttons['btn-direct-gw-sync'].click();
@@ -532,7 +532,7 @@ describe('Round-2 v3.4.4 sandbox audit regression suite (0 P0 + 9 P1)', () => {
         isEditingFormInput: () => false,
         translateServerMessage: (_l, m) => m,
         topUpdateBtn: makeFakeButton('top-update'),
-        FALLBACK_VERSION: '3.5.1',
+        FALLBACK_VERSION: '3.5.2',
       });
       ext.runs.bindUpdaterEvents();
       const p = staleBtn.click();

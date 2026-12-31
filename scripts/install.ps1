@@ -281,7 +281,7 @@ if ($DryRun) {
       Write-Host "[dry-run] Asset pattern: codex-model-scheduler-*.zip (resolved from SHA256SUMS.txt)"
       Write-Host "[dry-run] Verify SHA-256 against SHA256SUMS.txt"
       Write-Host "[dry-run] Marketplace dir: $codexMarketplaceDir"
-      Write-Host "[dry-run] Install commands: codex plugin marketplace add `"$codexMarketplaceDir`" && codex plugin add model-scheduler@model-scheduler-marketplace"
+      Write-Host "[dry-run] Install commands: codex plugin marketplace add `"$codexMarketplaceDir`"; codex plugin add model-scheduler@model-scheduler-marketplace"
     }
     'pi' {
       Write-Host "[dry-run] Asset pattern: pi-model-scheduler-*.tgz (resolved from SHA256SUMS.txt)"

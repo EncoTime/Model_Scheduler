@@ -405,7 +405,7 @@ export function createColabTab(ctx) {
           <div class="notice warn notice-stack">
             <span>${esc(tr('colabNotLoggedIn'))}</span>
             <div class="cmd-row">
-              <code class="mono cmd-code">${esc(loginCmd)}</code>
+              <code class="mono cmd-code" data-colab-login-cmd="1">${esc(loginCmd)}</code>
               <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(loginCmd)}" data-colab-login-cmd="1">${esc(tr('copyCommand'))}</button>
             </div>
           </div>`;
@@ -1101,7 +1101,7 @@ export function createColabTab(ctx) {
                 ? `<div class="notice warn notice-stack">
                      <span>${esc(tr('colabDriveNotReadyHint'))}</span>
                      <div class="cmd-row">
-                       <code class="mono cmd-code">${esc(COLAB_DRIVE_LOGIN_CMD_UI)}</code>
+                       <code class="mono cmd-code" data-colab-drive-login-cmd="1">${esc(COLAB_DRIVE_LOGIN_CMD_UI)}</code>
                        <button type="button" class="btn btn-sm" data-copy-cli-cmd="${esc(COLAB_DRIVE_LOGIN_CMD_UI)}" data-colab-drive-login-cmd="1">${esc(tr('copyCommand'))}</button>
                      </div>
                    </div>`

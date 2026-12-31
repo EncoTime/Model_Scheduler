@@ -4743,6 +4743,61 @@ function bindPanelEvents() {
     });
   });
 
+  const copyCmdHint = tr('clickToCopyCommand');
+  panelRoot.querySelectorAll('.cmd-code').forEach((codeEl) => {
+    const rawCmd = (codeEl.dataset.copyCmd || codeEl.textContent || '').trim();
+    if (!rawCmd) return;
+    if (!codeEl.hasAttribute('tabindex')) codeEl.setAttribute('tabindex', '0');
+    if (!codeEl.hasAttribute('role')) codeEl.setAttribute('role', 'button');
+    if (!codeEl.hasAttribute('title')) codeEl.setAttribute('title', copyCmdHint);
+    if (!codeEl.hasAttribute('aria-label')) {
+      codeEl.setAttribute('aria-label', `${codeEl.getAttribute('title') || copyCmdHint}: ${rawCmd}`);
+    }
+
+    const triggerCopy = async () => {
+      const cmd = (codeEl.dataset.copyCmd || codeEl.textContent || '').trim();
+      if (!cmd) return;
+      if (codeEl.dataset.colabLoginCmd === '1') {
+        armColabAuthWatch();
+      }
+      if (codeEl.dataset.colabDriveLoginCmd === '1') {
+        armColabDriveAuthWatch();
+      }
+      const toastKey =
+        codeEl.dataset.copyToastKey === 'toastCopied'
+          ? 'toastCopied'
+          : codeEl.dataset.copyToastKey === 'toastColabSshCopied'
+            ? 'toastColabSshCopied'
+            : 'toastCommandCopied';
+      const ok = await copyTextToClipboard(cmd);
+      if (ok) {
+        codeEl.classList.add('is-copied');
+        if (codeEl._msCopyTimer) clearTimeout(codeEl._msCopyTimer);
+        codeEl._msCopyTimer = setTimeout(() => {
+          codeEl.classList.remove('is-copied');
+          codeEl._msCopyTimer = null;
+        }, 1400);
+      }
+      showToast(ok ? tr(toastKey) : selectCopyShortcutToast());
+    };
+
+    codeEl.addEventListener('click', () => {
+      const sel =
+        typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
+      const selectedText = sel && !sel.isCollapsed ? String(sel.toString() || '').trim() : '';
+      if (selectedText && sel.anchorNode && codeEl.contains(sel.anchorNode)) {
+        return;
+      }
+      void triggerCopy();
+    });
+
+    codeEl.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      void triggerCopy();
+    });
+  });
+
   languageTab.bindLanguageTabEvents();
   routingTab.bindQuotasTabEvents();
   routingTab.bindRoutingTabEvents();

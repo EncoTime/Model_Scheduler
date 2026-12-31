@@ -4,7 +4,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.5.1';
+export const FALLBACK_VERSION = '3.5.2';
 
 export const CODEX_PLATFORM_PROFILE = Object.freeze({
   id: 'codex',
@@ -93,7 +93,7 @@ export function createCodexExtensions(api) {
             <span class="badge ${running ? 'badge-ok' : 'badge-muted'}">${esc(tr(running ? 'directGwRunning' : 'directGwStopped'))}</span>
             <span class="badge ${synced ? 'badge-info' : 'badge-muted'}">${esc(tr(synced ? 'directGwSynced' : 'directGwNotSynced'))}</span>
           </div>
-          ${v1BaseUrl ? `<code class="mono cmd-code">${esc(v1BaseUrl)}</code>` : ''}
+          ${v1BaseUrl ? `<code class="mono cmd-code" data-copy-toast-key="toastCopied" title="${esc(tr('directGwCopyUrlBtn'))}">${esc(v1BaseUrl)}</code>` : ''}
         </div>
         <div class="muted direct-gw-hint">${esc(tr('directGwHint'))}</div>
         <div class="direct-gw-actions">
@@ -463,9 +463,13 @@ export function createCodexExtensions(api) {
         const uCfg = uiState.data.config?.updater || {};
         const uSt = uiState.data.updaterStatus || {};
         const chk = uSt.lastCheck;
-        const updateCmd =
-          uSt.updateCommand ||
-          'codex plugin marketplace upgrade model-scheduler-marketplace && codex plugin add model-scheduler@model-scheduler-marketplace';
+        const isWinBrowser = /win/iu.test(
+          navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '',
+        );
+        const fallbackUpdateCmd = isWinBrowser
+          ? 'codex plugin marketplace upgrade model-scheduler-marketplace; codex plugin add model-scheduler@model-scheduler-marketplace'
+          : 'codex plugin marketplace upgrade model-scheduler-marketplace && codex plugin add model-scheduler@model-scheduler-marketplace';
+        const updateCmd = uSt.updateCommand || fallbackUpdateCmd;
         const statusBadge = chk?.hasUpdate
           ? `<span class="badge badge-info">${esc(tr('updaterAvailable', { ver: chk.latestVersion }))}</span>`
           : chk?.status === 'up_to_date'
