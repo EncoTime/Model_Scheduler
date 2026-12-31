@@ -441,15 +441,16 @@ test('createStatsTab renders AGY compliance notice vs non-AGY source filter, 8 r
     };
   };
 
-  // AGY mode: compliance tip visible, stage filter limited to all/plan/implement (NEVER chat)
+  // AGY mode: compliance tip visible as toolbar ! info-tip, stage filter limited to all/plan/implement (NEVER chat)
   const agyHtml = createStatsTab(
     mkCtx({
       stats: {
-        renderComplianceNotice: () => '<div class="notice stats-compliance-tip">AGY_COMPLIANCE_TIP</div>',
+        renderComplianceNotice: () => '<span class="info-tip">AGY_COMPLIANCE_TIP</span>',
       },
     }),
   ).renderStatsTab();
-  assert.match(agyHtml, /AGY_COMPLIANCE_TIP/);
+  assert.match(agyHtml, /<div class="stats-toolbar-actions">[\s\S]*AGY_COMPLIANCE_TIP[\s\S]*btn-stats-refresh/u);
+  assert.doesNotMatch(agyHtml, /<div class="notice stats-compliance-tip"/u);
   assert.match(agyHtml, /data-stats-stage="all"/);
   assert.match(agyHtml, /data-stats-stage="plan"/);
   assert.match(agyHtml, /data-stats-stage="implement"/);

@@ -850,12 +850,12 @@ export function createStatsTab(ctx) {
           </div>
           <div class="stats-toolbar-actions">
             ${sourceFilterHtml}
+            ${complianceNotice}
             <button type="button" class="btn btn-sm" ${idAttrs('btn-stats-refresh')} ${uiState.statsLoading ? 'disabled' : ''}>${esc(uiState.statsLoading ? tr('refreshing') : tr('topRefresh'))}</button>
             <button type="button" class="btn btn-sm ${uiState.statsClearOpen ? 'btn-danger' : ''}" ${idAttrs('btn-stats-clear-toggle')} aria-expanded="${uiState.statsClearOpen ? 'true' : 'false'}" aria-controls="${domId('stats-clear-panel')}">${esc(tr('statsClearBtn'))}</button>
           </div>
         </div>
         ${stageBreakdownStripHtml}
-        ${complianceNotice}
         ${routingDisabledNoticeHtml}
       </section>
       ${renderClearPanel()}

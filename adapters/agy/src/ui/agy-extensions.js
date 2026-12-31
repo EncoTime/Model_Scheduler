@@ -120,9 +120,11 @@ export function createAgyExtensions(api) {
 
     stats: {
       renderComplianceNotice() {
-        return `<div class="notice stats-compliance-tip" role="note">
-          <span>${esc(tr('statsAgyComplianceTip'))}</span>
-        </div>`;
+        return renderInfoTip({
+          id: 'stats-agy-compliance',
+          title: tr('tabStats'),
+          text: tr('statsAgyComplianceTip'),
+        });
       },
     },
 

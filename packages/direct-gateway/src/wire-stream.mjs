@@ -31,8 +31,8 @@ const MAX_STREAM_WALL_TIMEOUT_MS = 20 * 60 * 1000;
  * Build DSH attribution headers matching `@deepseek-ai/dsh-llm/attribution`.
  * Preserves `DSH_USER_AGENT_SUFFIX` when valid.
  */
-export function getDefaultGatewayHeaders({ version = '3.6.1' } = {}) {
-  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.6.1').trim()}` };
+export function getDefaultGatewayHeaders({ version = '3.6.2' } = {}) {
+  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.6.2').trim()}` };
 }
 
 export function getDshAttributionHeaders({ version = '0.4.0-rc.1', env = process.env } = {}) {

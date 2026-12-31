@@ -43,7 +43,7 @@ describe('Round-1 Hermes sandbox regressions (P0 & P1)', () => {
     const fetchRe = /releases\/latest|releases\/download|raw\.githubusercontent\.com|codeload\.github\.com/u;
     assert.equal(fetchRe.test(bridgeSrc), false, 'dist/bridge.mjs must not contain GitHub release/raw fetch URLs');
 
-    const checker = new HermesReleaseChecker({ currentVersion: '3.6.1' });
+    const checker = new HermesReleaseChecker({ currentVersion: '3.6.2' });
     const status = await checker.check('EncoTime/Model_Scheduler');
     assert.equal(status.managedExternally, true);
     assert.equal(status.lastCheck.status, 'managed_by_hermes');

@@ -349,7 +349,7 @@ Add phrases in any language (1–60 chars, up to 20 total). The built-in `Model 
 - **Actual Usage Accounting**: Accumulates all real tokens incurred across every executed attempt, including retries, failover hops, and race/ensemble branches.
 - **Stage & Multi-Model Attribution**: A compact stage summary strip sits in the toolbar alongside stage filter pills. Under **All**, each **Provider · Model** bar shows its per-stage breakdown, and multi-model tasks (ensemble / race / parallel / failover) list per-model split chips directly in the session task table.
 - **Platform Scope**:
-  - On **Google Antigravity**, for compliance reasons Model Scheduler never reads or probes Antigravity's native main conversation usage—a dedicated compliance tip at the top clarifies that only plugin-dispatched tasks are counted, with **All / Detail Plan / Implement** stage filtering.
+  - On **Google Antigravity**, for compliance reasons Model Scheduler never reads or probes Antigravity's native main conversation usage—a compact `!` compliance info-tip next to the toolbar stage filter clarifies that only plugin-dispatched tasks are counted, with **All / Detail Plan / Implement** stage filtering.
   - On **DeepSeek Harness / OpenCode / Codex / Pi / Hermes**, stage filters adapt automatically to your active routing switches and recorded history (**All / Detail Plan / Implement / Main Chat**), letting you combine or isolate plugin-routed main chat calls and workflow stages.
 
 #### 2.8.2 Session-Level (`conversationId`) & Per-Task Drill-Down

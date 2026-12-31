@@ -103,6 +103,13 @@ test('Antigravity channel surfaces render gray ! info-tip and non-AGY hosts plac
     keysSrc,
     /p\.cli === 'agy'\s*\?\s*renderInfoTip\(\{\s*id:\s*`keys-agy-info-\$\{p\.id\}`,\s*title:\s*p\.name,\s*text:\s*tr\('agyChannelInfoHint'\)\s*\}\)\s*:\s*''/u,
   );
+
+  const agyExtSrc = await readFile(join(rootDir, 'adapters', 'agy', 'src', 'ui', 'agy-extensions.js'), 'utf8');
+  assert.match(
+    agyExtSrc,
+    /renderComplianceNotice\(\)\s*\{\s*return renderInfoTip\(\{\s*id:\s*'stats-agy-compliance',\s*title:\s*tr\('tabStats'\),\s*text:\s*tr\('statsAgyComplianceTip'\),?\s*\}\);/u,
+  );
+  assert.doesNotMatch(agyExtSrc, /class="notice stats-compliance-tip"/u);
 });
 
 test('info-tip popover renders bulleted lists with bold lead-ins and keeps Chinese hints concise', async () => {
