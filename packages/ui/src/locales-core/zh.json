@@ -818,8 +818,6 @@
   "statsPreset90d": "90 天",
   "statsSourceFilterLabel": "统计来源筛选",
   "statsSourceAll": "全部",
-  "statsSourceWorkflow": "任务调度",
-  "statsSourceChat": "主对话",
   "statsClearBtn": "清理数据",
   "statsClearTitle": "清理统计数据",
   "statsClearModeLabel": "清理方式",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "{count} 次尝试",
   "statsTaskTableCaption": "当前会话任务 Token 消耗明细",
   "statsColTask": "任务与模型",
-  "statsColTime": "时间"
+  "statsColTime": "时间",
+  "routingWorkflowSectionTitle": "细节规划与具体实施",
+  "routingWorkflowSectionBadge": "多模型协同"
 }

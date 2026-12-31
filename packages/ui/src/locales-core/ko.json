@@ -818,8 +818,6 @@
   "statsPreset90d": "90일",
   "statsSourceFilterLabel": "출처 필터",
   "statsSourceAll": "전체",
-  "statsSourceWorkflow": "작업 스케줄",
-  "statsSourceChat": "메인 채팅",
   "statsClearBtn": "데이터 정리",
   "statsClearTitle": "통계 데이터 정리",
   "statsClearModeLabel": "정리 방식",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "{count}회 시도",
   "statsTaskTableCaption": "선택한 세션의 작업별 토큰 사용 내역",
   "statsColTask": "작업 및 모델",
-  "statsColTime": "시간"
+  "statsColTime": "시간",
+  "routingWorkflowSectionTitle": "세부 계획 및 구현",
+  "routingWorkflowSectionBadge": "협업 모드"
 }

@@ -4188,6 +4188,7 @@ class SchedulerStore {
       return queryTokenStats(stats, {
         range: params?.range,
         source: params?.source,
+        stage: params?.stage,
         query: params?.query,
         sessionId: params?.sessionId,
         sortBy: params?.sortBy,

@@ -110,7 +110,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.6.0';
+export const PLUGIN_VERSION = '3.6.1';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -3877,6 +3877,7 @@ export async function createSchedulerServer({
       description: 'Query aggregated token usage statistics by time range and session.',
       inputSchema: {
         range: z.enum(['5m', '15m', '1h', '6h', '12h', '1d', '1M', '1Y']).optional(),
+        stage: z.enum(['all', 'plan', 'implement']).optional(),
         query: z.string().max(120).optional(),
         sessionId: z.string().max(128).optional(),
         sortBy: z.enum(['tokens', 'recent']).optional(),
@@ -3884,12 +3885,14 @@ export async function createSchedulerServer({
       },
       _meta: APP_ONLY_META,
     },
-    async ({ range, query, sessionId, sortBy, limit } = {}) => {
+    async ({ range, stage, query, sessionId, sortBy, limit } = {}) => {
       try {
         await reloadAndSync();
+        const safeStage = stage === 'plan' || stage === 'implement' ? stage : 'all';
         const stats = await store.getTokenStats({
           range,
           source: 'workflow',
+          stage: safeStage,
           query,
           sessionId,
           sortBy,

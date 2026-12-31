@@ -104,46 +104,10 @@
   outline-offset: 1px;
 }
 
-/* Dual-switch main-chat model integration controls */
-.ms-root .dual-mode-switch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 20px;
+/* Narrow sidebar adjustments for unified routing section headers */
+.ms-root[data-surface="sidebar-right"] .routing-section-head {
+  gap: 8px 10px;
 }
-.ms-root .dual-mode-switch-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.ms-root[data-surface="sidebar-right"] .dual-mode-switch-bar {
-  flex-direction: column;
-  align-items: stretch;
-}
-.ms-root[data-surface="sidebar-right"] .dual-mode-switch-item {
-  justify-content: space-between;
-}
-.ms-root .direct-queue-fold {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.ms-root .direct-queue-fold-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-1);
-  background: var(--bg-2);
-  color: var(--fg-1);
-  font-weight: 600;
-  font-size: 13px;
-  cursor: pointer;
-}
-.ms-root .direct-queue-fold > .card {
-  margin-top: 8px;
+.ms-root[data-surface="sidebar-right"] .routing-stage-pane {
+  padding: 10px;
 }

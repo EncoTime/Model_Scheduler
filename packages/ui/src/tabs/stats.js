@@ -138,6 +138,7 @@ export function createStatsTab(ctx) {
 
   function ensureStatsState() {
     if (!uiState.statsRange) uiState.statsRange = '1d';
+    if (!uiState.statsStage) uiState.statsStage = 'all';
     if (!uiState.statsSource) uiState.statsSource = 'all';
     if (!uiState.statsSortBy) uiState.statsSortBy = 'tokens';
     if (typeof uiState.statsSearch !== 'string') uiState.statsSearch = '';
@@ -158,6 +159,33 @@ export function createStatsTab(ctx) {
 
   function supportsSourceFilter() {
     return Boolean(extensions?.stats?.supportsSourceFilter);
+  }
+
+  function getScopeDescriptor(stats) {
+    if (typeof extensions?.stats?.getAvailableScopes === 'function') {
+      const desc = extensions.stats.getAvailableScopes(uiState.data?.config, stats);
+      if (desc && Array.isArray(desc.scopes)) return desc;
+    }
+    return {
+      scopes: supportsSourceFilter() ? ['all', 'plan', 'implement', 'chat'] : ['all', 'plan', 'implement'],
+      bothDisabled: false,
+    };
+  }
+
+  function resolveEffectiveStage(stats) {
+    ensureStatsState();
+    const { scopes } = getScopeDescriptor(stats);
+    const allowed = supportsSourceFilter() ? scopes : scopes.filter((s) => s !== 'chat');
+    if (allowed.length === 0) return 'all';
+    if (allowed.includes(uiState.statsStage)) return uiState.statsStage;
+    return allowed[0];
+  }
+
+  function stageLabel(stageKey) {
+    if (stageKey === 'plan') return tr('stagePlan');
+    if (stageKey === 'implement') return tr('stageImplement');
+    if (stageKey === 'chat') return tr('statsStageChat');
+    return tr('statsSourceAll');
   }
 
   function buildClearPayload({ dryRun = false } = {}) {
@@ -216,14 +244,17 @@ export function createStatsTab(ctx) {
       render({ preserveView: true });
     }
     try {
+      const effectiveStage = resolveEffectiveStage(uiState.statsData);
+      uiState.statsStage = effectiveStage;
       const params = {
         range: uiState.statsRange,
+        stage: effectiveStage,
         query: uiState.statsSearch,
         sessionId: uiState.statsSelectedSessionKey,
         sortBy: uiState.statsSortBy,
       };
       if (supportsSourceFilter()) {
-        params.source = uiState.statsSource;
+        params.source = 'all';
       }
       const res = await callTool('app_get_token_stats', params);
       if (epoch !== uiState.stateEpoch || mySeq !== uiState.statsReqSeq) return false;
@@ -419,11 +450,12 @@ export function createStatsTab(ctx) {
     </span>`;
   }
 
-  function renderProviderBreakdown(providers, totalTokens) {
+  function renderProviderBreakdown(providers, totalTokens, activeStage = 'all') {
     if (!Array.isArray(providers) || providers.length === 0) {
       return `<div class="muted stats-empty-inline">${esc(tr('statsNoModelData'))}</div>`;
     }
     const denom = Math.max(1, Number(totalTokens) || providers.reduce((s, p) => s + (Number(p.totalTokens) || 0), 0));
+    const stageKeys = supportsSourceFilter() ? ['plan', 'implement', 'chat'] : ['plan', 'implement'];
     return `<ul class="stats-provider-list" role="list">
       ${providers
         .map((item) => {
@@ -439,12 +471,28 @@ export function createStatsTab(ctx) {
           const rowWidthPct = Math.max(tot > 0 ? 2 : 0, pct);
           const inBarPct = (rowWidthPct * inPctOfRow) / 100;
           const outBarPct = Math.max(0, rowWidthPct - inBarPct);
+          let stageSubHtml = '';
+          if (activeStage === 'all' && item.byStage && typeof item.byStage === 'object') {
+            const parts = stageKeys
+              .map((sk) => {
+                const st = item.byStage[sk];
+                const stTot = Number(st?.totalTokens) || 0;
+                const stCnt = Number(st?.count) || 0;
+                if (stTot <= 0 && stCnt <= 0) return '';
+                return `${stageLabel(sk)} ${formatCompactTokens(stTot)}`;
+              })
+              .filter(Boolean);
+            if (parts.length > 0) {
+              stageSubHtml = `<div class="stats-provider-stages muted mono">${esc(parts.join(' · '))}</div>`;
+            }
+          }
           return `<li class="stats-provider-item">
             <div class="stats-provider-head">
               <span class="stats-provider-name" title="${esc(label)}">${esc(label)}</span>
               <span class="stats-provider-val mono" title="${esc(`${tr('statsInputLabel')}: ${formatExactTokens(inTok)} · ${tr('statsOutputLabel')}: ${formatExactTokens(outTok)}`)}">${esc(formatCompactTokens(tot))} <span class="muted">(${pct}%)</span></span>
             </div>
             ${renderStackedBarSvg(inBarPct, outBarPct, 'stats-ratio-track')}
+            ${stageSubHtml}
           </li>`;
         })
         .join('')}
@@ -522,6 +570,16 @@ export function createStatsTab(ctx) {
         if (t.cacheReadTokens > 0) extraBits.push(`${tr('statsCacheShort')} ${formatCompactTokens(t.cacheReadTokens)}`);
         if (t.reasoningTokens > 0) extraBits.push(`${tr('statsReasoningShort')} ${formatCompactTokens(t.reasoningTokens)}`);
         const hasTokens = t.hasUsage && (t.inputTokens > 0 || t.outputTokens > 0 || t.cacheReadTokens > 0);
+        const splitsHtml =
+          Array.isArray(t.splits) && t.splits.length > 1
+            ? `<div class="stats-task-splits muted mono">${t.splits
+                .map((sp) => {
+                  const spProv = sp.providerId && sp.providerId !== 'unknown' ? providerDisplayName(sp.providerId) : tr('statsUnknownProvider');
+                  const spLabel = [spProv, sp.model].filter(Boolean).join(' · ');
+                  return `<span class="stats-split-chip" title="${esc(`${spLabel}: ${tr('statsInputLabel')} ${formatExactTokens(sp.inputTokens)} / ${tr('statsOutputLabel')} ${formatExactTokens(sp.outputTokens)}`)}">${esc(spLabel)} ${esc(formatCompactTokens(sp.totalTokens))}</span>`;
+                })
+                .join('')}</div>`
+            : '';
         return `<tr>
           <td data-label="${esc(tr('statsColTask'))}">
             <div class="stats-task-cell">
@@ -534,6 +592,7 @@ export function createStatsTab(ctx) {
                 ${modelText ? `<span title="${esc(modelText)}">${esc(modelText)}</span>` : ''}
                 ${extraBits.length ? `<span>· ${esc(extraBits.join(' · '))}</span>` : ''}
               </div>
+              ${splitsHtml}
             </div>
           </td>
           <td class="mono stats-num" data-label="${esc(tr('statsInputLabel'))}" title="${esc(formatExactTokens(t.inputTokens))}">${hasTokens ? esc(formatCompactTokens(t.inputTokens)) : '—'}</td>
@@ -597,13 +656,67 @@ export function createStatsTab(ctx) {
         ? extensions.stats.renderComplianceNotice()
         : '';
 
-    const sourceFilterHtml = supportsSourceFilter()
-      ? `<div class="stats-source-group" role="group" aria-label="${esc(tr('statsSourceFilterLabel'))}">
-          <button type="button" class="pill-btn ${uiState.statsSource === 'all' ? 'active' : ''}" aria-pressed="${uiState.statsSource === 'all' ? 'true' : 'false'}" data-stats-source="all">${esc(tr('statsSourceAll'))}</button>
-          <button type="button" class="pill-btn ${uiState.statsSource === 'workflow' ? 'active' : ''}" aria-pressed="${uiState.statsSource === 'workflow' ? 'true' : 'false'}" data-stats-source="workflow">${esc(tr('statsSourceWorkflow'))}</button>
-          <button type="button" class="pill-btn ${uiState.statsSource === 'chat' ? 'active' : ''}" aria-pressed="${uiState.statsSource === 'chat' ? 'true' : 'false'}" data-stats-source="chat">${esc(tr('statsSourceChat'))}</button>
-        </div>`
-      : '';
+    const scopeDesc = getScopeDescriptor(stats);
+    const allowedScopes = supportsSourceFilter()
+      ? scopeDesc.scopes
+      : scopeDesc.scopes.filter((s) => s !== 'chat');
+    const activeStage = resolveEffectiveStage(stats);
+    const stageBreakdown = stats?.stageBreakdown || null;
+
+    const sourceFilterHtml =
+      allowedScopes.length > 1
+        ? `<div class="stats-source-group" role="group" aria-label="${esc(tr('statsSourceFilterLabel'))}">
+            ${allowedScopes
+              .map((sk) => {
+                const active = activeStage === sk;
+                return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-stats-stage="${esc(sk)}">${esc(stageLabel(sk))}</button>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    const stageSummaryKeys = supportsSourceFilter() ? ['plan', 'implement', 'chat'] : ['plan', 'implement'];
+    const stageSummaryItems = stageBreakdown
+      ? stageSummaryKeys
+          .map((sk) => {
+            const sb = stageBreakdown[sk];
+            const tot = Number(sb?.totalTokens) || 0;
+            const cnt = Number(sb?.count) || 0;
+            if (tot <= 0 && cnt <= 0) return null;
+            return { key: sk, totalTokens: tot, count: cnt };
+          })
+          .filter(Boolean)
+      : [];
+    const stageSummaryGrandTotal = stageSummaryItems.reduce((s, it) => s + it.totalTokens, 0);
+    const stageBreakdownStripHtml =
+      stageSummaryItems.length > 0
+        ? `<div class="stats-stage-strip">
+            ${stageSummaryItems
+              .map((it) => {
+                const pct =
+                  stageSummaryGrandTotal > 0
+                    ? Math.round((it.totalTokens / stageSummaryGrandTotal) * 1000) / 10
+                    : 0;
+                const badgeCls =
+                  it.key === 'plan'
+                    ? 'badge-info'
+                    : it.key === 'implement'
+                      ? 'badge-ok'
+                      : 'badge-muted';
+                return `<span class="stats-stage-chip">
+                  <span class="badge ${badgeCls}">${esc(stageLabel(it.key))}</span>
+                  <span class="mono">${esc(formatCompactTokens(it.totalTokens))}</span>
+                  <span class="muted mono">(${pct}% · ${it.count})</span>
+                </span>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    const routingDisabledNoticeHtml =
+      typeof extensions?.stats?.renderEmptyStateNotice === 'function'
+        ? extensions.stats.renderEmptyStateNotice(uiState.data?.config, stats, summary)
+        : '';
 
     const rangeButtonsHtml = RANGE_OPTIONS.map((opt) => {
       const active = uiState.statsRange === opt.id;
@@ -692,7 +805,7 @@ export function createStatsTab(ctx) {
               <div class="card-header">
                 <h2 class="card-title">${esc(tr('statsModelBreakdownTitle'))}</h2>
               </div>
-              ${renderProviderBreakdown(stats?.providers || [], summary.totalTokens)}
+              ${renderProviderBreakdown(stats?.providers || [], summary.totalTokens, activeStage)}
             </section>
           </div>
 
@@ -741,7 +854,9 @@ export function createStatsTab(ctx) {
             <button type="button" class="btn btn-sm ${uiState.statsClearOpen ? 'btn-danger' : ''}" ${idAttrs('btn-stats-clear-toggle')} aria-expanded="${uiState.statsClearOpen ? 'true' : 'false'}" aria-controls="${domId('stats-clear-panel')}">${esc(tr('statsClearBtn'))}</button>
           </div>
         </div>
+        ${stageBreakdownStripHtml}
         ${complianceNotice}
+        ${routingDisabledNoticeHtml}
       </section>
       ${renderClearPanel()}
       ${bodyContent}
@@ -809,11 +924,11 @@ export function createStatsTab(ctx) {
       });
     });
 
-    qsa('[data-stats-source]').forEach((btn) => {
+    qsa('[data-stats-stage]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const next = btn.dataset.statsSource;
-        if (!next || next === uiState.statsSource) return;
-        uiState.statsSource = next;
+        const next = btn.dataset.statsStage;
+        if (!next || next === uiState.statsStage) return;
+        uiState.statsStage = next;
         render({ preserveView: true });
         void fetchTokenStats({ silent: true });
       });

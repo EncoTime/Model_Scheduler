@@ -818,8 +818,6 @@
   "statsPreset90d": "90日",
   "statsSourceFilterLabel": "ソース絞り込み",
   "statsSourceAll": "すべて",
-  "statsSourceWorkflow": "スケジュールタスク",
-  "statsSourceChat": "メインチャット",
   "statsClearBtn": "データ消去",
   "statsClearTitle": "統計データの消去",
   "statsClearModeLabel": "消去モード",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "{count} 回試行",
   "statsTaskTableCaption": "選択セッションのタスク別トークン消費明細",
   "statsColTask": "タスクとモデル",
-  "statsColTime": "時刻"
+  "statsColTime": "時刻",
+  "routingWorkflowSectionTitle": "詳細設計と具体実装",
+  "routingWorkflowSectionBadge": "協調モード"
 }

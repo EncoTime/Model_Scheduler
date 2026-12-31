@@ -1235,7 +1235,7 @@ function buildAnnotationSpecs() {
     ],
     stats: [
       { num: 1, selector: '.stats-range-group', side: 'top', dist: 24, dx: -20 },
-      { num: 2, selector: '[data-id="btn-stats-clear-toggle"]', side: 'left', dist: 30 },
+      { num: 2, selector: '[data-id="btn-stats-clear-toggle"]', side: 'top', dist: 24 },
       { num: 3, selector: '.stats-chart-card', side: 'top', dist: 24, dx: 60 },
       { num: 4, selector: '.stats-sessions-card', side: 'top', dist: 24, dx: -160 },
     ],

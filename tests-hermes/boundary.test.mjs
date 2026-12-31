@@ -55,7 +55,7 @@ describe('Hermes dist & compliance boundary', () => {
       byId: () => null,
       idAttrs: () => '',
       uiState: {
-        data: { pluginVersion: '3.6.0', updaterStatus: { updateCommand: 'hermes plugins update model-scheduler' } },
+        data: { pluginVersion: '3.6.1', updaterStatus: { updateCommand: 'hermes plugins update model-scheduler' } },
         stateEpoch: 1,
         tab: 'runs',
         updateChecking: false,
@@ -73,7 +73,7 @@ describe('Hermes dist & compliance boundary', () => {
       syncHeaderHealth: () => {},
       translateServerMessage: (_l, m) => m,
       topUpdateBtn: btn,
-      FALLBACK_VERSION: '3.6.0',
+      FALLBACK_VERSION: '3.6.1',
     });
     ext.syncTopUpdateButton(btn, {}, (k) => k);
     assert.equal(btn.hidden, true);

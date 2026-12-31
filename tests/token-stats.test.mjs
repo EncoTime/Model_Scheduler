@@ -31,6 +31,8 @@ import {
 import { ModelRouter } from '#core/router.mjs';
 import { createSchedulerServer } from '#agy/index.mjs';
 import { SchedulerStore } from '#agy/store.mjs';
+import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
+import { createRoutingTab } from '#ui/tabs/routing.js';
 import { createStatsTab, formatCompactTokens } from '#ui/tabs/stats.js';
 
 const MINUTE_MS = 60 * 1000;
@@ -439,7 +441,7 @@ test('createStatsTab renders AGY compliance notice vs non-AGY source filter, 8 r
     };
   };
 
-  // AGY mode: compliance tip visible, NO source filter
+  // AGY mode: compliance tip visible, stage filter limited to all/plan/implement (NEVER chat)
   const agyHtml = createStatsTab(
     mkCtx({
       stats: {
@@ -448,7 +450,10 @@ test('createStatsTab renders AGY compliance notice vs non-AGY source filter, 8 r
     }),
   ).renderStatsTab();
   assert.match(agyHtml, /AGY_COMPLIANCE_TIP/);
-  assert.doesNotMatch(agyHtml, /data-stats-source=/);
+  assert.match(agyHtml, /data-stats-stage="all"/);
+  assert.match(agyHtml, /data-stats-stage="plan"/);
+  assert.match(agyHtml, /data-stats-stage="implement"/);
+  assert.doesNotMatch(agyHtml, /data-stats-stage="chat"/);
   for (const r of STATS_RANGE_ORDER) {
     assert.match(agyHtml, new RegExp(`data-stats-range="${r}"`));
   }
@@ -457,16 +462,276 @@ test('createStatsTab renders AGY compliance notice vs non-AGY source filter, 8 r
   assert.match(agyHtml, /stats-clear-from/);
   assert.match(agyHtml, /statsClearPreviewSummary/);
 
-  // Non-AGY mode: source filter visible, NO AGY compliance tip
+  // Non-AGY mode: stage filter includes chat, NO AGY compliance tip
   const dshHtml = createStatsTab(mkCtx({ stats: { supportsSourceFilter: true } })).renderStatsTab();
-  assert.match(dshHtml, /data-stats-source="all"/);
-  assert.match(dshHtml, /data-stats-source="workflow"/);
-  assert.match(dshHtml, /data-stats-source="chat"/);
+  assert.match(dshHtml, /data-stats-stage="all"/);
+  assert.match(dshHtml, /data-stats-stage="plan"/);
+  assert.match(dshHtml, /data-stats-stage="implement"/);
+  assert.match(dshHtml, /data-stats-stage="chat"/);
   assert.doesNotMatch(dshHtml, /AGY_COMPLIANCE_TIP/);
 
   assert.equal(formatCompactTokens(0), '0');
   assert.equal(formatCompactTokens(1500), '1.5K');
   assert.equal(formatCompactTokens(1280000), '1.28M');
+});
+
+test('queryTokenStats supports stage filtering (plan/implement/chat), stageBreakdown, per-stage provider attribution, and multi-model splits', () => {
+  const now = Date.UTC(2026, 5, 10, 14, 0, 0);
+  const store = createEmptyTokenStats();
+
+  // Plan ensemble run calling two different providers/models
+  const planEv = buildWorkflowTokenEvent({
+    id: 'run-plan-multi',
+    stage: 'plan',
+    mode: 'ensemble',
+    status: 'succeeded',
+    conversationId: 'conv-multi',
+    taskTitle: 'Design multi-model stats',
+    startedAt: new Date(now - 20 * MINUTE_MS).toISOString(),
+    completedAt: new Date(now - 19 * MINUTE_MS).toISOString(),
+    winnerProviderId: 'packycode',
+    winnerModel: 'gpt-5.4',
+    attempts: [
+      { providerId: 'packycode', model: 'gpt-5.4', status: 'succeeded', usage: { inputTokens: 3000, outputTokens: 900 } },
+      { providerId: 'deepseek', model: 'deepseek-reasoner', status: 'succeeded', usage: { inputTokens: 2000, outputTokens: 600, reasoningTokens: 400 } },
+    ],
+  });
+  const implEv = buildWorkflowTokenEvent({
+    id: 'run-impl-1',
+    stage: 'implement',
+    mode: 'serial',
+    status: 'succeeded',
+    conversationId: 'conv-multi',
+    taskTitle: 'Implement stats engine',
+    startedAt: new Date(now - 10 * MINUTE_MS).toISOString(),
+    completedAt: new Date(now - 9 * MINUTE_MS).toISOString(),
+    winnerProviderId: 'deepseek',
+    winnerModel: 'deepseek-chat',
+    attempts: [
+      { providerId: 'deepseek', model: 'deepseek-chat', status: 'succeeded', usage: { inputTokens: 4000, outputTokens: 1500 } },
+    ],
+  });
+  const chatEv = buildChatTokenEvent({
+    id: 'chat-1',
+    ts: now - 5 * MINUTE_MS,
+    sessionId: 'conv-multi',
+    providerId: 'deepseek',
+    model: 'deepseek-chat',
+    usage: { inputTokens: 1000, outputTokens: 300 },
+  });
+
+  appendTokenUsageEvent(store, planEv, now);
+  appendTokenUsageEvent(store, implEv, now);
+  appendTokenUsageEvent(store, chatEv, now);
+
+  const allRes = queryTokenStats(store, { range: '1h', source: 'all', stage: 'all', nowMs: now });
+  assert.equal(allRes.stageBreakdown.plan.totalTokens, 6500);
+  assert.equal(allRes.stageBreakdown.implement.totalTokens, 5500);
+  assert.equal(allRes.stageBreakdown.chat.totalTokens, 1300);
+
+  // Per-stage attribution on deepseek-chat spans implement + chat
+  const dsChat = allRes.providers.find((p) => p.providerId === 'deepseek' && p.model === 'deepseek-chat');
+  assert.ok(dsChat, 'deepseek-chat provider row should exist');
+  assert.equal(dsChat.byStage.implement.totalTokens, 5500);
+  assert.equal(dsChat.byStage.chat.totalTokens, 1300);
+  assert.equal(dsChat.byStage.plan.totalTokens, 0);
+
+  // Multi-model splits are preserved on selectedSession.tasks
+  const planTask = allRes.selectedSession.tasks.find((t) => t.id === 'run-plan-multi');
+  assert.ok(planTask && Array.isArray(planTask.splits) && planTask.splits.length === 2);
+
+  // Filtering by stage='plan' isolates plan tokens, chart bins, and providers
+  const planRes = queryTokenStats(store, { range: '1h', source: 'all', stage: 'plan', nowMs: now });
+  assert.equal(planRes.stage, 'plan');
+  assert.equal(planRes.summary.inputTokens, 5000);
+  assert.equal(planRes.summary.outputTokens, 1500);
+  assert.equal(planRes.summary.totalTokens, 6500);
+  assert.equal(planRes.chart.bins.reduce((s, b) => s + b.totalTokens, 0), 6500);
+  assert.equal(planRes.providers.length, 2);
+  // stageBreakdown still reflects all stages in the window
+  assert.equal(planRes.stageBreakdown.implement.totalTokens, 5500);
+  assert.equal(planRes.stageBreakdown.chat.totalTokens, 1300);
+
+  // Filtering by stage='implement' isolates implement tokens
+  const implRes = queryTokenStats(store, { range: '1h', source: 'all', stage: 'implement', nowMs: now });
+  assert.equal(implRes.summary.totalTokens, 5500);
+  assert.equal(implRes.providers.length, 1);
+
+  // Filtering by stage='chat' isolates chat tokens
+  const chatRes = queryTokenStats(store, { range: '1h', source: 'all', stage: 'chat', nowMs: now });
+  assert.equal(chatRes.summary.totalTokens, 1300);
+
+  // Workflow-locked query clamps stage='chat' back to 'all' and excludes chat events
+  const wfLocked = queryTokenStats(store, { range: '1h', source: 'workflow', stage: 'chat', nowMs: now });
+  assert.equal(wfLocked.source, 'workflow');
+  assert.equal(wfLocked.stage, 'all');
+  assert.equal(wfLocked.summary.totalTokens, 12000);
+  assert.equal(wfLocked.stageBreakdown.chat.totalTokens, 0);
+
+  // Search matches secondary model inside ev.splits
+  const splitSearch = queryTokenStats(store, { range: '1h', source: 'all', query: 'deepseek-reasoner', nowMs: now });
+  assert.equal(splitSearch.sessions.length, 1);
+  assert.equal(splitSearch.sessions[0].conversationId, 'conv-multi');
+});
+
+test('createDirectRoutingUiMixin adapts stats scopes to routing switches and unifies routing cards without duplicate badges', () => {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const uiState = {
+    routingSaving: false,
+    directQueueCollapsed: false,
+    data: {
+      config: {
+        routing: {
+          workflowEnabled: true,
+          directModelEnabled: true,
+          direct: [
+            { id: 'd1', providerId: 'opencode', model: 'deepseek-v4', enabled: true },
+            { id: 'd2', providerId: 'packycode', model: 'gpt-5.4', enabled: false },
+          ],
+          plan: [],
+          implement: [],
+        },
+      },
+    },
+  };
+  const mixin = createDirectRoutingUiMixin(
+    {
+      byId: () => null,
+      domId: (id) => `dom-${id}`,
+      idAttrs: (id) => `id="${id}" data-id="${id}"`,
+      uiState,
+      tr: (k, v) => (v ? `${k}:${JSON.stringify(v)}` : k),
+      esc,
+      render: () => {},
+      renderInfoTip: ({ id }) => `<span class="info-tip-stub" data-tip="${id}">!</span>`,
+      isConfigLockedByActiveRun: () => false,
+    },
+    { platformId: 'dsh', builtinCli: 'dsh', allowBuiltinInDirect: true },
+  );
+
+  // 1. Routing-switch-aware stats scopes across all 4 combinations + historical retention
+  assert.deepEqual(
+    mixin.stats.getAvailableScopes({ routing: { workflowEnabled: true, directModelEnabled: true } }, null).scopes,
+    ['all', 'plan', 'implement', 'chat'],
+  );
+  assert.deepEqual(
+    mixin.stats.getAvailableScopes({ routing: { workflowEnabled: true, directModelEnabled: false } }, null).scopes,
+    ['all', 'plan', 'implement'],
+  );
+  assert.deepEqual(
+    mixin.stats.getAvailableScopes({ routing: { workflowEnabled: false, directModelEnabled: true } }, null).scopes,
+    ['chat'],
+  );
+  const bothOff = mixin.stats.getAvailableScopes({ routing: { workflowEnabled: false, directModelEnabled: false } }, null);
+  assert.equal(bothOff.bothDisabled, true);
+  assert.deepEqual(bothOff.scopes, ['all']);
+  // Historical workflow + chat data remains inspectable even when switches are currently OFF
+  assert.deepEqual(
+    mixin.stats.getAvailableScopes(
+      { routing: { workflowEnabled: false, directModelEnabled: false } },
+      { stageBreakdown: { plan: { count: 2 }, implement: { count: 0 }, chat: { count: 1 } } },
+    ).scopes,
+    ['all', 'plan', 'implement', 'chat'],
+  );
+
+  // 2. Unified routing cards: zero top switch bar, zero double card, zero duplicate badges
+  assert.equal(mixin.routing.renderBeforeQueues(), '');
+  assert.equal(mixin.routing.renderSerialStageBadge('direct', (k) => k, esc), '');
+
+  const calls = [];
+  const fakeRenderStageQueue = (stage, title, opts = {}) => {
+    calls.push({ stage, opts });
+    return opts.bare
+      ? `<div class="row-list" data-stage-list="${stage}">BARE_${stage}</div>`
+      : `<div class="routing-stage-pane" data-stage-pane="${stage}">PANE_${stage}</div>`;
+  };
+
+  const htmlOn = mixin.routing.renderQueues({}, fakeRenderStageQueue);
+  assert.deepEqual(calls, [
+    { stage: 'direct', opts: { bare: true } },
+    { stage: 'plan', opts: { pane: true } },
+    { stage: 'implement', opts: { pane: true } },
+  ]);
+  // Exactly 2 top-level section cards (Direct + Workflow), zero nested <section class="card"> or <details class="direct-queue-fold">
+  assert.equal((htmlOn.match(/<section class="card /gu) || []).length, 2);
+  assert.doesNotMatch(htmlOn, /direct-queue-fold/);
+  assert.doesNotMatch(htmlOn, /dual-mode-switch-bar/);
+  // Badge deduplication: directModelBadgeOn & workflowBadgeOn each appear ONCE
+  assert.equal((htmlOn.match(/directModelBadgeOn/gu) || []).length, 1);
+  assert.equal((htmlOn.match(/workflowBadgeOn/gu) || []).length, 1);
+  // Preserved toggle IDs
+  assert.match(htmlOn, /id="toggle-direct-model-enabled"/);
+  assert.match(htmlOn, /id="toggle-workflow-enabled"/);
+  // Info tip sits outside <button>
+  assert.doesNotMatch(htmlOn, /<button\b[^>]*>[\s\S]*?info-tip-stub[\s\S]*?<\/button>/u);
+
+  // Collapsed direct card hides direct body cleanly while keeping unified header
+  uiState.directQueueCollapsed = true;
+  const htmlCollapsed = mixin.routing.renderQueues({}, fakeRenderStageQueue);
+  assert.doesNotMatch(htmlCollapsed, /BARE_direct/);
+  assert.match(htmlCollapsed, /aria-expanded="false"/);
+  assert.match(htmlCollapsed, /PANE_plan/);
+
+  // AGY default routing tab wraps plan/implement inside unified section card with ZERO switches
+  const agyRoutingHtml = createRoutingTab({
+    byId: () => null,
+    domId: (id) => id,
+    idAttrs: (id) => `id="${id}"`,
+    qs: () => null,
+    qsa: () => [],
+    GRIP_ICON_SVG: '',
+    clampPct: (v) => v,
+    countEligibleStageModelsUi: () => 2,
+    effortBadgeLabel: (e) => e,
+    effortDisplayName: (e) => e,
+    esc,
+    extensions: {},
+    formatMoney: (v) => String(v),
+    formatQueryTime: () => '',
+    formatQuotaGroupName: (g) => g,
+    formatQuotaWindowI18n: (l, w) => w,
+    formatResetCountdownI18n: () => '',
+    formatSlotDisplayTitle: (s, p) => s.label || p,
+    getConfiguredPackyGroupsUi: () => [],
+    getSlotStatusBadge: () => ({ state: 'ok', title: 'ok', html: '' }),
+    isConfigLockedByActiveRun: () => false,
+    isRunnerOptionDisabledUi: () => false,
+    isUnifiedPackyProviderUi: () => false,
+    normalizeUiConcurrency: (v) => v,
+    panelRoot: { querySelectorAll: () => [] },
+    platformProfile: { builtinProviderId: 'agy' },
+    providerDisplayName: (id) => id,
+    renderEffortOptions: () => '',
+    renderModelCombo: () => '<input />',
+    renderRefreshButtonMarkup: () => '',
+    renderInfoTip: ({ id }) => `<span class="info-tip-stub" data-tip="${id}">!</span>`,
+    renderRunningLockBanner: () => '',
+    runnerDisplayName: (r) => r,
+    tr: (k) => k,
+    translateServerMessage: (_l, m) => m,
+    uiState: {
+      lang: 'zh',
+      routingSaving: false,
+      editingSlot: null,
+      stagePromptsDraft: null,
+      data: {
+        clis: {},
+        config: {
+          providers: {},
+          failover: {},
+          routing: { plan: [], implement: [], planMode: 'serial', implementMode: 'serial' },
+        },
+      },
+    },
+  }).renderRoutingTab();
+
+  assert.match(agyRoutingHtml, /routing-section-card routing-workflow-card/);
+  assert.match(agyRoutingHtml, /routingWorkflowSectionTitle/);
+  assert.match(agyRoutingHtml, /routingWorkflowSectionBadge/);
+  assert.match(agyRoutingHtml, /data-stage-pane="plan"/);
+  assert.match(agyRoutingHtml, /data-stage-pane="implement"/);
+  assert.doesNotMatch(agyRoutingHtml, /toggle-workflow-enabled/);
+  assert.doesNotMatch(agyRoutingHtml, /toggle-direct-model-enabled/);
 });
 
 test('AGY MCP server exposes app_get_token_stats & app_clear_token_stats as app-only and enforces workflow-only scope', async () => {
@@ -519,6 +784,36 @@ test('AGY MCP server exposes app_get_token_stats & app_clear_token_stats as app-
     assert.equal(res.structuredContent?.source, 'workflow');
     assert.equal(res.structuredContent?.summary?.inputTokens, 1100);
     assert.equal(res.structuredContent?.summary?.outputTokens, 220);
+
+    // AGY supports stage: 'plan' / 'implement' within workflow-only scope
+    const planOnly = await client.callTool({
+      name: 'app_get_token_stats',
+      arguments: { range: '1h', stage: 'plan' },
+    });
+    assert.equal(planOnly.isError, undefined);
+    assert.equal(planOnly.structuredContent?.stage, 'plan');
+    assert.equal(planOnly.structuredContent?.summary?.inputTokens, 1100);
+
+    const implOnly = await client.callTool({
+      name: 'app_get_token_stats',
+      arguments: { range: '1h', stage: 'implement' },
+    });
+    assert.equal(implOnly.isError, undefined);
+    assert.equal(implOnly.structuredContent?.stage, 'implement');
+    assert.equal(implOnly.structuredContent?.summary?.inputTokens, 0);
+
+    // AGY schema rejects stage: 'chat' (MCP returns isError or throws)
+    let chatStageRejected = false;
+    try {
+      const chatTry = await client.callTool({
+        name: 'app_get_token_stats',
+        arguments: { range: '1h', stage: 'chat' },
+      });
+      chatStageRejected = Boolean(chatTry?.isError) || chatTry?.structuredContent?.stage !== 'chat';
+    } catch {
+      chatStageRejected = true;
+    }
+    assert.equal(chatStageRejected, true, 'AGY app_get_token_stats must reject or clamp stage: "chat"');
 
     // Dry-run preview and real clear via app_clear_token_stats
     const preview = await client.callTool({
@@ -613,6 +908,12 @@ test('6-platform boundary scanners reject main-chat transcript/DB probing and AG
         serverCode:
           'server.registerTool("app_get_token_stats",{_meta:M},async(a)=>store.getTokenStats({source:a.source}));\nserver.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
         expectRe: /must enforce source: "workflow"/,
+      },
+      {
+        name: 'chat stage exposed in AGY app_get_token_stats schema',
+        serverCode:
+          'server.registerTool("app_get_token_stats",{inputSchema:{stage:z.enum(["all","plan","implement","chat"])},_meta:M},async()=>store.getTokenStats({source:"workflow"}));\nserver.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
+        expectRe: /must not expose stage "chat"/,
       },
       {
         name: 'missing _meta app-only visibility on app_clear_token_stats',

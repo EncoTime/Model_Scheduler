@@ -63,6 +63,7 @@ export const CLEAR_PRESET_DURATIONS_MS = Object.freeze({
 });
 
 export const VALID_STATS_SOURCES = new Set(['all', 'workflow', 'chat']);
+export const VALID_STATS_STAGES = new Set(['all', 'plan', 'implement', 'chat']);
 
 function toSafeInt(value) {
   const n = Number(value);
@@ -85,6 +86,11 @@ function cleanId(value, maxLen = 128) {
 export function normalizeStatsSource(raw) {
   const s = String(raw || 'all').trim().toLowerCase();
   return VALID_STATS_SOURCES.has(s) ? s : 'all';
+}
+
+export function normalizeStatsStage(raw) {
+  const s = String(raw || 'all').trim().toLowerCase();
+  return VALID_STATS_STAGES.has(s) ? s : 'all';
 }
 
 export function normalizeStatsRange(raw) {
@@ -909,14 +915,85 @@ function buildTierPrefixSums(tierBuckets, stepMs, gridStartEpoch, totalSlots, so
 }
 
 /**
+ * Build typed-array Prefix Sums directly from sorted compact events for fine-grained
+ * stage filters (`plan` / `implement`) in O(log N + K + S) time.
+ */
+function buildEventStagePrefixSums(events, stepMs, gridStartEpoch, gridSlots, stageFilter) {
+  const n = Math.max(0, gridSlots);
+  const pIn = new Float64Array(n + 1);
+  const pOut = new Float64Array(n + 1);
+  const pCr = new Float64Array(n + 1);
+  const pRt = new Float64Array(n + 1);
+  const pCnt = new Float64Array(n + 1);
+
+  if (n > 0 && Array.isArray(events) && events.length > 0) {
+    const gridEndExclusive = gridStartEpoch + n * stepMs;
+    const startIdx = lowerBound(events, gridStartEpoch, (e) => e.ts);
+    const endIdx = upperBound(events, gridEndExclusive - 1, (e) => e.ts);
+    for (let i = startIdx; i < endIdx; i++) {
+      const ev = events[i];
+      if (!ev || ev.src === 'chat') continue;
+      const evStage = ev.stage === 'plan' ? 'plan' : 'implement';
+      if (evStage !== stageFilter) continue;
+      const slot = Math.floor((ev.ts - gridStartEpoch) / stepMs);
+      if (slot < 0 || slot >= n) continue;
+      pIn[slot + 1] += ev.in;
+      pOut[slot + 1] += ev.out;
+      pCr[slot + 1] += ev.cr;
+      pRt[slot + 1] += ev.rt;
+      pCnt[slot + 1] += 1;
+    }
+    for (let i = 1; i <= n; i++) {
+      pIn[i] += pIn[i - 1];
+      pOut[i] += pOut[i - 1];
+      pCr[i] += pCr[i - 1];
+      pRt[i] += pRt[i - 1];
+      pCnt[i] += pCnt[i - 1];
+    }
+  }
+
+  return {
+    sum(lo, hi) {
+      const a = Math.max(0, Math.min(n, lo));
+      const b = Math.max(a, Math.min(n, hi));
+      return {
+        inputTokens: Math.round(pIn[b] - pIn[a]),
+        outputTokens: Math.round(pOut[b] - pOut[a]),
+        cacheReadTokens: Math.round(pCr[b] - pCr[a]),
+        reasoningTokens: Math.round(pRt[b] - pRt[a]),
+        count: Math.round(pCnt[b] - pCnt[a]),
+      };
+    },
+  };
+}
+
+function resolveEventStageKey(ev) {
+  if (!ev || ev.src === 'chat') return 'chat';
+  return ev.stage === 'plan' ? 'plan' : 'implement';
+}
+
+function createEmptyStageEntry() {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cacheReadTokens: 0,
+    reasoningTokens: 0,
+    count: 0,
+  };
+}
+
+/**
  * High-performance stats query across any of the 8 time windows (`5m`..`1Y`),
- * source filter (`all` | `workflow` | `chat`), session search, sorting, and drill-down.
+ * source filter (`all` | `workflow` | `chat`), stage filter (`all` | `plan` | `implement` | `chat`),
+ * session search, sorting, and drill-down.
  */
 export function queryTokenStats(
   rawStore,
   {
     range = '1d',
     source = 'all',
+    stage = 'all',
     query = '',
     sessionId = '',
     sortBy = 'tokens', // 'tokens' | 'recent'
@@ -928,6 +1005,16 @@ export function queryTokenStats(
   const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
   const safeRange = normalizeStatsRange(range);
   const safeSource = normalizeStatsSource(source);
+  const rawStage = normalizeStatsStage(stage);
+  // Defense-in-depth: workflow-locked callers (e.g. AGY) can never select 'chat' stage,
+  // and chat-locked callers cannot select 'plan' or 'implement'.
+  let effectiveStage = rawStage;
+  if (safeSource === 'workflow' && effectiveStage === 'chat') {
+    effectiveStage = 'all';
+  } else if (safeSource === 'chat' && (effectiveStage === 'plan' || effectiveStage === 'implement')) {
+    effectiveStage = 'chat';
+  }
+
   const rangeCfg = STATS_TIME_RANGES[safeRange];
   const tierCfg = BUCKET_TIERS[rangeCfg.tier];
   const stepMs = tierCfg.stepMs;
@@ -945,14 +1032,17 @@ export function queryTokenStats(
     : curStartSlotEpoch;
   const curOffset = canComparePrev ? rangeCfg.slots : 0;
 
-  // 1. O(S) prefix-sum build + O(1) window totals + O(B) chart projection.
-  const prefix = buildTierPrefixSums(
-    store.buckets[rangeCfg.tier],
-    stepMs,
-    gridStartEpoch,
-    gridSlots,
-    safeSource,
-  );
+  // 1. O(S) prefix-sum build (buckets for all/workflow/chat; exact event prefix sums for plan/implement).
+  const prefix =
+    effectiveStage === 'plan' || effectiveStage === 'implement'
+      ? buildEventStagePrefixSums(store.events, stepMs, gridStartEpoch, gridSlots, effectiveStage)
+      : buildTierPrefixSums(
+          store.buckets[rangeCfg.tier],
+          stepMs,
+          gridStartEpoch,
+          gridSlots,
+          effectiveStage === 'chat' ? 'chat' : safeSource,
+        );
 
   const curSum = prefix.sum(curOffset, curOffset + rangeCfg.slots);
   const prevSum = canComparePrev ? prefix.sum(0, rangeCfg.slots) : null;
@@ -988,10 +1078,16 @@ export function queryTokenStats(
   }
   const yAxis = computeNiceAxis(maxBarTotal, 4);
 
-  // 2. O(log N + K) binary search over sorted compact events for provider breakdown,
-  //    session grouping (`conversationId`), and per-session task details.
+  // 2. O(log N + K) binary search over sorted compact events for stage breakdown,
+  //    per-stage provider/model attribution, session grouping, and task details.
   const evStartIdx = lowerBound(store.events, curStartSlotEpoch, (e) => e.ts);
   const evEndIdx = upperBound(store.events, windowEndExclusive - 1, (e) => e.ts);
+
+  const stageBreakdown = {
+    plan: createEmptyStageEntry(),
+    implement: createEmptyStageEntry(),
+    chat: createEmptyStageEntry(),
+  };
 
   const sessionMap = new Map();
   const providerMap = new Map();
@@ -1000,7 +1096,7 @@ export function queryTokenStats(
   let eventWorkflowCount = 0;
   let eventChatCount = 0;
 
-  const addProviderAttribution = (pid, model, inTok, outTok, crTok, rtTok) => {
+  const addProviderAttribution = (pid, model, stageKey, inTok, outTok, crTok, rtTok) => {
     const cleanPid = pid || 'unknown';
     const cleanModel = model || '';
     const key = `${cleanPid}\u0000${cleanModel}`;
@@ -1015,6 +1111,11 @@ export function queryTokenStats(
         cacheReadTokens: 0,
         reasoningTokens: 0,
         count: 0,
+        byStage: {
+          plan: { inputTokens: 0, outputTokens: 0, totalTokens: 0, count: 0 },
+          implement: { inputTokens: 0, outputTokens: 0, totalTokens: 0, count: 0 },
+          chat: { inputTokens: 0, outputTokens: 0, totalTokens: 0, count: 0 },
+        },
       };
       providerMap.set(key, entry);
     }
@@ -1024,24 +1125,45 @@ export function queryTokenStats(
     entry.cacheReadTokens += crTok;
     entry.reasoningTokens += rtTok;
     entry.count += 1;
+    const stEntry = entry.byStage[stageKey];
+    if (stEntry) {
+      stEntry.inputTokens += inTok;
+      stEntry.outputTokens += outTok;
+      stEntry.totalTokens += inTok + outTok;
+      stEntry.count += 1;
+    }
   };
 
   for (let i = evStartIdx; i < evEndIdx; i++) {
     const ev = store.events[i];
     if (safeSource !== 'all' && ev.src !== safeSource) continue;
-    windowEventsCount++;
+    const evStageKey = resolveEventStageKey(ev);
+
+    const sb = stageBreakdown[evStageKey];
+    if (sb) {
+      sb.inputTokens += ev.in;
+      sb.outputTokens += ev.out;
+      sb.totalTokens += ev.in + ev.out;
+      sb.cacheReadTokens += ev.cr;
+      sb.reasoningTokens += ev.rt;
+      sb.count += 1;
+    }
     if (ev.src === 'chat') eventChatCount++;
     else eventWorkflowCount++;
+
+    if (effectiveStage !== 'all' && evStageKey !== effectiveStage) continue;
+
+    windowEventsCount++;
     if (ev.hu === false || (ev.in === 0 && ev.out === 0 && ev.cr === 0)) {
       missingUsageCount++;
     }
 
     if (Array.isArray(ev.splits) && ev.splits.length > 1) {
       for (const sp of ev.splits) {
-        addProviderAttribution(sp.pid, sp.model, sp.in, sp.out, sp.cr || 0, sp.rt || 0);
+        addProviderAttribution(sp.pid, sp.model, evStageKey, sp.in, sp.out, sp.cr || 0, sp.rt || 0);
       }
     } else {
-      addProviderAttribution(ev.pid, ev.model, ev.in, ev.out, ev.cr, ev.rt);
+      addProviderAttribution(ev.pid, ev.model, evStageKey, ev.in, ev.out, ev.cr, ev.rt);
     }
 
     const sessionKey = ev.cid ? `cid:${ev.cid}` : ev.src === 'chat' ? 'unassigned:chat' : `unassigned:${ev.id}`;
@@ -1092,7 +1214,13 @@ export function queryTokenStats(
           (t) =>
             (t.title && t.title.toLowerCase().includes(normQuery)) ||
             (t.pid && t.pid.toLowerCase().includes(normQuery)) ||
-            (t.model && t.model.toLowerCase().includes(normQuery)),
+            (t.model && t.model.toLowerCase().includes(normQuery)) ||
+            (Array.isArray(t.splits) &&
+              t.splits.some(
+                (sp) =>
+                  (sp.pid && sp.pid.toLowerCase().includes(normQuery)) ||
+                  (sp.model && sp.model.toLowerCase().includes(normQuery)),
+              )),
         );
       })
     : allSessions;
@@ -1161,6 +1289,18 @@ export function queryTokenStats(
             reasoningTokens: t.rt,
             attempts: t.att,
             hasUsage: t.hu !== false,
+            splits:
+              Array.isArray(t.splits) && t.splits.length > 1
+                ? t.splits.map((sp) => ({
+                    providerId: sp.pid || 'unknown',
+                    model: sp.model || '',
+                    inputTokens: sp.in || 0,
+                    outputTokens: sp.out || 0,
+                    totalTokens: (sp.in || 0) + (sp.out || 0),
+                    cacheReadTokens: sp.cr || 0,
+                    reasoningTokens: sp.rt || 0,
+                  }))
+                : null,
           })),
       }
     : null;
@@ -1176,6 +1316,7 @@ export function queryTokenStats(
     ok: true,
     range: safeRange,
     source: safeSource,
+    stage: effectiveStage,
     sortBy: safeSort,
     generatedAt: safeNow,
     windowStartTs: curStartSlotEpoch,
@@ -1197,6 +1338,7 @@ export function queryTokenStats(
       prevTotalTokens: prevTotal,
       deltaPercent,
     },
+    stageBreakdown,
     chart: {
       bins: series,
       yAxis,

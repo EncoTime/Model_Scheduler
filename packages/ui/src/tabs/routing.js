@@ -1294,7 +1294,9 @@ export function createRoutingTab(ctx) {
     const isAgyHost = (platformProfile?.builtinProviderId ?? 'agy') === 'agy';
     const showAgyQuotaCard = routingExt?.isAgyQuotaVisible ? routingExt.isAgyQuotaVisible(uiState.data) : true;
     const f = config.failover || {};
-    const renderStageQueue = (stage, title) => {
+    const renderStageQueue = (stage, title, opts = {}) => {
+      const bare = Boolean(opts?.bare);
+      const pane = Boolean(opts?.pane);
       const routing = config.routing && typeof config.routing === 'object' ? config.routing : {};
       const slots = Array.isArray(routing[stage]) ? routing[stage] : [];
       const isSerialOnly = Boolean(routingExt?.isSerialOnlyStage?.(stage));
@@ -1485,22 +1487,7 @@ export function createRoutingTab(ctx) {
             ? tr('routingModeHintImplParallel')
             : tr('routingModeHintImplSerial');
 
-      return `
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-row">
-              <h2 class="card-title">${esc(title)}</h2>
-              ${renderInfoTip({ id: `stage-mode-${stage}`, title, text: stageModeHint })}
-            </div>
-            <div class="stage-mode-controls">
-              ${
-                isSerialOnly
-                  ? (routingExt?.renderSerialStageBadge ? routingExt.renderSerialStageBadge(stage, tr, esc) : '')
-                  : `<select data-stage-mode="${stage}" aria-label="${esc(tr('routingModeSelectLabel'))}"${uiState.routingSaving || configLocked ? ' disabled' : ''}>${modeOptions}</select>
-                     ${concurrencyHtml}`
-              }
-            </div>
-          </div>
+      const queueBodyHtml = `
           <div class="row-list" data-stage-list="${stage}">${rows}</div>
           <details data-details-id="add-slot-${stage}">
             <summary>${esc(tr('addSlot'))}</summary>
@@ -1545,17 +1532,63 @@ export function createRoutingTab(ctx) {
               </div>
               <button type="button" class="btn btn-primary" data-add-slot-btn="${stage}"${configLocked || !providerOpts ? ' disabled' : ''}>${esc(tr('slotJoin'))}</button>
             </div>
-          </details>
+          </details>`;
+
+      if (bare) {
+        return queueBodyHtml;
+      }
+
+      const headerControlsHtml = isSerialOnly
+        ? (routingExt?.renderSerialStageBadge ? routingExt.renderSerialStageBadge(stage, tr, esc) : '')
+        : `<select data-stage-mode="${stage}" aria-label="${esc(tr('routingModeSelectLabel'))}"${uiState.routingSaving || configLocked ? ' disabled' : ''}>${modeOptions}</select>
+           ${concurrencyHtml}`;
+
+      if (pane) {
+        return `
+        <div class="routing-stage-pane" data-stage-pane="${stage}">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h3 class="card-title">${esc(title)}</h3>
+              ${renderInfoTip({ id: `stage-mode-${stage}`, title, text: stageModeHint })}
+            </div>
+            <div class="stage-mode-controls">${headerControlsHtml}</div>
+          </div>
+          ${queueBodyHtml}
+        </div>`;
+      }
+
+      return `
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-row">
+              <h2 class="card-title">${esc(title)}</h2>
+              ${renderInfoTip({ id: `stage-mode-${stage}`, title, text: stageModeHint })}
+            </div>
+            <div class="stage-mode-controls">${headerControlsHtml}</div>
+          </div>
+          ${queueBodyHtml}
         </section>`;
     };
 
     const beforeQueuesHtml = routingExt?.renderBeforeQueues ? routingExt.renderBeforeQueues(extCtx) : '';
     const queuesSection = routingExt?.renderQueues
       ? routingExt.renderQueues(extCtx, renderStageQueue)
-      : `<div class="grid-2">
-          ${renderStageQueue('plan', tr('stagePlan'))}
-          ${renderStageQueue('implement', tr('stageImplement'))}
-        </div>`;
+      : `<section class="card routing-section-card routing-workflow-card">
+          <div class="routing-section-head">
+            <div class="routing-section-title-group">
+              <h2 class="card-title">${esc(tr('routingWorkflowSectionTitle'))}</h2>
+            </div>
+            <div class="routing-section-controls">
+              <span class="badge badge-ok">${esc(tr('routingWorkflowSectionBadge'))}</span>
+            </div>
+          </div>
+          <div class="routing-section-body">
+            <div class="grid-2 routing-subgrid">
+              ${renderStageQueue('plan', tr('stagePlan'), { pane: true })}
+              ${renderStageQueue('implement', tr('stageImplement'), { pane: true })}
+            </div>
+          </div>
+        </section>`;
 
     const showStagePrompts = routingExt?.isStagePromptsVisible ? routingExt.isStagePromptsVisible(uiState.data) : true;
     const MAX_PROMPT_CHARS = 1500;

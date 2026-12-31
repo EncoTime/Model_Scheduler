@@ -818,8 +818,6 @@
   "statsPreset90d": "90d",
   "statsSourceFilterLabel": "Source filter",
   "statsSourceAll": "All",
-  "statsSourceWorkflow": "Scheduled Tasks",
-  "statsSourceChat": "Main Chat",
   "statsClearBtn": "Clear Data",
   "statsClearTitle": "Clear Usage Statistics",
   "statsClearModeLabel": "Cleanup mode",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "{count} attempts",
   "statsTaskTableCaption": "Per-task token usage for the selected session",
   "statsColTask": "Task & Model",
-  "statsColTime": "Time"
+  "statsColTime": "Time",
+  "routingWorkflowSectionTitle": "Detail Planning & Implementation",
+  "routingWorkflowSectionBadge": "Multi-Model"
 }

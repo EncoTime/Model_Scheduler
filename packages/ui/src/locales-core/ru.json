@@ -818,8 +818,6 @@
   "statsPreset90d": "90 дней",
   "statsSourceFilterLabel": "Источник",
   "statsSourceAll": "Все",
-  "statsSourceWorkflow": "Задачи",
-  "statsSourceChat": "Основной чат",
   "statsClearBtn": "Очистить",
   "statsClearTitle": "Очистка статистики токенов",
   "statsClearModeLabel": "Режим очистки",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "Попыток: {count}",
   "statsTaskTableCaption": "Расход токенов по задачам выбранной сессии",
   "statsColTask": "Задача и модель",
-  "statsColTime": "Время"
+  "statsColTime": "Время",
+  "routingWorkflowSectionTitle": "Детальное планирование и реализация",
+  "routingWorkflowSectionBadge": "Мультимодель"
 }

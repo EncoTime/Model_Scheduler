@@ -17,10 +17,12 @@ export function createDirectRoutingUiMixin(
 ) {
   const {
     byId,
+    domId,
     idAttrs,
     uiState,
     tr,
     esc,
+    render,
     renderInfoTip,
     isConfigLockedByActiveRun,
     getConfiguredPackyGroupsUi,
@@ -28,6 +30,7 @@ export function createDirectRoutingUiMixin(
     isPackyRestrictedGroupUi,
     isUnifiedPackyProviderUi,
   } = api;
+  const safeDomId = typeof domId === 'function' ? domId : (id) => String(id || '');
 
   const readKeyGroupsInline = (k) => {
     const raw =
@@ -244,87 +247,111 @@ export function createDirectRoutingUiMixin(
         if (stage !== 'direct') return list;
         return list.filter((g) => !isRestrictedDirectPackyGroup(g));
       },
-      renderSerialStageBadge(stage, tFn, eFn) {
-        return stage === 'direct'
-          ? `<span class="badge badge-info">${eFn(tFn('directModelBadgeOn'))}</span>`
-          : '';
+      renderSerialStageBadge() {
+        return '';
       },
       getSerialStageHint(stage, tFn) {
         return stage === 'direct' ? tFn('directQueueHint') : '';
       },
 
       renderBeforeQueues() {
+        return '';
+      },
+
+      renderQueues(_extCtx, renderStageQueue) {
         const config = uiState.data.config || {};
         const configLocked = isConfigLockedByActiveRun();
         const workflowEnabled = config.routing?.workflowEnabled !== false;
         const directModelEnabled = isDirectModelActive(config);
         const disabledAttr = uiState.routingSaving || configLocked ? ' disabled' : '';
         const tipPrefix = platformId ? `${platformId}-` : '';
-        return `
-          <section class="card workflow-mode-card" ${idAttrs('workflow-mode-card')}>
-            <div class="dual-mode-switch-bar">
-              <div class="dual-mode-switch-item">
-                <div class="card-title-row">
-                  <h2 class="card-title">${esc(tr('workflowToggleTitle'))}</h2>
-                  <span class="badge ${workflowEnabled ? 'badge-ok' : 'badge-muted'}">${esc(tr(workflowEnabled ? 'workflowBadgeOn' : 'workflowBadgeOff'))}</span>
-                  ${renderInfoTip({ id: `${tipPrefix}workflow-mode`, title: tr('workflowToggleTitle'), text: tr(workflowEnabled ? 'workflowToggleDescOn' : 'workflowToggleDescOff') })}
-                </div>
-                <label class="brew-switch-wrap">
-                  <input ${idAttrs('toggle-workflow-enabled')} type="checkbox" switch role="switch" ${workflowEnabled ? 'checked' : ''}${disabledAttr} />
-                </label>
+        const directList = Array.isArray(config.routing?.direct) ? config.routing.direct : [];
+        const enabledDirectCount = directList.filter((s) => s && typeof s === 'object' && s.enabled !== false).length;
+        const directCollapsed = Boolean(uiState.directQueueCollapsed);
+        const directBodyOpen = directModelEnabled && !directCollapsed;
+        const bannerHtml =
+          directBodyOpen && typeof renderDirectBanner === 'function' ? renderDirectBanner() || '' : '';
+
+        const directSectionHtml = `
+          <section class="card routing-section-card routing-direct-card${directModelEnabled ? '' : ' is-off'}${directModelEnabled && directCollapsed ? ' is-collapsed' : ''}" ${idAttrs('direct-section-card')}>
+            <div class="routing-section-head">
+              <div class="routing-section-title-group">
+                ${
+                  directModelEnabled
+                    ? `<button type="button" class="routing-collapse-btn" ${idAttrs('btn-direct-fold-toggle')} aria-expanded="${directBodyOpen ? 'true' : 'false'}" aria-controls="${safeDomId('direct-section-body')}">
+                         <span class="routing-collapse-chevron" aria-hidden="true">${directBodyOpen ? '▾' : '▸'}</span>
+                         <span class="card-title">${esc(tr('directQueueFoldLabel', { count: enabledDirectCount }))}</span>
+                       </button>`
+                    : `<h2 class="card-title">${esc(tr('stageDirect'))}</h2>`
+                }
+                ${renderInfoTip({
+                  id: `${tipPrefix}direct-model-mode`,
+                  title: tr('stageDirect'),
+                  text: tr(directModelEnabled ? 'directQueueHint' : 'directModelToggleDescOff'),
+                })}
               </div>
-              <div class="dual-mode-switch-item">
-                <div class="card-title-row">
-                  <h2 class="card-title">${esc(tr('directModelToggleTitle'))}</h2>
-                  <span class="badge ${directModelEnabled ? 'badge-info' : 'badge-muted'}">${esc(tr(directModelEnabled ? 'directModelBadgeOn' : 'directModelBadgeOff'))}</span>
-                  ${renderInfoTip({ id: `${tipPrefix}direct-model-mode`, title: tr('directModelToggleTitle'), text: tr(directModelEnabled ? 'directModelToggleDescOn' : 'directModelToggleDescOff') })}
-                </div>
+              <div class="routing-section-controls">
+                <span class="badge ${directModelEnabled ? 'badge-info' : 'badge-muted'}">${esc(tr(directModelEnabled ? 'directModelBadgeOn' : 'directModelBadgeOff'))}</span>
                 <label class="brew-switch-wrap">
-                  <input ${idAttrs('toggle-direct-model-enabled')} type="checkbox" switch role="switch" ${directModelEnabled ? 'checked' : ''}${disabledAttr} />
+                  <input ${idAttrs('toggle-direct-model-enabled')} type="checkbox" switch role="switch" aria-label="${esc(tr('directModelToggleTitle'))}" ${directModelEnabled ? 'checked' : ''}${disabledAttr} />
                 </label>
               </div>
             </div>
+            ${
+              directBodyOpen
+                ? `<div class="routing-section-body" ${idAttrs('direct-section-body')}>
+                     ${bannerHtml}
+                     ${renderStageQueue('direct', tr('stageDirect'), { bare: true })}
+                   </div>`
+                : ''
+            }
           </section>`;
-      },
 
-      renderQueues(_extCtx, renderStageQueue) {
-        const config = uiState.data.config || {};
-        const workflowEnabled = config.routing?.workflowEnabled !== false;
-        const directModelEnabled = isDirectModelActive(config);
-        const directList = Array.isArray(config.routing?.direct) ? config.routing.direct : [];
-        const enabledDirectCount = directList.filter((s) => s && typeof s === 'object' && s.enabled !== false).length;
-        const bannerHtml =
-          directModelEnabled && typeof renderDirectBanner === 'function' ? renderDirectBanner() || '' : '';
+        const workflowSectionHtml = `
+          <section class="card routing-section-card routing-workflow-card${workflowEnabled ? '' : ' is-off'}" ${idAttrs('workflow-mode-card')}>
+            <div class="routing-section-head">
+              <div class="routing-section-title-group">
+                <h2 class="card-title">${esc(tr('workflowToggleTitle'))}</h2>
+                ${renderInfoTip({
+                  id: `${tipPrefix}workflow-mode`,
+                  title: tr('workflowToggleTitle'),
+                  text: tr(workflowEnabled ? 'workflowToggleDescOn' : 'workflowToggleDescOff'),
+                })}
+              </div>
+              <div class="routing-section-controls">
+                <span class="badge ${workflowEnabled ? 'badge-ok' : 'badge-muted'}">${esc(tr(workflowEnabled ? 'workflowBadgeOn' : 'workflowBadgeOff'))}</span>
+                <label class="brew-switch-wrap">
+                  <input ${idAttrs('toggle-workflow-enabled')} type="checkbox" switch role="switch" aria-label="${esc(tr('workflowToggleTitle'))}" ${workflowEnabled ? 'checked' : ''}${disabledAttr} />
+                </label>
+              </div>
+            </div>
+            ${
+              workflowEnabled
+                ? `<div class="routing-section-body">
+                     <div class="grid-2 routing-subgrid">
+                       ${renderStageQueue('plan', tr('stagePlan'), { pane: true })}
+                       ${renderStageQueue('implement', tr('stageImplement'), { pane: true })}
+                     </div>
+                   </div>`
+                : ''
+            }
+          </section>`;
 
-        if (workflowEnabled && directModelEnabled) {
-          return `
-            <details class="direct-queue-fold" data-details-id="direct-queue-panel" data-default-open="1" open>
-              <summary class="direct-queue-fold-summary">
-                <span>${esc(tr('directQueueFoldLabel', { count: enabledDirectCount }))}</span>
-                <span class="badge badge-info">${esc(tr('directModelBadgeOn'))}</span>
-              </summary>
-              ${bannerHtml}
-              ${renderStageQueue('direct', tr('stageDirect'))}
-            </details>
-            <div class="grid-2">
-              ${renderStageQueue('plan', tr('stagePlan'))}
-              ${renderStageQueue('implement', tr('stageImplement'))}
-            </div>`;
-        }
-        if (workflowEnabled) {
-          return `<div class="grid-2">
-            ${renderStageQueue('plan', tr('stagePlan'))}
-            ${renderStageQueue('implement', tr('stageImplement'))}
-          </div>`;
-        }
-        if (directModelEnabled) {
-          return `${bannerHtml}${renderStageQueue('direct', tr('stageDirect'))}`;
-        }
-        return `<div class="notice"><span>${esc(tr('routingBothDisabledNotice'))}</span></div>`;
+        const bothDisabledNotice =
+          !workflowEnabled && !directModelEnabled
+            ? `<div class="notice"><span>${esc(tr('routingBothDisabledNotice'))}</span></div>`
+            : '';
+
+        return `${directSectionHtml}${workflowSectionHtml}${bothDisabledNotice}`;
       },
 
       bindEvents(extCtx, helpers) {
         const { saveRoutingLocked } = helpers;
+        byId('btn-direct-fold-toggle')?.addEventListener('click', () => {
+          uiState.directQueueCollapsed = !uiState.directQueueCollapsed;
+          render?.({ preserveView: true });
+        });
+
         byId('toggle-workflow-enabled')?.addEventListener('change', async (ev) => {
           const toggleEl = ev.currentTarget;
           const nextEnabled = Boolean(toggleEl.checked);
@@ -341,6 +368,7 @@ export function createDirectRoutingUiMixin(
         byId('toggle-direct-model-enabled')?.addEventListener('change', async (ev) => {
           const toggleEl = ev.currentTarget;
           const nextEnabled = Boolean(toggleEl.checked);
+          if (nextEnabled) uiState.directQueueCollapsed = false;
           const ok = await saveRoutingLocked(
             { routing: { directModelEnabled: nextEnabled } },
             nextEnabled ? 'toastDirectModelEnabled' : 'toastDirectModelDisabled',
@@ -371,6 +399,41 @@ export function createDirectRoutingUiMixin(
 
     stats: {
       supportsSourceFilter: true,
+      getAvailableScopes(config, statsData) {
+        const workflowEnabled = config?.routing?.workflowEnabled !== false;
+        const directModelEnabled = isDirectModelActive(config);
+        const sb = statsData?.stageBreakdown || {};
+        const hasWorkflowHistory =
+          (Number(sb.plan?.count) || 0) + (Number(sb.implement?.count) || 0) > 0;
+        const hasChatHistory = (Number(sb.chat?.count) || 0) > 0;
+        const showWorkflow = workflowEnabled || hasWorkflowHistory;
+        const showChat = directModelEnabled || hasChatHistory;
+        const scopes = [];
+        if (showWorkflow && showChat) {
+          scopes.push('all', 'plan', 'implement', 'chat');
+        } else if (showWorkflow) {
+          scopes.push('all', 'plan', 'implement');
+        } else if (showChat) {
+          scopes.push('chat');
+        } else {
+          scopes.push('all');
+        }
+        return {
+          scopes,
+          bothDisabled: !workflowEnabled && !directModelEnabled,
+          workflowEnabled,
+          directModelEnabled,
+        };
+      },
+      renderEmptyStateNotice(config, _statsData, summary) {
+        const workflowEnabled = config?.routing?.workflowEnabled !== false;
+        const directModelEnabled = isDirectModelActive(config);
+        if (workflowEnabled || directModelEnabled || (Number(summary?.eventCount) || 0) > 0) return '';
+        return `<div class="notice warn stats-compliance-tip">
+          <span>${esc(tr('routingBothDisabledNotice'))}</span>
+          <button type="button" class="btn btn-sm" data-goto-tab="routing">${esc(tr('gotoRouting'))}</button>
+        </div>`;
+      },
     },
   };
 }

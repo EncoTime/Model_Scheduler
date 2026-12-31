@@ -4,7 +4,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.6.0';
+export const FALLBACK_VERSION = '3.6.1';
 
 export const CODEX_PLATFORM_PROFILE = Object.freeze({
   id: 'codex',
@@ -86,7 +86,7 @@ export function createCodexExtensions(api) {
     const lockedAttr = uiState.directGwBusy || isConfigLockedByActiveRun?.() ? ' disabled' : '';
     const v1BaseUrl = gw.v1BaseUrl || gw.currentBaseUrl || '';
     return `
-      <div class="card direct-gw-bar" ${idAttrs('codex-direct-gw-bar')}>
+      <div class="direct-gw-panel direct-gw-bar" ${idAttrs('codex-direct-gw-bar')}>
         <div class="direct-gw-head">
           <div class="card-title-row">
             <strong>${esc(tr('directGwTitle'))}</strong>

@@ -818,8 +818,6 @@
   "statsPreset90d": "90 dies",
   "statsSourceFilterLabel": "Fons rationum",
   "statsSourceAll": "Omnia",
-  "statsSourceWorkflow": "Opera ordinata",
-  "statsSourceChat": "Colloquium",
   "statsClearBtn": "Purgare",
   "statsClearTitle": "Purgare rationes signorum",
   "statsClearModeLabel": "Modus purgandi",
@@ -874,5 +872,7 @@
   "statsAttemptsShort": "{count} conatus",
   "statsTaskTableCaption": "Rationes signorum singulorum operum sessionis",
   "statsColTask": "Opus et exemplar",
-  "statsColTime": "Tempus"
+  "statsColTime": "Tempus",
+  "routingWorkflowSectionTitle": "Consilium Singillatim et Exsecutio",
+  "routingWorkflowSectionBadge": "Multiplex"
 }

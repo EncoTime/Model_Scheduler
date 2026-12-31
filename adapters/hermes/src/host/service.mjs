@@ -23,7 +23,7 @@ import { HermesReleaseChecker } from '#hermes/release-check.mjs';
 import * as hermesStoreModule from '#hermes/store.mjs';
 import * as hermesTriggersModule from '#hermes/triggers.mjs';
 
-export const PLUGIN_VERSION = '3.6.0';
+export const PLUGIN_VERSION = '3.6.1';
 export const HERMES_DIRECT_GATEWAY_PORT = 18722;
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);

@@ -7,7 +7,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.6.0';
+export const FALLBACK_VERSION = '3.6.1';
 
 export const HERMES_PLATFORM_PROFILE = Object.freeze({
   id: 'hermes',
@@ -82,7 +82,7 @@ export function createHermesExtensions(api) {
     const lockedAttr = uiState.directGwBusy || isConfigLockedByActiveRun?.() ? ' disabled' : '';
     const v1BaseUrl = gw.v1BaseUrl || gw.currentBaseUrl || '';
     return `
-      <div class="card direct-gw-bar" ${idAttrs('hermes-direct-gw-bar')}>
+      <div class="direct-gw-panel direct-gw-bar" ${idAttrs('hermes-direct-gw-bar')}>
         <div class="direct-gw-head">
           <div class="card-title-row">
             <strong>${esc(tr('directGwTitle'))}</strong>

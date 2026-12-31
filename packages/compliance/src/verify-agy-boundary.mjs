@@ -133,11 +133,14 @@ export async function verifyAgyBoundary({
   const serverPath = join(distPluginDir, 'server', 'index.mjs');
   if (existsSync(serverPath)) {
     const serverSrc = await readFile(serverPath, 'utf8');
-    if (!/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,650}source\s*:\s*["']workflow["']/u.test(serverSrc)) {
+    if (!/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,850}source\s*:\s*["']workflow["']/u.test(serverSrc)) {
       violations.push('server/index.mjs: app_get_token_stats must enforce source: "workflow" on AGY');
     }
+    if (/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,450}stage\s*:\s*[^)\n}]*["']chat["']/u.test(serverSrc)) {
+      violations.push('server/index.mjs: app_get_token_stats must not expose stage "chat" on AGY');
+    }
     for (const toolName of ['app_get_token_stats', 'app_clear_token_stats']) {
-      const metaRe = new RegExp(`registerTool\\(\\s*["']${toolName}["'][\\s\\S]{0,500}_meta\\s*:`, 'u');
+      const metaRe = new RegExp(`registerTool\\(\\s*["']${toolName}["'][\\s\\S]{0,600}_meta\\s*:`, 'u');
       if (!metaRe.test(serverSrc)) {
         violations.push(`server/index.mjs: ${toolName} must declare app-only _meta visibility`);
       }

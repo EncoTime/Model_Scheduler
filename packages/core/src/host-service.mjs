@@ -2617,6 +2617,7 @@ export class ModelSchedulerHostService {
         return this.store.getTokenStats({
           range: args.range,
           source: args.source,
+          stage: args.stage,
           query: args.query,
           sessionId: args.sessionId,
           sortBy: args.sortBy,

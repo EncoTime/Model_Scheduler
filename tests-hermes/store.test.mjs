@@ -87,7 +87,7 @@ describe('Hermes store profile', () => {
       const ds = await store.addProvider({ templateId: 'deepseek', name: 'DeepSeek' });
       await store.addKey(ds.id, { label: 'Key1', secret: 'sk-secret-do-not-export-999' });
 
-      const exported = store.exportSafeConfig('3.6.0');
+      const exported = store.exportSafeConfig('3.6.1');
       assert.equal(exported.format, BACKUP_FORMAT);
       assert.equal(BACKUP_FORMAT, 'model-scheduler-hermes-backup');
       assert.equal(JSON.stringify(exported).includes('sk-secret-do-not-export-999'), false);

@@ -347,9 +347,10 @@ Add phrases in any language (1–60 chars, up to 20 total). The built-in `Model 
 
 - **8 Time Windows**: Switch instantly between **5m / 15m / 1h / 6h / 12h / 1d / 1M / 1Y**. Four KPI cards summarize total tokens (with period-over-period delta), input tokens (with cache reads), output tokens (with reasoning tokens), and active sessions/tasks.
 - **Actual Usage Accounting**: Accumulates all real tokens incurred across every executed attempt, including retries, failover hops, and race/ensemble branches.
+- **Stage & Multi-Model Attribution**: A compact stage summary strip sits in the toolbar alongside stage filter pills. Under **All**, each **Provider · Model** bar shows its per-stage breakdown, and multi-model tasks (ensemble / race / parallel / failover) list per-model split chips directly in the session task table.
 - **Platform Scope**:
-  - On **Google Antigravity**, for compliance reasons Model Scheduler never reads or probes Antigravity's native main conversation usage—a dedicated compliance tip at the top clarifies that only plugin-dispatched planning and implementation runs are counted.
-  - On **DeepSeek Harness / OpenCode / Codex / Pi / Hermes**, a source selector (**All / Workflow / Chat**) lets you combine or separate plugin-routed main chat calls and multi-model workflow runs.
+  - On **Google Antigravity**, for compliance reasons Model Scheduler never reads or probes Antigravity's native main conversation usage—a dedicated compliance tip at the top clarifies that only plugin-dispatched tasks are counted, with **All / Detail Plan / Implement** stage filtering.
+  - On **DeepSeek Harness / OpenCode / Codex / Pi / Hermes**, stage filters adapt automatically to your active routing switches and recorded history (**All / Detail Plan / Implement / Main Chat**), letting you combine or isolate plugin-routed main chat calls and workflow stages.
 
 #### 2.8.2 Session-Level (`conversationId`) & Per-Task Drill-Down
 

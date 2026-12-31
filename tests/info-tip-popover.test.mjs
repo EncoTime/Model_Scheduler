@@ -45,26 +45,30 @@ test('info-tip CSS obeys style compliance rules and gates anchor positioning cle
   assert.equal(res.ok, true);
 });
 
-test('no tab or extension nests renderInfoTip inside a <label> element', async () => {
+test('no tab or extension nests renderInfoTip inside <label>, <summary>, or <button>', async () => {
   const tabsDir = join(rootDir, 'packages', 'ui', 'src', 'tabs');
   const tabFiles = (await readdir(tabsDir)).filter((f) => f.endsWith('.js')).map((f) => join(tabsDir, f));
   const extFiles = [
+    join(rootDir, 'packages', 'direct-gateway', 'src', 'ui-direct-routing.js'),
     join(rootDir, 'adapters', 'agy', 'src', 'ui', 'agy-extensions.js'),
     join(rootDir, 'adapters', 'dsh', 'src', 'client', 'dsh-extensions.js'),
     join(rootDir, 'adapters', 'opencode', 'src', 'ui', 'opencode-extensions.js'),
     join(rootDir, 'adapters', 'codex', 'src', 'ui', 'codex-extensions.js'),
     join(rootDir, 'adapters', 'pi', 'src', 'ui', 'pi-extensions.js'),
+    join(rootDir, 'adapters', 'hermes', 'src', 'ui', 'hermes-extensions.js'),
   ];
 
   for (const filePath of [...tabFiles, ...extFiles]) {
     const src = await readFile(filePath, 'utf8');
-    const labels = [...src.matchAll(/<label\b[^>]*>[\s\S]*?<\/label>/gu)];
-    for (const m of labels) {
-      assert.equal(
-        m[0].includes('renderInfoTip('),
-        false,
-        `${filePath} must not nest renderInfoTip() inside <label>`,
-      );
+    for (const tag of ['label', 'summary', 'button']) {
+      const re = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'gu');
+      for (const m of src.matchAll(re)) {
+        assert.equal(
+          m[0].includes('renderInfoTip('),
+          false,
+          `${filePath} must not nest renderInfoTip() inside <${tag}>`,
+        );
+      }
     }
   }
 });

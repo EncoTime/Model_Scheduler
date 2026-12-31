@@ -1,6 +1,6 @@
 manifest_version: 2
 name: model-scheduler
-version: "3.6.0"
+version: "3.6.1"
 description: "Multi-model orchestrator for Hermes Agent with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 9-tab visual console."
 author: "CoffeeOwl"
 license: "Apache-2.0"
