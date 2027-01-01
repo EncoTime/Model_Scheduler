@@ -22,6 +22,7 @@ export const UI_TAB_MODULE_FILES = Object.freeze([
 export const UI_SOURCE_FILES = Object.freeze([
   'adapters/agy/src/ui/app.js',
   'adapters/agy/src/ui/agy-extensions.js',
+  'packages/ui/src/ui-helpers.js',
   'packages/ui/src/controller.js',
   ...UI_TAB_MODULE_FILES,
 ]);

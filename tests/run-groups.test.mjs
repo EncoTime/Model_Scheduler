@@ -1350,7 +1350,7 @@ test('Runs workbench enforces fixed heights and overlay-aware draggable scrollba
   }
   assert.match(appJs, /addEventListener\('toggle',\s*scheduleSync,\s*\{\s*capture:\s*true,\s*signal\s*\}\)/);
   assert.match(appJs, /detail\.scrollTop\s*=\s*0;\s*detail\.dispatchEvent\(new Event\('scroll'\)\);/s);
-  assert.match(appJs, /cleanupCustomVScrollbars\(\);\s*if \(uiState\.tab === 'quotas'\)/s);
+  assert.match(appJs, /cleanupCustomVScrollbars\(\);\s*panelRoot\.innerHTML = nextHtml;/s);
   assert.match(appJs, /bindPanelEvents\(\);\s*bindCustomVScrollbars\(panelRoot\);/s);
   assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]pagehide['"],\s*cleanupPageResources\)/);
   assert.match(appJs, /(?:window\.addEventListener|addWindowListener)\(['"]beforeunload['"],\s*cleanupPageResources\)/);
@@ -1875,6 +1875,7 @@ test('active runs banner renders multi-branch targets and sameActiveRunBranches 
     'writeDismissedUpdateVersion',
     'topUpdateBtn',
     'panelRoot',
+    'computeDiagnosticsInsights',
     `${renderRunsTabSrc}; return renderRunsTab;`,
   )(
     uiState,
@@ -1916,6 +1917,7 @@ test('active runs banner renders multi-branch targets and sameActiveRunBranches 
     () => {},
     null,
     null,
+    () => ({ summary: { totalFindings: 0, warnCount: 0, infoCount: 0 }, findings: [] }),
   );
 
   const html = renderRunsTab();
@@ -2032,4 +2034,141 @@ test('Round 1 styles.css includes narrow overlay scrollbar thumb and :disabled f
   assert.match(css, /input\[type="text"\]:disabled[\s\S]*cursor:\s*not-allowed/);
   assert.match(css, /\.brew-switch-wrap:has\(input:disabled\)/);
   assert.match(css, /\.btn-danger:hover:not\(:disabled\)/);
+});
+
+test('groupRunsIntoTasks, renderRunCard, and renderRunsTab support stage: chat traces without leaking filter onto AGY', async () => {
+  // 1. Mixed plan + implement + chat sharing a conversationId stay grouped together
+  const mixed = groupRunsIntoTasks([
+    { id: 'c1', conversationId: 'conv-mix', stage: 'chat', status: 'succeeded', startedAt: iso(0), completedAt: iso(1), durationMs: 200, usage: { input_tokens: 100, output_tokens: 40 } },
+    { id: 'p1', conversationId: 'conv-mix', stage: 'plan', status: 'succeeded', startedAt: iso(2), completedAt: iso(3), durationMs: 500, taskTitle: 'Add cache' },
+    { id: 'i1', conversationId: 'conv-mix', stage: 'implement', status: 'succeeded', startedAt: iso(4), completedAt: iso(5), durationMs: 700, taskTitle: 'Add cache' },
+    { id: 'c2', conversationId: 'conv-mix', stage: 'chat', status: 'failed', startedAt: iso(6), completedAt: iso(7), durationMs: 150, usage: { input_tokens: 50, output_tokens: 10 } },
+  ]);
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].planRuns.length, 1);
+  assert.equal(mixed[0].implementRuns.length, 1);
+  assert.equal(mixed[0].chatRuns.length, 2);
+  assert.equal(mixed[0].totalRuns, 4);
+  assert.equal(mixed[0].latestChatStatus, 'failed');
+  assert.equal(mixed[0].totalInputTokens, 150);
+  assert.equal(mixed[0].totalOutputTokens, 50);
+
+  // 2. Standalone chat session (no plan/implement)
+  const chatOnly = groupRunsIntoTasks([
+    { id: 'co1', conversationId: 'conv-chat', stage: 'chat', status: 'succeeded', startedAt: iso(10), completedAt: iso(11), durationMs: 120 },
+    { id: 'co2', conversationId: 'conv-chat', stage: 'chat', status: 'succeeded', startedAt: iso(12), completedAt: iso(13), durationMs: 140 },
+  ]);
+  assert.equal(chatOnly.length, 1);
+  assert.equal(chatOnly[0].tasks.length, 1, 'consecutive chat runs in same session group into one chat block');
+  assert.equal(chatOnly[0].tasks[0].chatRuns.length, 2);
+
+  // 3. Legacy runs without conversationId keep chat isolated from workflow runs
+  const legacyMixed = groupRunsIntoTasks([
+    { id: 'lg-c1', stage: 'chat', status: 'succeeded', startedAt: iso(0), completedAt: iso(1), hostSurface: 'opencode' },
+    { id: 'lg-i1', stage: 'implement', status: 'succeeded', startedAt: iso(2), completedAt: iso(3), hostSurface: 'opencode' },
+    { id: 'lg-c2', stage: 'chat', status: 'succeeded', startedAt: iso(4), completedAt: iso(5), hostSurface: 'opencode' },
+  ]);
+  assert.equal(legacyMixed.length, 3, 'legacy chat and workflow runs must not merge into each other');
+
+  // 4. renderRunCard uses badge-muted + statsStageChat for stage === 'chat'
+  const appJs = await readUiAppSource();
+  const cardSrc = extractAppFunction(appJs, 'function renderRunCard(');
+  const renderRunCard = new Function(
+    'tr', 'esc', 'providerDisplayName', 'formatDuration', 'formatLocalTimestamp', 'getRunModeBadgeLabel', 'getHtmlLang', 'uiState',
+    `${cardSrc}; return renderRunCard;`,
+  )(
+    (k) => k, (v) => String(v ?? ''), (id) => id, (ms) => `${ms}ms`, () => '', (m) => m, () => 'en', { lang: 'en' },
+  );
+  const chatCardHtml = renderRunCard({
+    id: 'ch1',
+    stage: 'chat',
+    status: 'succeeded',
+    startedAt: iso(0),
+    durationMs: 90,
+    outputTruncated: true,
+    usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 600, reasoning_tokens: 60 },
+    wastedUsage: { total_tokens: 50 },
+    attempts: [],
+  });
+  assert.match(chatCardHtml, /badge badge-muted">statsStageChat<\/span>/u);
+  assert.match(chatCardHtml, /data-run-filter-log="ch1"/u);
+  assert.match(chatCardHtml, /runTagTruncated/u);
+  assert.match(chatCardHtml, /runTagCache/u);
+  assert.match(chatCardHtml, /runTagThink/u);
+  assert.match(chatCardHtml, /runTagWasted/u);
+
+  // 5. renderRunsTab shows stage filter only when extensions.stats.supportsSourceFilter / extensions.runs.supportsChatTraces is true
+  const renderRunsTabSrc = extractAppFunction(appJs, 'function renderRunsTab(');
+  const mkTabsRenderer = (extensions, runsStageFilter = 'all') =>
+    new Function(
+      'uiState', 'getActiveRunsList', 'getActiveRunBranches', 'getRunModeBadgeLabel', 'providerDisplayName', 'formatDuration',
+      'formatBytes', 'FALLBACK_VERSION', 'groupRunsIntoTasks', 'renderRunTaskTab', 'renderRunTaskDetail', 'tr', 'esc',
+      'byId', 'domId', 'idAttrs', 'qs', 'qsa', 'extensions', 'callTool', 'runMutation', 'showToast', 'render', 'renderAfterMutation',
+      'isConfigLockedByActiveRun', 'isEditingFormInput', 'formatLocalTimestamp', 'openExternalUrl', 'copyTextToClipboard',
+      'selectCopyShortcutToast', 'translateServerMessage', 'translateUpdaterLog', 'syncHeaderHealth', 'ensureUpdatePolling',
+      'refreshStateAfterUpdate', 'showApplyUpdateToast', 'writeDismissedUpdateVersion', 'topUpdateBtn', 'panelRoot', 'computeDiagnosticsInsights',
+      `${renderRunsTabSrc}; return renderRunsTab;`,
+    )(
+      {
+        selectedRunTaskKey: null,
+        runsStageFilter,
+        data: {
+          runs: [
+            { id: 'r-p', stage: 'plan', status: 'succeeded' },
+            { id: 'r-c', stage: 'chat', status: 'succeeded' },
+          ],
+          activeRuns: [],
+        },
+      },
+      () => [], () => [], () => '', (id) => id, (ms) => `${ms}ms`, (b) => `${b}B`, '3.7.0',
+      (arr) => arr.map((r) => ({ key: r.id, index: 1 })), () => '', () => '', (k) => k, (v) => String(v ?? ''),
+      () => null, (n) => n, (n) => `id="${n}"`, () => null, () => [], extensions,
+      async () => ({}), async () => {}, () => {}, () => {}, () => {}, () => false, () => false, () => '', () => {},
+      async () => true, () => '', (_l, m) => m, (m) => m, () => {}, () => {}, async () => ({}), () => {}, () => {}, null, null,
+      () => ({ summary: { totalFindings: 0, warnCount: 0, infoCount: 0 }, findings: [] }),
+    );
+
+  const agyHtml = mkTabsRenderer({})('all');
+  assert.doesNotMatch(agyHtml, /data-runs-stage-filter=/u, 'AGY must not render chat stage filter in Runs tab');
+  const dshAllHtml = mkTabsRenderer({ stats: { supportsSourceFilter: true } })('all');
+  assert.match(dshAllHtml, /data-runs-stage-filter="all"/u);
+  assert.match(dshAllHtml, /data-runs-stage-filter="plan"/u);
+  assert.match(dshAllHtml, /data-runs-stage-filter="implement"/u);
+  assert.match(dshAllHtml, /data-runs-stage-filter="chat"/u);
+  const dshChatHtml = mkTabsRenderer({ stats: { supportsSourceFilter: true } }, 'chat')();
+  assert.match(dshChatHtml, /aria-pressed="true"[^>]*data-runs-stage-filter="chat"/u);
+
+  // 6. R1-P1-11 & R1-P1-12: partial DOM patchers must keep runs-task-list scrollbar alive & invalidate render cache
+  assert.match(appJs, /bindCustomVScrollbars\(panelRoot\)/u, 'activateRunTask must rebind panelRoot scrollbars');
+  assert.doesNotMatch(appJs, /bindCustomVScrollbars\(detailShell\)/u, 'activateRunTask must not destroy sibling scrollbars');
+  assert.match(appJs, /function invalidateRenderCache\(\)/u);
+  assert.match(appJs, /data-stats-source-host/u);
+  assert.match(appJs, /data-stats-empty-notice-host/u);
+  // R2-P1-5: providers model picker mutations must invalidate render cache & patchModelCatalogInPlace invalidates unconditionally
+  const updatePickerSrc = extractAppFunction(appJs, 'const updateModelPickerStatsAndButtons =');
+  assert.match(updatePickerSrc, /invalidateRenderCache\?\.\(\)/u);
+  const patchCatalogSrc = extractAppFunction(appJs, 'const patchModelCatalogInPlace =');
+  const bodyIdx = patchCatalogSrc.indexOf('bodyEl.innerHTML =');
+  const invIdx = patchCatalogSrc.indexOf('invalidateRenderCache?.()', bodyIdx);
+  assert.ok(bodyIdx > 0 && invIdx > bodyIdx, 'patchModelCatalogInPlace must invalidate render cache unconditionally after bodyEl.innerHTML');
+
+  // renderRunTaskTab emits mini badges for colabRuns and policyRuns when present
+  const tabFnSrc = extractAppFunction(appJs, 'function renderRunTaskTab(');
+  const renderRunTaskTab = new Function(
+    'toSafeDomId', 'resolveRunTaskTitle', 'esc', 'runStatusBadgeClass', 'tr', 'domId', 'formatQueryTime', 'formatDuration',
+    `${tabFnSrc}; return renderRunTaskTab;`,
+  )(
+    (k) => k, () => 'Task', (v) => String(v ?? ''), () => 'badge-ok', (k) => k, (id) => id, () => '', (ms) => `${ms}ms`,
+  );
+  const tabHtml = renderRunTaskTab({
+    key: 'g1',
+    status: 'succeeded',
+    planRuns: [],
+    implementRuns: [],
+    chatRuns: [],
+    colabRuns: [{ status: 'succeeded' }],
+    policyRuns: [{ status: 'aborted' }],
+  }, true);
+  assert.match(tabHtml, /runsStageColabShort/u);
+  assert.match(tabHtml, /runsStagePolicyShort/u);
 });

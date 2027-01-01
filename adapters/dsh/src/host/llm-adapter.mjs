@@ -9,7 +9,7 @@
  */
 
 import { classifyFailure, FAILURE_KINDS } from '#core/failures.mjs';
-import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
+import { estimateWirePromptStats, isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
 import { getDshAttributionHeaders, streamWireProvider } from '#dsh/llm-stream.mjs';
 import {
   getAlternatePackyEndpoint,
@@ -19,6 +19,7 @@ import {
   resolvePackyGroupWireApi,
 } from '#core/packycode.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
+import { normalizeTokenUsage } from '#core/token-stats.mjs';
 import { getEffectiveBaseUrl, resolveSlotCooldownModelKey } from '#dsh/store.mjs';
 
 export const DIRECT_PROVIDER_ID = 'model-scheduler';
@@ -514,8 +515,85 @@ export function createModelSchedulerLlmAdapter(
     const maxProviderSwitches = Math.max(1, Number(failover.maxProviderSwitches) || 5);
     const maxKeyRetries = Math.max(1, Number(failover.maxKeyRetriesPerProvider) || 3);
 
+    const runStartedAt = Date.now();
+    const runStartedIso = new Date(runStartedAt).toISOString();
+    const reqSessionId = options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '';
+    const traceAttempts = [];
+    const usageTotals = {
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      reasoning_tokens: 0,
+      hasUsage: false,
+    };
+    let traceRecorded = false;
+    const addUsage = (raw) => {
+      if (!raw) return;
+      const norm = normalizeTokenUsage(raw);
+      if (!norm.hasUsage) return;
+      usageTotals.hasUsage = true;
+      usageTotals.input_tokens += norm.inputTokens;
+      usageTotals.output_tokens += norm.outputTokens;
+      usageTotals.cache_read_input_tokens += norm.cacheReadTokens;
+      usageTotals.reasoning_tokens += norm.reasoningTokens;
+    };
+    const emitChatTrace = ({
+      status,
+      winnerProviderId = '',
+      winnerModel = '',
+      error = '',
+      ttfbMs = null,
+      finishReason = '',
+      messageCount = null,
+      toolCount = null,
+      promptChars = null,
+      outputChars = null,
+    }) => {
+      if (traceRecorded) return;
+      traceRecorded = true;
+      if (typeof service.store?.recordChatRun !== 'function') return;
+      const usagePayload = usageTotals.hasUsage
+        ? {
+            input_tokens: usageTotals.input_tokens,
+            output_tokens: usageTotals.output_tokens,
+            ...(usageTotals.cache_read_input_tokens > 0
+              ? { cache_read_input_tokens: usageTotals.cache_read_input_tokens }
+              : {}),
+            ...(usageTotals.reasoning_tokens > 0
+              ? { reasoning_tokens: usageTotals.reasoning_tokens }
+              : {}),
+          }
+        : null;
+      void service.store
+        .recordChatRun({
+          startedAt: runStartedIso,
+          completedAt: new Date().toISOString(),
+          durationMs: Math.max(1, Date.now() - runStartedAt),
+          sessionId: reqSessionId,
+          status,
+          attempts: traceAttempts,
+          winnerProviderId,
+          winnerModel,
+          usage: usagePayload,
+          ...(ttfbMs !== null ? { ttfbMs } : {}),
+          ...(finishReason ? { finishReason } : {}),
+          ...(messageCount !== null ? { messageCount } : {}),
+          ...(toolCount !== null ? { toolCount } : {}),
+          ...(promptChars !== null && promptChars > 0 ? { promptChars } : {}),
+          ...(outputChars !== null && outputChars > 0 ? { outputChars } : {}),
+          error: error ? safeShortMessage(error, secrets, 240) : '',
+          pluginVersion: service.pluginVersion || service.store?.defaultPluginVersion || '',
+        })
+        .catch(() => {});
+    };
+
+    try {
     const rawChain = resolveDirectFailoverChain(options?.model, config);
     if (rawChain.length === 0) {
+      emitChatTrace({
+        status: 'failed',
+        error: 'No enabled models are configured in Model Scheduler direct failover queue.',
+      });
       yield {
         type: 'finish',
         reason: {
@@ -539,14 +617,32 @@ export function createModelSchedulerLlmAdapter(
           const isUnifiedPacky = isUnifiedPackyProvider(prov, preBaseUrl);
           const effectiveGroup = String(candidate.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
           if (isUnifiedPacky && !effectiveGroup) {
-            skippedReasons.push(`${candidate.label}: PackyCode token group is required for direct streaming`);
+            const msg = `${candidate.label}: PackyCode token group is required for direct streaming`;
+            skippedReasons.push(msg);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: candidate.model || '',
+              runner: 'http',
+              outcome: 'skipped',
+              durationMs: 0,
+              error: safeShortMessage(msg, secrets, 160),
+            });
             continue;
           }
           const packyCompliance = getPackyGroupCompliance(prov, preBaseUrl, {
             tokenGroupOverride: effectiveGroup,
           });
           if (packyCompliance.restricted) {
-            skippedReasons.push(`${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+            const msg = `${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`;
+            skippedReasons.push(msg);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: candidate.model || '',
+              runner: 'http',
+              outcome: 'skipped',
+              durationMs: 0,
+              error: safeShortMessage(msg, secrets, 160),
+            });
             continue;
           }
         }
@@ -598,6 +694,7 @@ export function createModelSchedulerLlmAdapter(
     for (let idx = 0; idx < pass.items.length; idx++) {
       const { candidate, cdKey } = pass.items[idx];
       if (signal?.aborted) {
+        emitChatTrace({ status: 'aborted' });
         yield {
           type: 'finish',
           reason: {
@@ -618,7 +715,16 @@ export function createModelSchedulerLlmAdapter(
         const llm = getLlm?.() || null;
         const nativeRoute = findNativeDshRoute(llm);
         if (!nativeRoute || typeof llm?.stream !== 'function') {
-          attemptErrors.push(`${candidate.label}: DeepSeek Harness native route unavailable`);
+          const msg = `${candidate.label}: DeepSeek Harness native route unavailable`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: prov.id,
+            model: candidate.model || 'deepseek-flash',
+            runner: 'dsh',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
         const nativeModel = candidate.model || 'deepseek-flash';
@@ -643,6 +749,7 @@ export function createModelSchedulerLlmAdapter(
         };
         let yieldedAny = false;
         let preOutputError = null;
+        let preOutputFailureKind = 'provider_error';
         let lastNativeUsage = null;
         const nativeStartedAt = Date.now();
         try {
@@ -653,6 +760,15 @@ export function createModelSchedulerLlmAdapter(
             }
             if (chunk?.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted') && !yieldedAny) {
               if (chunk.reason.kind === 'aborted' || signal?.aborted) {
+                addUsage(lastNativeUsage);
+                traceAttempts.push({
+                  providerId: prov.id,
+                  model: nativeModel,
+                  runner: 'dsh',
+                  outcome: 'aborted',
+                  durationMs: Math.max(1, Date.now() - nativeStartedAt),
+                });
+                emitChatTrace({ status: 'aborted' });
                 yield chunk;
                 return;
               }
@@ -671,6 +787,7 @@ export function createModelSchedulerLlmAdapter(
                 },
                 config.failover,
               );
+              preOutputFailureKind = nativeFail.kind || 'provider_error';
               if (
                 nativeFail.cooldownMs > 0 ||
                 nativeFail.kind === FAILURE_KINDS.RATE_LIMITED ||
@@ -692,14 +809,24 @@ export function createModelSchedulerLlmAdapter(
             yield chunk;
           }
           if (!preOutputError) {
+            const nativeDur = Math.max(1, Date.now() - nativeStartedAt);
+            addUsage(lastNativeUsage);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: nativeModel,
+              runner: 'dsh',
+              outcome: 'succeeded',
+              durationMs: nativeDur,
+            });
+            emitChatTrace({ status: 'succeeded', winnerProviderId: prov.id, winnerModel: nativeModel });
             if (lastNativeUsage && typeof service.store?.recordChatTokenUsage === 'function') {
               void service.store
                 .recordChatTokenUsage({
                   ts: Date.now(),
-                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  sessionId: reqSessionId,
                   providerId: prov.id,
                   model: nativeModel,
-                  durationMs: Math.max(1, Date.now() - nativeStartedAt),
+                  durationMs: nativeDur,
                   usage: lastNativeUsage,
                   status: 'succeeded',
                 })
@@ -708,25 +835,38 @@ export function createModelSchedulerLlmAdapter(
             return;
           }
         } catch (err) {
+          const nativeDur = Math.max(1, Date.now() - nativeStartedAt);
+          addUsage(lastNativeUsage);
           if (lastNativeUsage && typeof service.store?.recordChatTokenUsage === 'function') {
             void service.store
               .recordChatTokenUsage({
                 ts: Date.now(),
-                sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                sessionId: reqSessionId,
                 providerId: prov.id,
                 model: nativeModel,
-                durationMs: Math.max(1, Date.now() - nativeStartedAt),
+                durationMs: nativeDur,
                 usage: lastNativeUsage,
                 status: signal?.aborted ? 'aborted' : 'failed',
               })
               .catch(() => {});
           }
           if (yieldedAny || signal?.aborted) {
+            const isAborted = Boolean(signal?.aborted);
+            const redactedErr = isAborted ? '' : safeShortMessage(err?.message || 'Native stream failed', secrets, 160);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: nativeModel,
+              runner: 'dsh',
+              outcome: isAborted ? 'aborted' : 'failed',
+              durationMs: nativeDur,
+              ...(redactedErr ? { error: redactedErr } : {}),
+            });
+            emitChatTrace({ status: isAborted ? 'aborted' : 'failed', error: redactedErr });
             yield {
               type: 'finish',
               reason: {
-                kind: signal?.aborted ? 'aborted' : 'error',
-                failure: toFailureObject(err?.message || 'Native stream failed', signal?.aborted ? 'ABORTED' : 'STREAM_ERROR', { secrets }),
+                kind: isAborted ? 'aborted' : 'error',
+                failure: toFailureObject(err?.message || 'Native stream failed', isAborted ? 'ABORTED' : 'STREAM_ERROR', { secrets }),
               },
             };
             return;
@@ -734,6 +874,16 @@ export function createModelSchedulerLlmAdapter(
           preOutputError = err?.message || 'Native DeepSeek route threw';
         }
         if (preOutputError) {
+          const redactedErr = safeShortMessage(preOutputError, secrets, 160);
+          traceAttempts.push({
+            providerId: prov.id,
+            model: nativeModel,
+            runner: 'dsh',
+            outcome: 'failed',
+            failureKind: preOutputFailureKind,
+            durationMs: Math.max(1, Date.now() - nativeStartedAt),
+            error: redactedErr,
+          });
           attemptErrors.push(`${candidate.label}: ${safeShortMessage(preOutputError, secrets, 140)}`);
           continue;
         }
@@ -742,24 +892,60 @@ export function createModelSchedulerLlmAdapter(
       // HTTP third-party provider path with key rotation & dual-endpoint failover
       const baseUrl = getEffectiveBaseUrl(prov);
       if (!baseUrl) {
-        attemptErrors.push(`${candidate.label}: missing Base URL`);
+        const msg = `${candidate.label}: missing Base URL`;
+        attemptErrors.push(msg);
+        traceAttempts.push({
+          providerId: prov.id,
+          model: candidate.model || '',
+          runner: 'http',
+          outcome: 'skipped',
+          durationMs: 0,
+          error: safeShortMessage(msg, secrets, 160),
+        });
         continue;
       }
       const isUnifiedPacky = isUnifiedPackyProvider(prov, baseUrl);
       const effectiveGroup = String(candidate.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
       if (isUnifiedPacky && !effectiveGroup) {
-        attemptErrors.push(`${candidate.label}: PackyCode token group is required for direct streaming`);
+        const msg = `${candidate.label}: PackyCode token group is required for direct streaming`;
+        attemptErrors.push(msg);
+        traceAttempts.push({
+          providerId: prov.id,
+          model: candidate.model || '',
+          runner: 'http',
+          outcome: 'skipped',
+          durationMs: 0,
+          error: safeShortMessage(msg, secrets, 160),
+        });
         continue;
       }
       const packyCompliance = getPackyGroupCompliance(prov, baseUrl, {
         tokenGroupOverride: effectiveGroup,
       });
       if (packyCompliance.restricted) {
-        attemptErrors.push(`${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+        const msg = `${candidate.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`;
+        attemptErrors.push(msg);
+        traceAttempts.push({
+          providerId: prov.id,
+          model: candidate.model || '',
+          runner: 'http',
+          outcome: 'skipped',
+          durationMs: 0,
+          error: safeShortMessage(msg, secrets, 160),
+        });
         continue;
       }
       if (!candidate.model) {
-        attemptErrors.push(`${candidate.label}: missing model ID`);
+        const msg = `${candidate.label}: missing model ID`;
+        attemptErrors.push(msg);
+        traceAttempts.push({
+          providerId: prov.id,
+          model: '',
+          runner: 'http',
+          outcome: 'skipped',
+          durationMs: 0,
+          error: safeShortMessage(msg, secrets, 160),
+        });
         continue;
       }
       const effectiveWireApi =
@@ -781,6 +967,7 @@ export function createModelSchedulerLlmAdapter(
           });
           if (!acq.acquired) {
             if (acq.reason === 'aborted' || signal?.aborted) {
+              emitChatTrace({ status: 'aborted' });
               yield {
                 type: 'finish',
                 reason: {
@@ -790,7 +977,16 @@ export function createModelSchedulerLlmAdapter(
               };
               return;
             }
-            attemptErrors.push(`${candidate.label}: subscription channel busy (max concurrency 1)`);
+            const msg = `${candidate.label}: subscription channel busy (max concurrency 1)`;
+            attemptErrors.push(msg);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: candidate.model || '',
+              runner: 'http',
+              outcome: 'skipped',
+              durationMs: 0,
+              error: safeShortMessage(msg, secrets, 160),
+            });
             continue;
           }
           acquiredSubSlot = true;
@@ -826,11 +1022,22 @@ export function createModelSchedulerLlmAdapter(
         })
         .slice(0, maxKeyRetries);
       if (keyCandidates.length === 0) {
-        attemptErrors.push(`${candidate.label}: no healthy API keys`);
+        const msg = `${candidate.label}: no healthy API keys`;
+        attemptErrors.push(msg);
+        traceAttempts.push({
+          providerId: prov.id,
+          model: candidate.model || '',
+          runner: 'http',
+          outcome: 'skipped',
+          durationMs: 0,
+          error: safeShortMessage(msg, secrets, 160),
+        });
         continue;
       }
-      for (const keyEntry of keyCandidates) {
+      for (let keyIdx = 0; keyIdx < keyCandidates.length; keyIdx++) {
+        const keyEntry = keyCandidates[keyIdx];
         if (signal?.aborted) {
+          emitChatTrace({ status: 'aborted' });
           yield {
             type: 'finish',
             reason: {
@@ -844,6 +1051,10 @@ export function createModelSchedulerLlmAdapter(
         let keyFailed = null;
         for (const ep of endpoints) {
           const started = Date.now();
+          let firstChunkAt = 0;
+          let responseMeta = { httpStatus: 0, requestId: '', wireApi: effectiveProv.wireApi || 'chat' };
+          let lastFinishKind = '';
+          let outputChars = 0;
           let yieldedAny = false;
           let lastWireUsage = null;
           try {
@@ -857,6 +1068,9 @@ export function createModelSchedulerLlmAdapter(
               signal,
               fetchImpl,
               attributionHeaders: attributionHeadersFn(),
+              onResponseMeta: (meta) => {
+                if (meta) responseMeta = meta;
+              },
               secrets,
             });
             for await (const chunk of gen) {
@@ -864,17 +1078,55 @@ export function createModelSchedulerLlmAdapter(
               if (wireChunkUsage) {
                 lastWireUsage = wireChunkUsage;
               }
-              if (isOutputChunk(chunk)) yieldedAny = true;
+              if (isOutputChunk(chunk)) {
+                if (!firstChunkAt) firstChunkAt = Date.now();
+                yieldedAny = true;
+              }
+              if ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && typeof chunk.text === 'string') {
+                outputChars += chunk.text.length;
+              } else if (chunk.type === 'finish' && chunk.reason?.kind) {
+                lastFinishKind = String(chunk.reason.kind);
+              }
               yield chunk;
             }
             const latencyMs = Math.max(1, Date.now() - started);
+            const ttfbMs = firstChunkAt > 0 ? Math.max(0, firstChunkAt - started) : null;
+            const normFinish = lastFinishKind === 'max-tokens' ? 'length' : lastFinishKind === 'tool-calls' ? 'tool_calls' : lastFinishKind === 'stop' ? 'stop' : '';
             await service.store.recordKeyOutcome(prov.id, keyEntry.id, { ok: true, latencyMs }).catch(() => {});
             service.store.clearProviderCooldown(prov.id, resolveSlotCooldownModelKey(candidate, prov));
+            addUsage(lastWireUsage);
+            traceAttempts.push({
+              providerId: prov.id,
+              model: candidate.model,
+              runner: 'http',
+              keySlot: keyIdx + 1,
+              wireApi: responseMeta.wireApi || effectiveProv.wireApi || 'chat',
+              ...(effectiveEffort ? { effort: String(effectiveEffort).toLowerCase() } : {}),
+              httpStatus: responseMeta.httpStatus || 200,
+              ...(responseMeta.requestId ? { requestId: responseMeta.requestId } : {}),
+              ...(ttfbMs !== null ? { ttfbMs } : {}),
+              ...(normFinish ? { finishReason: normFinish } : {}),
+              ...(lastWireUsage ? { usage: lastWireUsage } : {}),
+              outcome: 'succeeded',
+              durationMs: latencyMs,
+            });
+            const pStats = estimateWirePromptStats(options);
+            emitChatTrace({
+              status: 'succeeded',
+              winnerProviderId: prov.id,
+              winnerModel: candidate.model,
+              ttfbMs,
+              finishReason: normFinish,
+              messageCount: pStats.messageCount,
+              toolCount: pStats.toolCount,
+              promptChars: pStats.promptChars,
+              outputChars,
+            });
             if (lastWireUsage && typeof service.store?.recordChatTokenUsage === 'function') {
               void service.store
                 .recordChatTokenUsage({
                   ts: Date.now(),
-                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  sessionId: reqSessionId,
                   providerId: prov.id,
                   model: candidate.model,
                   durationMs: latencyMs,
@@ -887,11 +1139,12 @@ export function createModelSchedulerLlmAdapter(
             return;
           } catch (err) {
             const latencyMs = Math.max(1, Date.now() - started);
+            addUsage(lastWireUsage);
             if (lastWireUsage && typeof service.store?.recordChatTokenUsage === 'function') {
               void service.store
                 .recordChatTokenUsage({
                   ts: Date.now(),
-                  sessionId: options?.sessionId || options?.conversationId || options?.metadata?.sessionId || '',
+                  sessionId: reqSessionId,
                   providerId: prov.id,
                   model: candidate.model,
                   durationMs: latencyMs,
@@ -900,8 +1153,56 @@ export function createModelSchedulerLlmAdapter(
                 })
                 .catch(() => {});
             }
+            const attemptWireApi = responseMeta?.wireApi || effectiveProv.wireApi || '';
+            const attemptEffort = effectiveEffort ? String(effectiveEffort).toLowerCase() : '';
+            const attemptRequestId = responseMeta?.requestId || '';
+            const attemptHttpStatus =
+              Number.isInteger(err?.status) && err.status >= 100
+                ? err.status
+                : Number.isInteger(responseMeta?.httpStatus) && responseMeta.httpStatus >= 100
+                  ? responseMeta.httpStatus
+                  : undefined;
             if (yieldedAny || err?.afterOutput) {
               const kind = signal?.aborted ? 'aborted' : 'error';
+              const isAborted = kind === 'aborted';
+              const redactedErr = isAborted ? '' : safeShortMessage(err?.message || 'Stream interrupted', secrets, 160);
+              const errTtfbMs = firstChunkAt > 0 ? Math.max(0, firstChunkAt - started) : null;
+              const pStats = estimateWirePromptStats(options);
+              const termFailure = isAborted
+                ? null
+                : classifyFailure(
+                    {
+                      status: attemptHttpStatus ?? null,
+                      message: err?.message || String(err),
+                      timedOut: err?.code === 'TIMEOUT',
+                      secrets,
+                    },
+                    failover,
+                  );
+              traceAttempts.push({
+                providerId: prov.id,
+                model: candidate.model,
+                runner: 'http',
+                keySlot: keyIdx + 1,
+                ...(attemptWireApi ? { wireApi: attemptWireApi } : {}),
+                ...(attemptEffort ? { effort: attemptEffort } : {}),
+                ...(attemptHttpStatus !== undefined ? { httpStatus: attemptHttpStatus } : {}),
+                ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
+                ...(errTtfbMs !== null ? { ttfbMs: errTtfbMs } : {}),
+                ...(termFailure?.kind ? { failureKind: termFailure.kind } : {}),
+                outcome: isAborted ? 'aborted' : 'failed',
+                durationMs: latencyMs,
+                ...(redactedErr ? { error: redactedErr } : {}),
+              });
+              emitChatTrace({
+                status: isAborted ? 'aborted' : 'failed',
+                ttfbMs: errTtfbMs,
+                messageCount: pStats.messageCount,
+                toolCount: pStats.toolCount,
+                promptChars: pStats.promptChars,
+                outputChars,
+                error: redactedErr,
+              });
               yield {
                 type: 'finish',
                 reason: {
@@ -915,6 +1216,19 @@ export function createModelSchedulerLlmAdapter(
               return;
             }
             if (signal?.aborted || err?.code === 'ABORTED') {
+              traceAttempts.push({
+                providerId: prov.id,
+                model: candidate.model,
+                runner: 'http',
+                keySlot: keyIdx + 1,
+                ...(attemptWireApi ? { wireApi: attemptWireApi } : {}),
+                ...(attemptEffort ? { effort: attemptEffort } : {}),
+                ...(attemptHttpStatus !== undefined ? { httpStatus: attemptHttpStatus } : {}),
+                ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
+                outcome: 'aborted',
+                durationMs: latencyMs,
+              });
+              emitChatTrace({ status: 'aborted' });
               yield {
                 type: 'finish',
                 reason: {
@@ -942,13 +1256,44 @@ export function createModelSchedulerLlmAdapter(
             lastCode = err?.code || 'PROVIDER_ERROR';
             lastStatus = err?.status;
             lastRetryAfterMs = err?.providerRetryAfterMs;
-            keyFailed = { err, failure, latencyMs };
+            keyFailed = {
+              err,
+              failure,
+              latencyMs,
+              wireApi: attemptWireApi,
+              effort: attemptEffort,
+              requestId: attemptRequestId,
+              httpStatus: attemptHttpStatus,
+            };
 
             // Retry alternate PackyCode endpoint only on transient network/5xx errors
             const canTryAlt =
               ep !== endpoints[endpoints.length - 1] &&
               (failure.kind === FAILURE_KINDS.TRANSIENT_NETWORK || (err?.status >= 500 && err?.status <= 599));
-            if (canTryAlt) continue;
+            if (canTryAlt) {
+              traceAttempts.push({
+                providerId: prov.id,
+                model: candidate.model,
+                runner: 'http',
+                keySlot: keyIdx + 1,
+                ...(attemptWireApi ? { wireApi: attemptWireApi } : {}),
+                ...(attemptEffort ? { effort: attemptEffort } : {}),
+                ...(attemptHttpStatus !== undefined ? { httpStatus: attemptHttpStatus } : {}),
+                ...(attemptRequestId ? { requestId: attemptRequestId } : {}),
+                ...(Number.isFinite(failure?.cooldownMs) &&
+                failure.cooldownMs > 0 &&
+                (failure.providerOutage ||
+                  failure.kind === FAILURE_KINDS.RATE_LIMITED ||
+                  failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED)
+                  ? { cooldownTriggeredSec: Math.max(1, Math.round(failure.cooldownMs / 1000)) }
+                  : {}),
+                outcome: 'failed',
+                failureKind: failure.kind || 'provider_error',
+                durationMs: latencyMs,
+                error: safeShortMessage(err?.message || 'failed', secrets, 160),
+              });
+              continue;
+            }
             break;
           }
         }
@@ -961,6 +1306,27 @@ export function createModelSchedulerLlmAdapter(
               failure: keyFailed.failure,
             })
             .catch(() => {});
+          traceAttempts.push({
+            providerId: prov.id,
+            model: candidate.model,
+            runner: 'http',
+            keySlot: keyIdx + 1,
+            ...(keyFailed.wireApi ? { wireApi: keyFailed.wireApi } : {}),
+            ...(keyFailed.effort ? { effort: keyFailed.effort } : {}),
+            ...(keyFailed.httpStatus !== undefined ? { httpStatus: keyFailed.httpStatus } : {}),
+            ...(keyFailed.requestId ? { requestId: keyFailed.requestId } : {}),
+            ...(Number.isFinite(keyFailed.failure?.cooldownMs) &&
+            keyFailed.failure.cooldownMs > 0 &&
+            (keyFailed.failure.providerOutage ||
+              keyFailed.failure.kind === FAILURE_KINDS.RATE_LIMITED ||
+              keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED)
+              ? { cooldownTriggeredSec: Math.max(1, Math.round(keyFailed.failure.cooldownMs / 1000)) }
+              : {}),
+            outcome: 'failed',
+            failureKind: keyFailed.failure?.kind || 'provider_error',
+            durationMs: keyFailed.latencyMs,
+            error: safeShortMessage(keyFailed.err?.message || 'failed', secrets, 160),
+          });
           attemptErrors.push(
             `${candidate.label}/${candidate.model}: ${safeShortMessage(keyFailed.err?.message || 'failed', secrets, 120)}`,
           );
@@ -1004,6 +1370,7 @@ export function createModelSchedulerLlmAdapter(
     const summary = allErrors.length > 0
       ? `All Model Scheduler failover candidates failed: ${allErrors.join(' | ')}`
       : 'All Model Scheduler failover candidates failed.';
+    emitChatTrace({ status: 'failed', error: summary });
     yield {
       type: 'finish',
       reason: {
@@ -1015,6 +1382,11 @@ export function createModelSchedulerLlmAdapter(
         }),
       },
     };
+    } finally {
+      if (!traceRecorded && signal?.aborted) {
+        emitChatTrace({ status: 'aborted' });
+      }
+    }
   }
 
   return {

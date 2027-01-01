@@ -13,6 +13,8 @@ import {
   MAX_SCENARIO_PRESETS,
   MAX_SCENARIO_WHEN_CHARS,
   SCENARIO_PRESETS_EXPORT_FORMAT,
+  calibrateScenarioPreset,
+  calibrateScenarioPresetsList,
   createEmptyScenarioPreset,
   evaluateScenarioPresetCompatibility,
   exportScenarioPresetsPayload,
@@ -31,10 +33,8 @@ import {
   resolveProviderQuotaOrder,
   resolveQuotaCardOrder,
 } from '#core/shared/quota-card-order.mjs';
-import {
-  PROVIDER_QUOTA_LAYOUT_RULES,
-  computeProviderQuotaLayout,
-} from '#core/shared/provider-quota-layout.mjs';
+import { computeProviderQuotaLayout } from '#core/shared/provider-quota-layout.mjs';
+import { computeGrid2dDropIndex, computeVerticalDropIndex } from '#core/shared/drag-reorder.mjs';
 import { isProviderShownInQuotaCard } from '#core/shared/balance-support.mjs';
 
 export function buildStagePromptsAiTemplate(lang = 'en', currentStagePrompts = {}, routingContext = null) {
@@ -574,6 +574,7 @@ export function createRoutingTab(ctx) {
     clearActivePointerDragCleanup,
     copyTextToClipboard,
     countEligibleStageModelsUi,
+    createDragGhost,
     deferOrRenderForTabs,
     effortBadgeLabel,
     effortDisplayName,
@@ -626,7 +627,7 @@ export function createRoutingTab(ctx) {
     uiState,
   } = ctx;
 
-  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null, toastVars = null) => {
+  const saveRoutingLocked = async (payload, toastKey = 'toastPrioritySaved', triggerBtn = null, toastVars = null, { preserveView = false } = {}) => {
     if (uiState.routingSaving) return false;
     const startTab = uiState.tab;
     uiState.routingSaving = true;
@@ -649,7 +650,7 @@ export function createRoutingTab(ctx) {
       if (args.routing) uiState.editingSlot = null;
       uiState.routingSaving = false;
       showToast(toastVars ? tr(toastKey, toastVars) : tr(toastKey));
-      renderAfterMutation(startTab, { preserveView: false });
+      renderAfterMutation(startTab, { preserveView });
       return true;
     } catch (e) {
       if (epoch !== uiState.stateEpoch) return false;
@@ -662,14 +663,20 @@ export function createRoutingTab(ctx) {
       const lockedByRun = isConfigLockedByActiveRun();
       if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = lockedByRun;
       panelRoot
-        .querySelectorAll('[data-stage-mode], [data-stage-concurrency], [data-stage-prompt-toggle], [data-scenario-toggle]')
+        .querySelectorAll('[data-stage-mode], [data-stage-concurrency], [data-stage-prompt-toggle], [data-scenario-toggle], [data-scenario-calibrate]')
         .forEach((s) => {
           s.disabled = lockedByRun;
         });
       if (typeof byId === 'function') {
-        for (const id of ['toggle-workflow-enabled', 'toggle-direct-model-enabled', 'btn-save-stage-prompts']) {
+        for (const id of ['toggle-workflow-enabled', 'toggle-direct-model-enabled', 'btn-save-stage-prompts', 'btn-scenario-calibrate-all']) {
           const el = byId(id);
-          if (el) el.disabled = lockedByRun;
+          if (!el) continue;
+          if (id === 'btn-scenario-calibrate-all') {
+            const hasPresets = Array.isArray(uiState.data?.config?.routing?.scenarioPresets) && uiState.data.config.routing.scenarioPresets.length > 0;
+            el.disabled = lockedByRun || !hasPresets;
+          } else {
+            el.disabled = lockedByRun;
+          }
         }
       }
       if (
@@ -892,92 +899,13 @@ export function createRoutingTab(ctx) {
                 ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
                 : tr('ready');
           const pct = hasNum(s.remainingPercent) ? clampPct(s.remainingPercent) : null;
-          const barCls = pct !== null ? (pct <= reservePct ? 'low' : pct <= 25 ? 'warn' : '') : '';
           const badgeCls = pct !== null && pct <= reservePct ? 'badge-err' : pct !== null && pct <= 25 ? 'badge-warn' : 'badge-ok';
-          const subText =
-            hasNum(s.used) && hasNum(s.total)
-              ? tr('balanceUsedOfTotal', { used: formatMoney(s.used, s.currency), total: formatMoney(s.total, s.currency) })
-              : hasNum(s.used)
-                ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
-                : hasNum(s.remaining)
-                  ? tr('balanceRemaining', { val: formatMoney(s.remaining, s.currency) })
-                  : '';
-          const isUniPacky = isUnifiedPackyProviderUi(p);
-          const groupCountsHtml = (() => {
-            if (!isUniPacky) return '';
-            const map = new Map();
-            for (const k of keyList) {
-              if (k.groupSource === 'inferred') continue;
-              const kGroups =
-                Array.isArray(k.tokenGroups) && k.tokenGroups.length > 0
-                  ? k.tokenGroups
-                  : k.tokenGroup
-                    ? [k.tokenGroup]
-                    : [];
-              for (const rawG of kGroups) {
-                const g = String(rawG || '').trim().toLowerCase();
-                if (!g) continue;
-                const entry = map.get(g) || { total: 0, healthy: 0 };
-                entry.total++;
-                if (k.enabled !== false && k.status !== 'invalid' && k.status !== 'exhausted') entry.healthy++;
-                map.set(g, entry);
-              }
-            }
-            if (map.size === 0) return '';
-            const entries = [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-            const maxVisible = PROVIDER_QUOTA_LAYOUT_RULES.compactMaxVisibleTags;
-            const badgeMarkup = entries
-              .map(([g, c], gIdx) => {
-                const extraCls = gIdx >= maxVisible ? ' packy-group-extra' : '';
-                const label = `${g} · ${c.healthy}/${c.total}`;
-                return `<span class="badge badge-muted${extraCls}" title="${esc(label)}">${esc(label)}</span>`;
-              })
-              .join('');
-            let moreMarkup = '';
-            if (entries.length > maxVisible) {
-              const extraCount = entries.length - maxVisible;
-              const safeId = String(p.id || 'packy').replace(/[^A-Za-z0-9_-]/gu, '-');
-              const popId = domId(`tip-pq-groups-${safeId}`);
-              const allLabels = entries.map(([g, c]) => `${g} · ${c.healthy}/${c.total}`).join(' / ');
-              const popTitle = tr('providerQuotaMoreGroupsTitle', { name: p.name });
-              const popBadges = entries
-                .map(([g, c]) => `<span class="badge badge-muted">${esc(`${g} · ${c.healthy}/${c.total}`)}</span>`)
-                .join('');
-              moreMarkup = `<span class="packy-group-more-wrap">
-                <button
-                  type="button"
-                  class="badge badge-muted packy-group-more-btn"
-                  popovertarget="${esc(popId)}"
-                  data-info-tip-trigger="${esc(popId)}"
-                  aria-label="${esc(popTitle)}"
-                  aria-expanded="false"
-                  aria-controls="${esc(popId)}"
-                  title="${esc(allLabels)}"
-                >+${extraCount}</button>
-                <div
-                  id="${esc(popId)}"
-                  class="info-tip-popover packy-groups-popover"
-                  popover="auto"
-                  role="note"
-                  data-info-tip-popover="${esc(popId)}"
-                >
-                  <div class="info-tip-popover-head">
-                    <strong class="info-tip-popover-title">${esc(popTitle)}</strong>
-                    <button
-                      type="button"
-                      class="info-tip-close"
-                      popovertarget="${esc(popId)}"
-                      popovertargetaction="hide"
-                      data-info-tip-close="${esc(popId)}"
-                      aria-label="${esc(tr('infoTipClose'))}"
-                    >×</button>
-                  </div>
-                  <div class="info-tip-popover-body packy-groups-popover-list">${popBadges}</div>
-                </div>
-              </span>`;
-            }
-            return `<div class="packy-quota-groups">${badgeMarkup}${moreMarkup}</div>`;
-          })();
+          // Balance-only tile: show remaining balance; fall back to used amount when the provider exposes no remaining value.
+          const subText = hasNum(s.remaining)
+            ? tr('balanceRemaining', { val: formatMoney(s.remaining, s.currency) })
+            : !s.unlimited && hasNum(s.used)
+              ? tr('balanceUsedOnly', { used: formatMoney(s.used, s.currency) })
+              : '';
           return `
             <div ${itemAttrs}>
               <div class="provider-quota-head">
@@ -985,9 +913,7 @@ export function createRoutingTab(ctx) {
                 <strong class="provider-quota-name" title="${esc(p.name)}">${esc(p.name)}</strong>
                 <span class="badge ${badgeCls} provider-quota-badge" title="${esc(badgeText)}">${esc(badgeText)}</span>
               </div>
-              ${pct !== null ? `<div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
               ${subText ? `<div class="muted provider-quota-sub" title="${esc(subText)}">${esc(subText)}</div>` : ''}
-              ${groupCountsHtml}
             </div>`;
         })
         .join('');
@@ -1790,7 +1716,7 @@ export function createRoutingTab(ctx) {
                     <label class="brew-switch-wrap">
                       <input type="checkbox" switch role="switch" data-scenario-toggle="${esc(p.id)}" ${p.enabled !== false ? 'checked' : ''}${configLocked || uiState.routingSaving ? ' disabled' : ''} />
                     </label>
-                    <button type="button" class="btn btn-sm${compat.status === 'warn' ? ' btn-primary' : ''}" data-scenario-calibrate="${esc(p.id)}">${esc(tr('scenarioCalibrateBtn'))}</button>
+                    <button type="button" class="btn btn-sm${compat.status === 'warn' ? ' btn-primary' : ''}" data-scenario-calibrate="${esc(p.id)}"${configLocked || uiState.routingSaving ? ' disabled' : ''}>${esc(tr('scenarioCalibrateBtn'))}</button>
                     <button type="button" class="btn btn-sm" data-scenario-export-one="${esc(p.id)}">${esc(tr('colabPresetExportOneBtn'))}</button>
                     <button type="button" class="btn btn-sm" data-scenario-edit="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('colabPresetEditBtn'))}</button>
                     <button type="button" class="btn btn-danger btn-sm" data-scenario-del="${esc(p.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('remove'))}</button>
@@ -1887,6 +1813,11 @@ export function createRoutingTab(ctx) {
              <div class="muted mt-2">${esc(tr('scenarioMismatchPolicyNote'))}</div>
            </details>
            <div class="editor-footer mt-3">
+             ${
+               uiState.scenarioPresetEditingId && uiState.scenarioPresetEditingId !== '__new__'
+                 ? `<button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-copy-calibrate-ai')}>${esc(tr('scenarioCopyCalibrateAiBtn'))}</button>`
+                 : ''
+             }
              <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-cancel')}>${esc(tr('cancel'))}</button>
              <button type="button" class="btn btn-primary btn-sm" ${idAttrs('btn-scenario-save')}${configLocked ? ' disabled' : ''}>${esc(tr('scenarioSaveBtn'))}</button>
            </div>
@@ -1895,7 +1826,7 @@ export function createRoutingTab(ctx) {
     const stagePromptsCard = showStagePrompts
       ? `
       <section class="card">
-        <details data-details-id="stage-prompts">
+        <details data-details-id="stage-prompts" data-remember-open="1"${uiState.rememberedDetailsOpen?.['stage-prompts'] ? ' open' : ''}>
           <summary class="stage-prompts-summary">
             <span>${esc(tr('scenarioPresetsTitle'))}</span>
             <span class="badge ${enabledScenarioCount > 0 || savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}" data-stage-prompts-summary-badge>${esc(scenarioSummaryBadge)}</span>
@@ -1906,6 +1837,7 @@ export function createRoutingTab(ctx) {
               ${renderInfoTip({ id: 'scenario-presets-global', title: tr('scenarioPresetsTitle'), text: tr('scenarioPresetsGlobalHint') })}
             </div>
             <div class="slot-actions">
+              <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-calibrate-all')}${configLocked || uiState.routingSaving || scenarioPresets.length === 0 ? ' disabled' : ''}>${esc(tr('scenarioCalibrateAllBtn'))}</button>
               <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-copy-ai-template')}>${esc(tr('stagePromptsCopyAiTemplateBtn'))}</button>
               <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-export-all')}${scenarioPresets.length === 0 ? ' disabled' : ''}>${esc(tr('colabPresetExportAllBtn'))}</button>
               <button type="button" class="btn btn-sm" ${idAttrs('btn-scenario-import-toggle')}${configLocked ? ' disabled' : ''}>${esc(tr('stagePromptsImportBtn'))}</button>
@@ -1953,7 +1885,7 @@ export function createRoutingTab(ctx) {
           }
           ${scenarioListHtml}
           ${scnEditorHtml}
-          <details class="mt-3 scenario-preset-default-details" data-details-id="stage-prompts-default">
+          <details class="mt-3 scenario-preset-default-details" data-details-id="stage-prompts-default" data-remember-open="1"${uiState.rememberedDetailsOpen?.['stage-prompts-default'] ? ' open' : ''}>
             <summary class="stage-prompts-summary">
               <span>${esc(tr('scenarioDefaultPromptsSummary'))}</span>
               <span class="badge ${savedEnabledCount > 0 ? 'badge-ok' : 'badge-muted'}">${esc(savedEnabledCount > 0 ? tr('stagePromptsActiveCount', { enabled: savedEnabledCount, total: 3 }) : tr('stagePromptsAllOff'))}</span>
@@ -2161,27 +2093,19 @@ export function createRoutingTab(ctx) {
       uiState.dragging = true;
       const sourceRow = rowEls[fromIdx];
       sourceRow?.classList.add('is-dragging');
-      const rowMids = rowEls.map((r) => {
-        const rect = r.getBoundingClientRect();
-        return rect.top + rect.height / 2;
-      });
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const ghost = createDragGhost(sourceRow, ev);
       let insertIdx = fromIdx;
       const clearMarkers = () => rowEls.forEach((r) => r.classList.remove('drop-before', 'drop-after'));
       const onMove = (moveEv) => {
         if (moveEv.pointerId !== ev.pointerId) return;
         clearMarkers();
-        const y = moveEv.clientY;
-        let computed = rowEls.length - 1;
-        for (let i = 0; i < rowMids.length; i++) {
-          if (y < rowMids[i]) {
-            computed = i;
-            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
-            insertIdx = i > fromIdx ? i - 1 : i;
-            return;
-          }
+        const ghostRect = ghost.update(moveEv.clientX, moveEv.clientY);
+        const res = computeVerticalDropIndex(rowRects, fromIdx, ghostRect.top, ghostRect.height);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && rowEls[res.indicatorIdx]) {
+          rowEls[res.indicatorIdx].classList.add(res.indicatorSide === 'after' ? 'drop-after' : 'drop-before');
         }
-        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
-        insertIdx = computed;
       };
       let cleaned = false;
       const cleanup = ({ flush = true } = {}) => {
@@ -2190,10 +2114,12 @@ export function createRoutingTab(ctx) {
         clearActivePointerDragCleanup(abortDrag);
         uiState.dragging = false;
         clearMarkers();
+        ghost.destroy();
         sourceRow?.classList.remove('is-dragging');
         moveTarget.removeEventListener('pointermove', onMove);
         moveTarget.removeEventListener('pointerup', onUp);
         moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
         if (captured) handle.removeEventListener('lostpointercapture', onCancel);
         try {
           if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
@@ -2207,6 +2133,12 @@ export function createRoutingTab(ctx) {
       const onCancel = (cancelEv) => {
         if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
         cleanup();
+      };
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
       };
       const onUp = async (upEv) => {
         if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
@@ -2231,6 +2163,7 @@ export function createRoutingTab(ctx) {
       moveTarget.addEventListener('pointermove', onMove);
       moveTarget.addEventListener('pointerup', onUp);
       moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
       if (captured) handle.addEventListener('lostpointercapture', onCancel);
     });
 
@@ -2457,6 +2390,7 @@ export function createRoutingTab(ctx) {
       const moveTarget = captured ? handle : window;
       uiState.dragging = true;
       sourceTile?.classList.add('is-dragging');
+      const ghost = createDragGhost(sourceTile, ev);
       let insertIdx = fromIdx;
       let lastClientX = ev.clientX;
       let lastClientY = ev.clientY;
@@ -2466,46 +2400,15 @@ export function createRoutingTab(ctx) {
 
       const compute2dDropTarget = (clientX, clientY) => {
         clearMarkers();
+        const ghostRect = ghost.update(clientX, clientY);
         const rows = buildVisualRows(tileEls);
-        if (rows.length === 0) {
-          insertIdx = fromIdx;
-          return;
+        const res = computeGrid2dDropIndex(rows, fromIdx, ghostRect);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && tileEls[res.indicatorIdx]) {
+          tileEls[res.indicatorIdx].classList.add(
+            res.indicatorSide === 'after' ? 'drop-after-inline' : 'drop-before-inline',
+          );
         }
-        let targetRow = rows.find((r) => clientY >= r.top && clientY <= r.bottom) || null;
-        if (!targetRow) {
-          let bestDist = Infinity;
-          for (const r of rows) {
-            const midY = (r.top + r.bottom) / 2;
-            const d = Math.abs(clientY - midY);
-            if (d < bestDist) {
-              bestDist = d;
-              targetRow = r;
-            }
-          }
-        }
-        if (!targetRow || targetRow.items.length === 0) {
-          insertIdx = fromIdx;
-          return;
-        }
-        let slotIdx = null;
-        for (const item of targetRow.items) {
-          const midX = item.rect.left + item.rect.width / 2;
-          if (clientX < midX) {
-            slotIdx = item.idx;
-            if (item.idx !== fromIdx && item.idx !== fromIdx + 1) {
-              item.el.classList.add('drop-before-inline');
-            }
-            break;
-          }
-        }
-        if (slotIdx === null) {
-          const lastItem = targetRow.items[targetRow.items.length - 1];
-          slotIdx = lastItem.idx + 1;
-          if (lastItem.idx !== fromIdx && lastItem.idx !== fromIdx - 1) {
-            lastItem.el.classList.add('drop-after-inline');
-          }
-        }
-        insertIdx = slotIdx > fromIdx ? slotIdx - 1 : slotIdx;
       };
 
       const stopAutoScroll = () => {
@@ -2562,6 +2465,7 @@ export function createRoutingTab(ctx) {
         clearActivePointerDragCleanup(abortDrag);
         uiState.dragging = false;
         clearMarkers();
+        ghost.destroy();
         sourceTile?.classList.remove('is-dragging');
         moveTarget.removeEventListener('pointermove', onMove);
         moveTarget.removeEventListener('pointerup', onUp);
@@ -2835,10 +2739,8 @@ export function createRoutingTab(ctx) {
       uiState.dragging = true;
       const sourceRow = rowEls[fromIdx];
       sourceRow?.classList.add('is-dragging');
-      const rowMids = rowEls.map((r) => {
-        const rect = r.getBoundingClientRect();
-        return rect.top + rect.height / 2;
-      });
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const ghost = createDragGhost(sourceRow, ev);
 
       let insertIdx = fromIdx;
 
@@ -2849,18 +2751,12 @@ export function createRoutingTab(ctx) {
       const onMove = (moveEv) => {
         if (moveEv.pointerId !== ev.pointerId) return;
         clearMarkers();
-        const y = moveEv.clientY;
-        let computed = rowEls.length - 1;
-        for (let i = 0; i < rowMids.length; i++) {
-          if (y < rowMids[i]) {
-            computed = i;
-            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
-            insertIdx = i > fromIdx ? i - 1 : i;
-            return;
-          }
+        const ghostRect = ghost.update(moveEv.clientX, moveEv.clientY);
+        const res = computeVerticalDropIndex(rowRects, fromIdx, ghostRect.top, ghostRect.height);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && rowEls[res.indicatorIdx]) {
+          rowEls[res.indicatorIdx].classList.add(res.indicatorSide === 'after' ? 'drop-after' : 'drop-before');
         }
-        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
-        insertIdx = computed;
       };
 
       let cleaned = false;
@@ -2870,10 +2766,12 @@ export function createRoutingTab(ctx) {
         clearActivePointerDragCleanup(abortDrag);
         uiState.dragging = false;
         clearMarkers();
+        ghost.destroy();
         sourceRow?.classList.remove('is-dragging');
         moveTarget.removeEventListener('pointermove', onMove);
         moveTarget.removeEventListener('pointerup', onUp);
         moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
         if (captured) handle.removeEventListener('lostpointercapture', onCancel);
         try {
           if (captured && handle.hasPointerCapture?.(ev.pointerId)) {
@@ -2890,6 +2788,12 @@ export function createRoutingTab(ctx) {
       const onCancel = (cancelEv) => {
         if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
         cleanup();
+      };
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
       };
 
       const onUp = async (upEv) => {
@@ -2913,6 +2817,7 @@ export function createRoutingTab(ctx) {
       moveTarget.addEventListener('pointermove', onMove);
       moveTarget.addEventListener('pointerup', onUp);
       moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
       if (captured) handle.addEventListener('lostpointercapture', onCancel);
     });
 
@@ -3262,6 +3167,7 @@ export function createRoutingTab(ctx) {
       const ok = await saveRoutingLocked({ routing: { stagePrompts: structuredClone(draft) } }, 'toastStagePromptsSaved', chk);
       if (ok) {
         uiState.stagePromptsDraft = null;
+        render({ preserveView: true });
         if (nextEnabled && wasEmpty) {
           panelRoot.querySelector(`[data-stage-prompt-text="${key}"]`)?.focus();
         }
@@ -3278,6 +3184,7 @@ export function createRoutingTab(ctx) {
     const ok = await saveRoutingLocked({ routing: { stagePrompts: draft } }, 'toastStagePromptsSaved', ev.currentTarget);
     if (ok) {
       uiState.stagePromptsDraft = null;
+      render({ preserveView: true });
     }
   });
 
@@ -3673,6 +3580,7 @@ export function createRoutingTab(ctx) {
       'toastScenarioImported',
       btn,
       { count: parsed.totalCount },
+      { preserveView: true },
     );
     if (ok) {
       uiState.scenarioPresetImportOpen = false;
@@ -3680,6 +3588,41 @@ export function createRoutingTab(ctx) {
       uiState.scenarioPresetEditingId = null;
       uiState.scenarioPresetDraft = null;
       render({ preserveView: true });
+    }
+  });
+
+  byId('btn-scenario-calibrate-all')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    if (isConfigLockedByActiveRun() || uiState.routingSaving) return;
+    const list = getSavedScenarioPresets();
+    if (list.length === 0) return;
+    const rc = getLiveRoutingContextForScenario();
+    const res = calibrateScenarioPresetsList(list, rc);
+    if (!res.changed) {
+      showToast(tr('toastScenarioAllAlreadyCalibrated'));
+      return;
+    }
+    let validatedList;
+    try {
+      validatedList = res.presets.map((p) => validateStrictScenarioPresetInput(p, { requireId: true }));
+    } catch (err) {
+      showToast(translateServerMessage(uiState.lang, err?.message || '') || err?.message || tr('actionFailed'));
+      return;
+    }
+    const ok = await saveRoutingLocked(
+      { routing: { scenarioPresets: validatedList } },
+      'toastScenarioCalibratedAll',
+      btn,
+      { count: res.calibratedCount },
+      { preserveView: true },
+    );
+    if (ok && uiState.scenarioPresetEditingId && uiState.scenarioPresetDraft && res.calibratedIds.includes(uiState.scenarioPresetEditingId)) {
+      const updated = validatedList.find((p) => p.id === uiState.scenarioPresetEditingId);
+      if (updated) {
+        uiState.scenarioPresetDraft.routingOverride = normalizeRoutingOverride(updated.routingOverride);
+        uiState.scenarioPresetDraft.compatibility = structuredClone(updated.compatibility);
+        render({ preserveView: true });
+      }
     }
   });
 
@@ -3691,21 +3634,45 @@ export function createRoutingTab(ctx) {
       if (!target) return;
       const nextEnabled = Boolean(chk.checked);
       target.enabled = nextEnabled;
-      const ok = await saveRoutingLocked({ routing: { scenarioPresets: list } }, 'toastScenarioSaved', chk);
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: list } }, 'toastScenarioSaved', chk, null, { preserveView: true });
       if (!ok && chk.isConnected) chk.checked = !nextEnabled;
     });
   });
 
   panelRoot.querySelectorAll('[data-scenario-calibrate]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (isConfigLockedByActiveRun() || uiState.routingSaving) return;
       const id = btn.dataset.scenarioCalibrate;
-      const preset = getSavedScenarioPresets().find((p) => p.id === id);
-      if (!preset) return;
+      const list = getSavedScenarioPresets();
+      const idx = list.findIndex((p) => p.id === id);
+      if (idx < 0) return;
       const rc = getLiveRoutingContextForScenario();
-      const compat = evaluateScenarioPresetCompatibility(preset, rc);
-      const tpl = buildScenarioPresetCalibrateAiTemplate(uiState.lang, preset, rc, compat);
-      const ok = await copyTextToClipboard(tpl);
-      showToast(ok ? tr('toastScenarioCalibrateCopied') : selectCopyShortcutToast());
+      const result = calibrateScenarioPreset(list[idx], rc);
+      if (!result.preset || !result.changed) {
+        showToast(tr('toastScenarioAlreadyCalibrated', { name: list[idx].name || id }));
+        return;
+      }
+      let validated;
+      try {
+        validated = validateStrictScenarioPresetInput(result.preset, { requireId: true });
+      } catch (err) {
+        showToast(translateServerMessage(uiState.lang, err?.message || '') || err?.message || tr('actionFailed'));
+        return;
+      }
+      const nextList = [...list];
+      nextList[idx] = validated;
+      const ok = await saveRoutingLocked(
+        { routing: { scenarioPresets: nextList } },
+        'toastScenarioCalibrated',
+        btn,
+        { name: validated.name },
+        { preserveView: true },
+      );
+      if (ok && uiState.scenarioPresetEditingId === id && uiState.scenarioPresetDraft) {
+        uiState.scenarioPresetDraft.routingOverride = normalizeRoutingOverride(validated.routingOverride);
+        uiState.scenarioPresetDraft.compatibility = structuredClone(validated.compatibility);
+        render({ preserveView: true });
+      }
     });
   });
 
@@ -3738,10 +3705,11 @@ export function createRoutingTab(ctx) {
       if (isConfigLockedByActiveRun()) return;
       const id = btn.dataset.scenarioDel;
       const next = getSavedScenarioPresets().filter((p) => p.id !== id);
-      const ok = await saveRoutingLocked({ routing: { scenarioPresets: next } }, 'toastScenarioDeleted', btn);
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: next } }, 'toastScenarioDeleted', btn, null, { preserveView: true });
       if (ok && uiState.scenarioPresetEditingId === id) {
         uiState.scenarioPresetEditingId = null;
         uiState.scenarioPresetDraft = null;
+        render({ preserveView: true });
       }
     });
   });
@@ -3861,6 +3829,17 @@ export function createRoutingTab(ctx) {
         render({ preserveView: true });
       });
     });
+    byId('btn-scenario-copy-calibrate-ai')?.addEventListener('click', async () => {
+      const id = uiState.scenarioPresetEditingId;
+      if (!id || id === '__new__') return;
+      const preset = getSavedScenarioPresets().find((p) => p.id === id);
+      if (!preset) return;
+      const rc = getLiveRoutingContextForScenario();
+      const compat = evaluateScenarioPresetCompatibility(preset, rc);
+      const tpl = buildScenarioPresetCalibrateAiTemplate(uiState.lang, preset, rc, compat);
+      const ok = await copyTextToClipboard(tpl);
+      showToast(ok ? tr('toastScenarioCalibrateCopied') : selectCopyShortcutToast());
+    });
     byId('btn-scenario-cancel')?.addEventListener('click', () => {
       uiState.scenarioPresetEditingId = null;
       uiState.scenarioPresetDraft = null;
@@ -3921,7 +3900,7 @@ export function createRoutingTab(ctx) {
         showToast(formatScenarioKeywordConflictError(conflict));
         return;
       }
-      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastScenarioSaved', btn);
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastScenarioSaved', btn, null, { preserveView: true });
       if (ok) {
         uiState.scenarioPresetEditingId = null;
         uiState.scenarioPresetDraft = null;
@@ -3951,27 +3930,19 @@ export function createRoutingTab(ctx) {
       uiState.dragging = true;
       const sourceRow = rowEls[fromIdx];
       sourceRow?.classList.add('is-dragging');
-      const rowMids = rowEls.map((r) => {
-        const rect = r.getBoundingClientRect();
-        return rect.top + rect.height / 2;
-      });
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const ghost = createDragGhost(sourceRow, ev);
       let insertIdx = fromIdx;
       const clearMarkers = () => rowEls.forEach((r) => r.classList.remove('drop-before', 'drop-after'));
       const onMove = (moveEv) => {
         if (moveEv.pointerId !== ev.pointerId) return;
         clearMarkers();
-        const y = moveEv.clientY;
-        let computed = rowEls.length - 1;
-        for (let i = 0; i < rowMids.length; i++) {
-          if (y < rowMids[i]) {
-            computed = i;
-            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
-            insertIdx = i > fromIdx ? i - 1 : i;
-            return;
-          }
+        const ghostRect = ghost.update(moveEv.clientX, moveEv.clientY);
+        const res = computeVerticalDropIndex(rowRects, fromIdx, ghostRect.top, ghostRect.height);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && rowEls[res.indicatorIdx]) {
+          rowEls[res.indicatorIdx].classList.add(res.indicatorSide === 'after' ? 'drop-after' : 'drop-before');
         }
-        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
-        insertIdx = computed;
       };
       let cleaned = false;
       const cleanup = ({ flush = true } = {}) => {
@@ -3980,10 +3951,12 @@ export function createRoutingTab(ctx) {
         clearActivePointerDragCleanup(abortDrag);
         uiState.dragging = false;
         clearMarkers();
+        ghost.destroy();
         sourceRow?.classList.remove('is-dragging');
         moveTarget.removeEventListener('pointermove', onMove);
         moveTarget.removeEventListener('pointerup', onUp);
         moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
         if (captured) handle.removeEventListener('lostpointercapture', onCancel);
         try {
           if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
@@ -3998,6 +3971,12 @@ export function createRoutingTab(ctx) {
         if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
         cleanup();
       };
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
+      };
       const onUp = async (upEv) => {
         if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
         const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < rowEls.length;
@@ -4011,11 +3990,12 @@ export function createRoutingTab(ctx) {
         if (fromIdx >= nextList.length || insertIdx >= nextList.length) return;
         const [moved] = nextList.splice(fromIdx, 1);
         nextList.splice(insertIdx, 0, moved);
-        await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved');
+        await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved', null, null, { preserveView: true });
       };
       moveTarget.addEventListener('pointermove', onMove);
       moveTarget.addEventListener('pointerup', onUp);
       moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
       if (captured) handle.addEventListener('lostpointercapture', onCancel);
     });
     handle.addEventListener('keydown', async (ev) => {
@@ -4027,7 +4007,7 @@ export function createRoutingTab(ctx) {
       if (target < 0 || target >= nextList.length) return;
       ev.preventDefault();
       [nextList[idx], nextList[target]] = [nextList[target], nextList[idx]];
-      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved');
+      const ok = await saveRoutingLocked({ routing: { scenarioPresets: nextList } }, 'toastPrioritySaved', null, null, { preserveView: true });
       if (ok) {
         panelRoot.querySelector(`[data-scenario-drag-idx="${target}"]`)?.focus();
       }

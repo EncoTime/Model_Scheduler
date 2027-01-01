@@ -759,7 +759,7 @@ test('Option A Colab Sub-Tab Workbench and normalized CSS design system invarian
   const driveUseIdx = colabFnSlice.indexOf('const filesPillBadge = driveStatus?.ok');
   assert.ok(driveDeclIdx > -1 && driveUseIdx > -1 && driveDeclIdx < driveUseIdx, 'driveStatus must be declared before filesPillBadge in renderColabTab()');
 
-  const renderFnStart = appSrc.indexOf('function render({ preserveView = false } = {})');
+  const renderFnStart = appSrc.indexOf('function render({ preserveView = false');
   assert.ok(renderFnStart > -1, 'render() missing');
   const renderFnSlice = appSrc.slice(renderFnStart, renderFnStart + 1200);
   assert.ok(renderFnSlice.includes('syncColabTabVisibility();'), 'render() must call syncColabTabVisibility()');
@@ -1050,4 +1050,17 @@ test('colab files path badge is hidden when there are no named active sessions',
     colabSrc,
     /<h2 class="card-title">\$\{esc\(tr\('colabFilesTitle'\)\)\}<\/h2>\s*\$\{namedSessions\.length > 0 \? `<span class="badge badge-muted mono">\$\{esc\(uiState\.colabFilesPath \|\| '\/content'\)\}<\/span>` : ''\}/u,
   );
+});
+
+test('R1-P1-2: app_colab_create_runtime traces read selectedAccelerator and fellBack on host-service and AGY', async () => {
+  const hostSrc = await readFile(join(process.cwd(), 'packages', 'core', 'src', 'host-service.mjs'), 'utf8');
+  const agySrc = await readFile(join(process.cwd(), 'adapters', 'agy', 'src', 'index.mjs'), 'utf8');
+  for (const [name, src] of [
+    ['host-service.mjs', hostSrc],
+    ['adapters/agy/src/index.mjs', agySrc],
+  ]) {
+    assert.doesNotMatch(src, /res\?\.accelerator\b/u, `${name} must not read non-existent res?.accelerator`);
+    assert.match(src, /res\?\.selectedAccelerator/u, `${name} must read res?.selectedAccelerator`);
+    assert.match(src, /res\?\.fellBack/u, `${name} must include res?.fellBack in stepDownApplied`);
+  }
 });

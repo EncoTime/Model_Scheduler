@@ -320,6 +320,7 @@ function buildMockPayload(lang, version) {
           maxParallel: 2,
           planConcurrency: 2,
           implementConcurrency: 2,
+          hiddenClis: ['pi'],
           scenarioPresets,
           stagePrompts: {
             overall: { enabled: false, text: '' },
@@ -659,13 +660,16 @@ function buildMockPayload(lang, version) {
           startedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
           completedAt: new Date(Date.now() - 2 * 60_000 - 18_000).toISOString(),
           durationMs: 42_000,
+          ttfbMs: 820,
+          tokensPerSec: 64.5,
+          finishReason: 'stop',
           winnerProviderId: 'openai',
           winnerModel: 'gpt-5.4',
           changedFiles: ['src/auth/retry.js', 'tests/retry.test.js'],
-          usage: { input_tokens: 4820, output_tokens: 1640 },
+          usage: { input_tokens: 4820, output_tokens: 1640, cache_read_input_tokens: 2890, reasoning_tokens: 410 },
           attempts: [
-            { providerId: 'deepseek', model: 'deepseek-chat', runner: 'auto', outcome: 'failed', failureKind: 'rate_limited', durationMs: 1400, error: '429 Too Many Requests' },
-            { providerId: 'openai', model: 'gpt-5.4', runner: 'codex', outcome: 'succeeded', durationMs: 40_600 },
+            { providerId: 'deepseek', model: 'deepseek-chat', runner: 'http', keySlot: 1, httpStatus: 429, cooldownTriggeredSec: 30, outcome: 'failed', failureKind: 'rate_limited', durationMs: 1400, error: '429 Too Many Requests' },
+            { providerId: 'openai', model: 'gpt-5.4', runner: 'codex', keySlot: 1, httpStatus: 200, ttfbMs: 820, tokensPerSec: 64.5, finishReason: 'stop', requestId: 'req_demo_02', outcome: 'succeeded', durationMs: 40_600 },
           ],
         },
         {
@@ -1218,9 +1222,11 @@ function buildAnnotationSpecs() {
       { num: 4, selector: '[data-key-row-id="k-ds-2"] .slot-actions', side: 'bottom', dist: 26 },
     ],
     clis: [
-      { num: 1, selector: '[data-id="btn-detect-all-clis"]', side: 'top', dist: 24 },
+      { num: 1, selector: '[data-id="btn-detect-all-clis"]', side: 'bottom', dist: 24 },
       { num: 2, selector: '[data-cli-install="codex"]', side: 'left', dist: 34 },
       { num: 3, selector: '[data-id="toggle-colab-monitor"]', side: 'bottom', dist: 24 },
+      { num: 4, selector: '.cli-drag-handle', side: 'left', dist: 30 },
+      { num: 5, selector: '.cli-hidden-tray-btn', side: 'top', dist: 24 },
     ],
     colabPresets: [
       { num: 1, selector: '.subtab-pills', side: 'bottom', dist: 24 },

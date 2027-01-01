@@ -1365,6 +1365,8 @@ export function runChildProcess({
     };
 
     let child;
+    let spawnedAt = 0;
+    let firstOutputAt = 0;
     try {
       child = spawn(command, spawnArgs, {
         cwd,
@@ -1374,6 +1376,7 @@ export function runChildProcess({
         windowsVerbatimArguments: verbatim,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      spawnedAt = Date.now();
     } catch (err) {
       resolve({
         ok: false,
@@ -1386,6 +1389,8 @@ export function runChildProcess({
         timedOut: false,
         timeoutReason: '',
         aborted: false,
+        spawnMs: Math.max(0, Date.now() - startedAt),
+        ttfbMs: null,
         durationMs: Date.now() - startedAt,
       });
       return;
@@ -1446,6 +1451,8 @@ export function runChildProcess({
         timedOut,
         timeoutReason,
         aborted,
+        spawnMs: spawnedAt > 0 ? Math.max(0, spawnedAt - startedAt) : null,
+        ttfbMs: firstOutputAt > 0 ? Math.max(0, firstOutputAt - startedAt) : null,
         durationMs: Date.now() - startedAt,
       });
     };
@@ -1562,7 +1569,10 @@ export function runChildProcess({
 
     child.stdout.on('data', (buf) => {
       if (settled) return;
-      if (buf && buf.length > 0) armIdleTimer();
+      if (buf && buf.length > 0) {
+        if (!firstOutputAt) firstOutputAt = Date.now();
+        armIdleTimer();
+      }
       const decoded = stdoutDecoder.write(buf);
       const safe = stdoutRedactor ? stdoutRedactor.write(decoded) : decoded;
       if (!safe) return;
@@ -1572,7 +1582,10 @@ export function runChildProcess({
 
     child.stderr.on('data', (buf) => {
       if (settled) return;
-      if (buf && buf.length > 0) armIdleTimer();
+      if (buf && buf.length > 0) {
+        if (!firstOutputAt) firstOutputAt = Date.now();
+        armIdleTimer();
+      }
       const safe = stderrRedactor.write(stderrDecoder.write(buf));
       if (!safe) return;
       stderrBuffer.append(safe);

@@ -729,3 +729,175 @@ export function evaluateScenarioPresetCompatibility(preset, routingContext = nul
     reasons,
   };
 }
+
+function calibratePreferredModelsList(prefs, activeSlots) {
+  const list = Array.isArray(prefs) ? prefs : [];
+  const slots = Array.isArray(activeSlots) ? activeSlots : [];
+  const next = [];
+  for (const pref of list) {
+    if (slots.some((s) => doesSlotMatchPreferredModel(s, pref))) {
+      next.push(pref);
+      continue;
+    }
+    const prefPid = String(pref?.providerId ?? '').trim();
+    const prefModel = String(pref?.model ?? '').trim().toLowerCase();
+    const prefGroup = String(pref?.tokenGroup ?? '').trim().toLowerCase();
+
+    let match = null;
+    if (prefModel) {
+      const modelMatches = slots.filter(
+        (s) => String(s?.effectiveModel ?? s?.model ?? '').trim().toLowerCase() === prefModel,
+      );
+      if (modelMatches.length > 0) {
+        match =
+          modelMatches.find(
+            (s) =>
+              prefPid &&
+              String(s?.providerId ?? '').trim() === prefPid &&
+              (!prefGroup || String(s?.tokenGroup ?? '').trim().toLowerCase() === prefGroup),
+          ) ||
+          modelMatches.find((s) => prefPid && String(s?.providerId ?? '').trim() === prefPid) ||
+          modelMatches[0];
+      }
+    }
+    if (!match && prefPid) {
+      const provMatches = slots.filter(
+        (s) =>
+          String(s?.providerId ?? '').trim() === prefPid &&
+          (!prefGroup || String(s?.tokenGroup ?? '').trim().toLowerCase() === prefGroup),
+      );
+      if (provMatches.length === 1) {
+        match = provMatches[0];
+      }
+    }
+    if (match) {
+      const mapped = {
+        providerId: String(match.providerId ?? '').trim(),
+        model: String(match.effectiveModel ?? match.model ?? '').trim(),
+      };
+      const matchGroup = String(match.tokenGroup ?? '').trim().toLowerCase();
+      if (matchGroup) mapped.tokenGroup = matchGroup;
+      next.push(mapped);
+    }
+  }
+  return normalizePreferredModelsList(next);
+}
+
+export function calibrateScenarioPreset(preset, routingContext = null) {
+  const norm = normalizeScenarioPreset(preset);
+  if (!norm) {
+    return {
+      preset: null,
+      changed: false,
+      changes: [],
+      compatBefore: null,
+      compatAfter: null,
+    };
+  }
+  const compatBefore = evaluateScenarioPresetCompatibility(norm, routingContext);
+  const rc = isPlainObject(routingContext) ? routingContext : {};
+  const planSlots = Array.isArray(rc.planSlots) ? rc.planSlots : [];
+  const implSlots = Array.isArray(rc.implementSlots) ? rc.implementSlots : [];
+
+  const nextRoutingOverride = {
+    planMode:
+      norm.routingOverride.planMode !== 'inherit' &&
+      norm.routingOverride.planMode !== 'serial' &&
+      planSlots.length < 2
+        ? 'inherit'
+        : norm.routingOverride.planMode,
+    implementMode:
+      norm.routingOverride.implementMode === 'parallel' && implSlots.length < 2
+        ? 'inherit'
+        : norm.routingOverride.implementMode,
+    preferredPlanModels: calibratePreferredModelsList(norm.routingOverride.preferredPlanModels, planSlots),
+    preferredImplementModels: calibratePreferredModelsList(norm.routingOverride.preferredImplementModels, implSlots),
+    mismatchPolicy: norm.routingOverride.mismatchPolicy,
+  };
+
+  const nextAuthoredModels =
+    norm.compatibility.authoredModels.length > 0
+      ? !compatBefore.modelDrift &&
+        norm.compatibility.authoredModels.length <= MAX_SCENARIO_AUTHORED_MODELS
+        ? [...norm.compatibility.authoredModels]
+        : compatBefore.currentModels.length > 0 &&
+            compatBefore.currentModels.length <= MAX_SCENARIO_AUTHORED_MODELS
+          ? [...compatBefore.currentModels]
+          : []
+      : [];
+
+  const nextCompatibility = {
+    requiresPlanFileTools: compatBefore.httpOnlyPlanWarning
+      ? false
+      : Boolean(norm.compatibility.requiresPlanFileTools),
+    authoredModels: nextAuthoredModels,
+  };
+
+  const calibrated = normalizeScenarioPreset(
+    {
+      ...norm,
+      routingOverride: nextRoutingOverride,
+      compatibility: nextCompatibility,
+    },
+    { fallbackId: norm.id },
+  );
+  const compatAfter = evaluateScenarioPresetCompatibility(calibrated, routingContext);
+
+  const changes = [];
+  if (
+    JSON.stringify(norm.routingOverride.preferredPlanModels) !==
+    JSON.stringify(calibrated.routingOverride.preferredPlanModels)
+  ) {
+    changes.push('preferredPlanModels');
+  }
+  if (
+    JSON.stringify(norm.routingOverride.preferredImplementModels) !==
+    JSON.stringify(calibrated.routingOverride.preferredImplementModels)
+  ) {
+    changes.push('preferredImplementModels');
+  }
+  if (norm.routingOverride.planMode !== calibrated.routingOverride.planMode) {
+    changes.push('planMode');
+  }
+  if (norm.routingOverride.implementMode !== calibrated.routingOverride.implementMode) {
+    changes.push('implementMode');
+  }
+  if (norm.compatibility.requiresPlanFileTools !== calibrated.compatibility.requiresPlanFileTools) {
+    changes.push('requiresPlanFileTools');
+  }
+  if (
+    JSON.stringify(norm.compatibility.authoredModels) !==
+    JSON.stringify(calibrated.compatibility.authoredModels)
+  ) {
+    changes.push('authoredModels');
+  }
+
+  return {
+    preset: calibrated,
+    changed: changes.length > 0,
+    changes,
+    compatBefore,
+    compatAfter,
+  };
+}
+
+export function calibrateScenarioPresetsList(presets, routingContext = null) {
+  const list = normalizeScenarioPresets(presets, []);
+  const nextList = [];
+  const calibratedIds = [];
+  for (const preset of list) {
+    const res = calibrateScenarioPreset(preset, routingContext);
+    if (res.preset && res.changed) {
+      nextList.push(res.preset);
+      calibratedIds.push(res.preset.id);
+    } else {
+      nextList.push(preset);
+    }
+  }
+  return {
+    presets: nextList,
+    calibratedIds,
+    calibratedCount: calibratedIds.length,
+    changed: calibratedIds.length > 0,
+  };
+}

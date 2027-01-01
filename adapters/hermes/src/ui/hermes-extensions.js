@@ -7,7 +7,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.6.2';
+export const FALLBACK_VERSION = '3.7.0';
 
 export const HERMES_PLATFORM_PROFILE = Object.freeze({
   id: 'hermes',
@@ -44,6 +44,7 @@ export function createHermesExtensions(api) {
     FALLBACK_VERSION: fallbackVer,
   } = api;
 
+  if (topUpdateBtn) topUpdateBtn.hidden = true;
   uiState.directGwBusy = false;
 
   async function copyTextToClipboard(text) {

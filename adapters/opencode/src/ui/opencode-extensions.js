@@ -4,7 +4,7 @@
 
 import { createDirectRoutingUiMixin } from '#direct-gateway/ui-direct-routing.js';
 
-export const FALLBACK_VERSION = '3.6.2';
+export const FALLBACK_VERSION = '3.7.0';
 
 export const OPENCODE_PLATFORM_PROFILE = Object.freeze({
   id: 'opencode',

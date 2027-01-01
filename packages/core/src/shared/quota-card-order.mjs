@@ -208,3 +208,82 @@ export function applyVisibleProviderQuotaOrder(currentOrder, nextVisibleIds, all
   }
   return merged.slice(0, MAX_PROVIDER_QUOTA_ORDER);
 }
+
+// ---------------------------------------------------------------------------
+// CLI Tools tab: user-defined card order & hidden CLI list
+// (persisted as routing.cliOrder / routing.hiddenClis, display-only prefs)
+// ---------------------------------------------------------------------------
+
+export const MAX_CLI_DISPLAY_IDS = 32;
+const CLI_DISPLAY_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/u;
+
+export function normalizeCliIdList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!CLI_DISPLAY_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MAX_CLI_DISPLAY_IDS) break;
+  }
+  return out;
+}
+
+export function validateCliIdList(raw) {
+  if (!Array.isArray(raw) || raw.length > MAX_CLI_DISPLAY_IDS) {
+    throw new Error('配置参数错误');
+  }
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string' || !CLI_DISPLAY_ID_RE.test(item) || seen.has(item)) {
+      throw new Error('配置参数错误');
+    }
+    seen.add(item);
+  }
+  return [...raw];
+}
+
+/**
+ * Resolve the effective CLI card order.
+ * Saved IDs come first (only those currently present); any present CLI not yet
+ * recorded follows in the platform default order, then in original order.
+ */
+export function resolveCliDisplayOrder(savedOrder, defaultOrder, presentIds) {
+  const present = normalizeCliIdList(presentIds);
+  if (present.length <= 1) return present;
+  const presentSet = new Set(present);
+  const out = [];
+  const seen = new Set();
+  for (const id of normalizeCliIdList(savedOrder)) {
+    if (presentSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  const defaults = normalizeCliIdList(defaultOrder);
+  const rank = (id) => {
+    const i = defaults.indexOf(id);
+    return i === -1 ? defaults.length + present.indexOf(id) : i;
+  };
+  const rest = present.filter((id) => !seen.has(id)).sort((a, b) => rank(a) - rank(b));
+  return [...out, ...rest];
+}
+
+/**
+ * Apply a reordered visible subset back onto the full ordered CLI list,
+ * keeping hidden CLIs anchored in their original slots.
+ */
+export function applyVisibleCliOrder(fullOrder, nextVisibleIds) {
+  const full = normalizeCliIdList(fullOrder);
+  const visible = normalizeCliIdList(nextVisibleIds);
+  const visibleSet = new Set(visible);
+  let cursor = 0;
+  const out = full.map((id) => (visibleSet.has(id) && cursor < visible.length ? visible[cursor++] : id));
+  for (; cursor < visible.length; cursor++) {
+    if (!out.includes(visible[cursor])) out.push(visible[cursor]);
+  }
+  return normalizeCliIdList(out);
+}

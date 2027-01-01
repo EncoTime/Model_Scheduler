@@ -16,6 +16,7 @@ import { normalizeBaseUrl } from '../catalog.mjs';
 import { isPackyConsoleUrl } from '../packycode.mjs';
 import { extractNetworkErrorCode, formatNetworkError } from '../net-retry.mjs';
 import { redactSecrets, safeShortMessage } from '../redactor.mjs';
+import { sanitizeRequestId } from '../shared/trace-metrics.mjs';
 import {
   extractDeepErrorCode,
   extractDeepErrorMessage,
@@ -988,6 +989,43 @@ export async function runHttpTask({
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
 
+function normalizeHttpFinishReason(raw, wireApi) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'length' || s === 'max_tokens' || s === 'max_output_tokens') return 'length';
+  if (s === 'stop' || s === 'end_turn' || s === 'completed' || s === 'stop_sequence') return 'stop';
+  if (s === 'tool_calls' || s === 'tool_use' || s === 'function_call') return 'tool_calls';
+  if (s === 'content_filter' || s === 'refusal' || s === 'safety' || s === 'recitation' || s === 'blocklist' || s === 'prohibited_content' || s === 'spii') {
+    return 'content_filter';
+  }
+  return wireApi ? s.slice(0, 32) : '';
+}
+
+function extractHttpRequestId(headers) {
+  if (!headers || typeof headers.get !== 'function') return '';
+  const raw =
+    headers.get('x-request-id') ||
+    headers.get('openai-request-id') ||
+    headers.get('anthropic-request-id') ||
+    headers.get('request-id') ||
+    '';
+  return sanitizeRequestId(raw);
+}
+
+function extractHttpFinishReason(parsed, wireApi) {
+  if (!parsed || typeof parsed !== 'object') return '';
+  if (wireApi === 'gemini') {
+    return normalizeHttpFinishReason(parsed?.candidates?.[0]?.finishReason || parsed?.promptFeedback?.blockReason, wireApi);
+  }
+  if (wireApi === 'anthropic') {
+    return normalizeHttpFinishReason(parsed?.stop_reason, wireApi);
+  }
+  if (wireApi === 'responses') {
+    return normalizeHttpFinishReason(parsed?.incomplete_details?.reason || parsed?.status, wireApi);
+  }
+  return normalizeHttpFinishReason(parsed?.choices?.[0]?.finish_reason, wireApi);
+}
+
   try {
     let response = await fetchImpl(endpoint, {
       method: 'POST',
@@ -996,6 +1034,7 @@ export async function runHttpTask({
       signal: controller.signal,
       redirect: 'error',
     });
+    let headersAt = Date.now();
     let rawText = await readBoundedResponseText(response, MAX_HTTP_RESPONSE_BYTES, controller.signal);
 
     // Gateways that reject OpenAI Chat Completions for Gemini models (HTTP 400 protocol_not_supported)
@@ -1028,6 +1067,7 @@ export async function runHttpTask({
           signal: controller.signal,
           redirect: 'error',
         });
+        headersAt = Date.now();
         rawText = await readBoundedResponseText(response, MAX_HTTP_RESPONSE_BYTES, controller.signal);
       }
     }
@@ -1048,10 +1088,20 @@ export async function runHttpTask({
         signal: controller.signal,
         redirect: 'error',
       });
+      headersAt = Date.now();
       rawText = await readBoundedResponseText(response, MAX_HTTP_RESPONSE_BYTES, controller.signal);
     }
 
     const durationMs = Date.now() - started;
+    const ttfbMs = Math.max(0, headersAt - started);
+    const requestId = extractHttpRequestId(response.headers);
+    const protocolFallback = effectiveWireApi !== wireApi;
+    const baseMeta = {
+      ttfbMs,
+      wireApi: effectiveWireApi,
+      ...(protocolFallback ? { protocolFallback: true } : {}),
+      ...(requestId ? { requestId } : {}),
+    };
 
     if (!response.ok) {
       const msg = safeShortMessage(`HTTP ${response.status}: ${rawText}`, redactList, 200);
@@ -1066,6 +1116,7 @@ export async function runHttpTask({
         exitCode: response.status,
         stdout: '',
         stderr: diagStderr,
+        ...baseMeta,
       };
     }
 
@@ -1082,8 +1133,17 @@ export async function runHttpTask({
         durationMs,
         stdout: '',
         stderr: msg,
+        ...baseMeta,
       };
     }
+
+    const parsedUsage = extractUsage(parsed, effectiveWireApi);
+    const parsedFinishReason = extractHttpFinishReason(parsed, effectiveWireApi);
+    const failMeta = (explicitFinish = '') => ({
+      ...baseMeta,
+      ...(parsedUsage ? { usage: parsedUsage } : {}),
+      ...(explicitFinish || parsedFinishReason ? { finishReason: explicitFinish || parsedFinishReason } : {}),
+    });
 
     if (effectiveWireApi === 'responses') {
       const respStatus = String(parsed?.status || '').toLowerCase();
@@ -1140,6 +1200,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta(incReason === 'max_output_tokens' ? 'length' : incReason === 'content_filter' ? 'content_filter' : ''),
         };
       }
     }
@@ -1240,6 +1301,7 @@ export async function runHttpTask({
         durationMs,
         stdout: '',
         stderr: diagStderr,
+        ...failMeta(),
       };
     }
 
@@ -1256,6 +1318,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('length'),
         };
       }
       if (chatFinish === 'content_filter') {
@@ -1272,6 +1335,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('content_filter'),
         };
       }
     }
@@ -1288,6 +1352,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('length'),
         };
       }
       if (parsed?.stop_reason === 'refusal') {
@@ -1301,6 +1366,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('content_filter'),
         };
       }
     }
@@ -1318,6 +1384,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('content_filter'),
         };
       }
       const gemFinish = String(parsed?.candidates?.[0]?.finishReason ?? '').trim();
@@ -1332,6 +1399,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('length'),
         };
       }
       if (
@@ -1351,6 +1419,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('content_filter'),
         };
       }
     }
@@ -1383,6 +1452,7 @@ export async function runHttpTask({
           durationMs,
           stdout: '',
           stderr: msg,
+          ...failMeta('content_filter'),
         };
       }
       return {
@@ -1394,6 +1464,7 @@ export async function runHttpTask({
         durationMs,
         stdout: '',
         stderr: 'Empty model response.',
+        ...failMeta(),
       };
     }
 
@@ -1403,11 +1474,13 @@ export async function runHttpTask({
       output,
       error: '',
       status: response.status,
-      usage: extractUsage(parsed, effectiveWireApi),
+      usage: parsedUsage,
       durationMs,
       exitCode: 0,
       stdout: output,
       stderr: '',
+      ...baseMeta,
+      ...(parsedFinishReason ? { finishReason: parsedFinishReason } : {}),
     };
   } catch (err) {
     const durationMs = Date.now() - started;

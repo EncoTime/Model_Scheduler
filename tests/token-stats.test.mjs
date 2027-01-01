@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
+import { createStoreModule } from '#core/store.mjs';
 import { FORBIDDEN_AGY_PATTERNS, verifyAgyBoundary } from '#compliance/verify-agy-boundary.mjs';
 import { FORBIDDEN_CODEX_PATTERNS } from '#compliance/verify-codex-boundary.mjs';
 import { FORBIDDEN_DSH_PATTERNS } from '#compliance/verify-dsh-boundary.mjs';
@@ -845,7 +846,14 @@ test('6-platform boundary scanners reject main-chat transcript/DB probing and AG
       'hooks.json': '{}',
       'server/index.mjs':
         serverCode ??
-        'server.registerTool("app_get_token_stats",{_meta:M},async()=>store.getTokenStats({source:"workflow"}));\nserver.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
+        [
+          'const M={ui:{visibility:["app"]}};',
+          'server.registerTool("app_get_token_stats",{_meta:M},async()=>store.getTokenStats({source:"workflow"}));',
+          'server.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
+          'server.registerTool("app_get_diagnostics",{_meta:M},async()=>buildDiagnostics({source:"workflow"}));',
+          'server.registerTool("app_get_runs",{_meta:M},async()=>store.getRuns());',
+          'server.registerTool("app_get_logs",{_meta:M},async()=>logger.readRecent({}));',
+        ].join('\n'),
       'ui/app.html': uiCode ?? '<html><body>statsAgyComplianceTip</body></html>',
       'scripts/trigger-hook.mjs': 'export {};',
       'scripts/colab-drive-upload.mjs': 'export {};',
@@ -900,6 +908,12 @@ test('6-platform boundary scanners reject main-chat transcript/DB probing and AG
         expectRe: /agy-conversations-api-scrape/,
       },
       {
+        name: 'recordChatRun leaked into AGY server',
+        serverCode:
+          'server.registerTool("app_get_token_stats",{_meta:M},async()=>store.getTokenStats({source:"workflow"}));\nserver.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));\nfunction recordChatRun(){}',
+        expectRe: /direct-chat-run-recorder/,
+      },
+      {
         name: 'supportsSourceFilter enabled in AGY UI (minified !0)',
         uiCode: '<html><body>statsAgyComplianceTip {supportsSourceFilter:!0}</body></html>',
         expectRe: /agy-ui-source-filter-enabled/,
@@ -926,6 +940,34 @@ test('6-platform boundary scanners reject main-chat transcript/DB probing and AG
         name: 'missing AGY compliance notice in ui/app.html',
         uiCode: '<html><body>no compliance notice here</body></html>',
         expectRe: /statsAgyComplianceTip/,
+      },
+      {
+        name: 'supportsChatTraces enabled in AGY UI (minified !0)',
+        uiCode: '<html><body>statsAgyComplianceTip {supportsChatTraces:!0}</body></html>',
+        expectRe: /agy-ui-chat-traces-enabled/,
+      },
+      {
+        name: 'app_get_diagnostics missing workflow-only lock',
+        serverCode: [
+          'const M={ui:{visibility:["app"]}};',
+          'server.registerTool("app_get_token_stats",{_meta:M},async()=>store.getTokenStats({source:"workflow"}));',
+          'server.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
+          'server.registerTool("app_get_diagnostics",{_meta:M},async()=>buildDiagnostics({source:"all"}));',
+          'server.registerTool("app_get_runs",{_meta:M},async()=>store.getRuns());',
+          'server.registerTool("app_get_logs",{_meta:M},async()=>logger.readRecent({}));',
+        ].join('\n'),
+        expectRe: /app_get_diagnostics must enforce source: "workflow"/,
+      },
+      {
+        name: 'app_get_runs missing _meta visibility',
+        serverCode: [
+          'server.registerTool("app_get_token_stats",{_meta:M},async()=>store.getTokenStats({source:"workflow"}));',
+          'server.registerTool("app_clear_token_stats",{_meta:M},async()=>store.clearTokenStats({}));',
+          'server.registerTool("app_get_diagnostics",{_meta:M},async()=>buildDiagnostics({source:"workflow"}));',
+          'server.registerTool("app_get_runs",{},async()=>store.getRuns());',
+          'server.registerTool("app_get_logs",{_meta:M},async()=>logger.readRecent({}));',
+        ].join('\n'),
+        expectRe: /app_get_runs must declare app-only _meta/,
       },
     ];
 
@@ -959,5 +1001,274 @@ test('6-platform boundary scanners reject main-chat transcript/DB probing and AG
     }
   } finally {
     await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('buildWorkflowTokenEvent ignores stage: chat records so chat traces never double-count into token-stats.json', () => {
+  assert.equal(
+    buildWorkflowTokenEvent({
+      id: 'chat_1',
+      stage: 'chat',
+      status: 'succeeded',
+      completedAt: new Date().toISOString(),
+      usage: { input_tokens: 500, output_tokens: 200 },
+      attempts: [{ providerId: 'openai', model: 'gpt-5', outcome: 'succeeded' }],
+    }),
+    null,
+  );
+  const store = createEmptyTokenStats();
+  const added = backfillTokenStatsFromRuns(store, [
+    { id: 'chat_1', stage: 'chat', status: 'succeeded', completedAt: new Date().toISOString(), usage: { input_tokens: 500, output_tokens: 200 } },
+    { id: 'plan_1', stage: 'plan', status: 'succeeded', completedAt: new Date().toISOString(), usage: { input_tokens: 100, output_tokens: 50 } },
+  ]);
+  assert.equal(added, 1);
+  assert.equal(store.events.length, 1);
+  assert.equal(store.events[0].stage, 'plan');
+});
+
+test('SchedulerStore coalesces burst token-stats writes (leading+trailing), stays cross-process safe, and raises run cap to 300', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ms-stats-coalesce-'));
+  try {
+    const storeA = new SchedulerStore(dir, { tokenStatsFlushDelayMs: 120 });
+    const storeB = new SchedulerStore(dir, { tokenStatsFlushDelayMs: 120 });
+    await storeA.init();
+    await storeB.init();
+
+    const now = Date.now();
+    // 1. Burst 15 events rapidly -> leading flush (1) + coalesced trailing flush (1) << 15
+    for (let i = 0; i < 15; i++) {
+      await storeA.recordTokenUsageEvent({
+        id: `burst_${i}`,
+        ts: now - (15 - i) * 1000,
+        source: 'workflow',
+        stage: i % 2 === 0 ? 'plan' : 'implement',
+        providerId: 'p1',
+        model: 'm1',
+        inputTokens: 100,
+        outputTokens: 50,
+      });
+    }
+    assert.ok(
+      storeA._tokenStatsFlushCount <= 3,
+      `Expected leading+coalesced writes <= 3, got ${storeA._tokenStatsFlushCount}`,
+    );
+
+    // 2. External process (storeB) writes an event while storeA still has buffered events
+    await storeB.recordTokenUsageEvent({
+      id: 'external_b',
+      ts: now + 50,
+      source: 'workflow',
+      stage: 'plan',
+      providerId: 'p2',
+      model: 'm2',
+      inputTokens: 200,
+      outputTokens: 80,
+    });
+    await storeB.flushWrites();
+
+    // 3. Flush storeA and verify BOTH burst events and external_b survive on disk
+    await storeA.flushWrites();
+    const diskRaw = JSON.parse(await readFile(join(dir, 'token-stats.json'), 'utf8'));
+    const ids = new Set((diskRaw.events || []).map((e) => e.id));
+    assert.equal(ids.size, 16, `Expected 16 unique events on disk, got ${ids.size}`);
+    assert.ok(ids.has('external_b'), 'External write must be preserved across coalesced flush');
+    for (let i = 0; i < 15; i++) {
+      assert.ok(ids.has(`burst_${i}`), `Buffered event burst_${i} must be flushed to disk`);
+    }
+
+    // 4. MAX_RUN_HISTORY cap is now 300 (>120 retained, capped at 300)
+    const seededRuns = Array.from({ length: 320 }, (_, i) => ({
+      id: `run_${i}`,
+      stage: 'plan',
+      mode: 'serial',
+      status: 'succeeded',
+      startedAt: new Date(now - (320 - i) * 1000).toISOString(),
+      completedAt: new Date(now - (320 - i) * 1000 + 500).toISOString(),
+      durationMs: 500,
+      attempts: [],
+    }));
+    await writeFile(join(dir, 'runs.json'), JSON.stringify(seededRuns), 'utf8');
+    await storeA.appendRun({
+      id: 'run_320',
+      stage: 'plan',
+      mode: 'serial',
+      status: 'succeeded',
+      startedAt: new Date(now + 1000).toISOString(),
+      completedAt: new Date(now + 1500).toISOString(),
+      durationMs: 500,
+      attempts: [],
+    }, { skipTokenStats: true });
+    const savedRuns = storeA.getRuns();
+    assert.equal(savedRuns.length, 300, `Expected MAX_RUN_HISTORY=300, got ${savedRuns.length}`);
+    assert.equal(savedRuns[0].id, 'run_320');
+
+    // 5. R1-P1-7b: External deletion of token-stats.json must NOT resurrect deleted events
+    const delDir = await mkdtemp(join(tmpdir(), 'ms-stats-del-'));
+    try {
+      const storeDel = new SchedulerStore(delDir, { tokenStatsFlushDelayMs: 500 });
+      await storeDel.init();
+      await storeDel.recordTokenUsageEvent({ id: 'del_1', ts: now, src: 'chat', stage: 'chat', pid: 'openai', model: 'gpt-5', in: 100, out: 50 });
+      await storeDel.recordTokenUsageEvent({ id: 'del_2', ts: now + 1, src: 'chat', stage: 'chat', pid: 'openai', model: 'gpt-5', in: 200, out: 80 });
+      await rm(storeDel.tokenStatsPath, { force: true });
+      await storeDel.flushTokenStats();
+      const afterDel = JSON.parse(await readFile(storeDel.tokenStatsPath, 'utf8'));
+      const afterIds = (afterDel.events || []).map((e) => e.id);
+      assert.equal(afterIds.includes('del_1'), false, 'Deleted event del_1 must NOT be resurrected');
+      assert.equal(afterIds.includes('del_2'), true, 'Unsaved buffered event del_2 must still flush');
+    } finally {
+      await rm(delDir, { recursive: true, force: true });
+    }
+
+    // 6. R2-P0-1: Permanent write failure on beforeExit must fire once without infinite spin loop
+    const badStore = new SchedulerStore('/dev/null/impossible-ms-dir', { tokenStatsFlushDelayMs: 5000 });
+    badStore._tokenStatsFp = '123:456:789';
+    badStore._tokenStatsLoaded = true;
+    badStore._tokenStatsDirty = true;
+    badStore._tokenStatsPendingEvents = [{
+      id: 'spin_1',
+      ts: now,
+      source: 'workflow',
+      stage: 'plan',
+      providerId: 'p1',
+      model: 'm1',
+      inputTokens: 10,
+      outputTokens: 5,
+    }];
+    let flushCalls = 0;
+    badStore.flushTokenStats = async () => {
+      flushCalls++;
+      throw new Error('EROFS: read-only file system');
+    };
+    badStore._scheduleTokenStatsFlush(5000);
+    try {
+      const listeners = process.listeners('beforeExit');
+      for (const fn of listeners) fn(0);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(flushCalls, 1, 'beforeExit must attempt exactly one best-effort flush');
+      assert.equal(badStore._tokenStatsDirty, true);
+      // Second beforeExit invocation must NOT re-attempt because store was cleared from PENDING_TOKEN_STATS_STORES
+      for (const fn of listeners) fn(0);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(flushCalls, 1, 'Store must not spin infinitely on repeated beforeExit events');
+    } finally {
+      badStore._clearTokenStatsFlushSchedule();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R1-P1-5: leading token-stats flush failure schedules retry and persists once writes recover', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ms-ts-lead-retry-'));
+  try {
+    const { SchedulerStore } = createStoreModule({ dataDir: dir });
+    const store = new SchedulerStore(dir, { tokenStatsFlushDelayMs: 50 });
+    await store.init();
+    try {
+      await store.appendRun({
+        id: 'lead-init',
+        stage: 'plan',
+        mode: 'serial',
+        status: 'succeeded',
+        ts: new Date().toISOString(),
+        durationMs: 100,
+        winnerProviderId: 'openai',
+        winnerModel: 'gpt-5',
+        attempts: [{ providerId: 'openai', model: 'gpt-5', outcome: 'succeeded', usage: { input_tokens: 10, output_tokens: 5 } }],
+      });
+      store._tokenStatsLastFlushMs = 0; // force leading flush
+      const origFlush = store._flushTokenStatsUnlocked.bind(store);
+      let failOnce = true;
+      store._flushTokenStatsUnlocked = async () => {
+        if (failOnce) {
+          failOnce = false;
+          throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        }
+        return origFlush();
+      };
+      await store.appendRun({
+        id: 'lead-retry-1',
+        stage: 'plan',
+        mode: 'serial',
+        status: 'succeeded',
+        ts: new Date().toISOString(),
+        durationMs: 100,
+        winnerProviderId: 'openai',
+        winnerModel: 'gpt-5',
+        attempts: [{ providerId: 'openai', model: 'gpt-5', outcome: 'succeeded', usage: { input_tokens: 200, output_tokens: 50 } }],
+      });
+      assert.equal(store._tokenStatsDirty, true);
+      assert.equal(store._tokenStatsPendingEvents.length, 1);
+      assert.ok(store._tokenStatsFlushTimer, 'retry timer must be scheduled after leading flush failure');
+      // Wait for scheduled backoff retry (>=250ms floor)
+      await new Promise((r) => setTimeout(r, 420));
+      assert.equal(store._tokenStatsDirty, false, 'scheduled retry must flush pending event cleanly');
+      assert.equal(store._tokenStatsPendingEvents.length, 0);
+      const queried = await store.getTokenStats({ range: '1h', source: 'workflow' });
+      assert.equal(queried.summary.inputTokens, 210);
+      assert.equal(queried.summary.outputTokens, 55);
+    } finally {
+      store._clearTokenStatsFlushSchedule();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R1-P1-12: verifyAgyBoundary enforces app-only _meta visibility and forbids window.open()', async () => {
+  const { cp } = await import('node:fs/promises');
+  const { verifyAgyBoundary } = await import('#compliance/verify-agy-boundary.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'ms-agy-bnd-r1-'));
+  try {
+    // 1. Real dist/plugin must pass
+    await verifyAgyBoundary({ distPluginDir: join(process.cwd(), 'dist', 'plugin') });
+
+    // 2. Model-exposed app_* _meta must fail
+    const badMetaDir = join(dir, 'bad-meta');
+    await cp(join(process.cwd(), 'dist', 'plugin'), badMetaDir, { recursive: true });
+    const srvPath = join(badMetaDir, 'server', 'index.mjs');
+    const srv = await readFile(srvPath, 'utf8');
+    const mutatedModel = srv.replace(
+      /(registerTool\("app_manage_keys"[\s\S]*?_meta:)([A-Za-z_$][\w$]*|\{[^}]*\})/,
+      '$1{ui:{visibility:["model","app"]}}',
+    );
+    await writeFile(srvPath, mutatedModel, 'utf8');
+    await assert.rejects(
+      () => verifyAgyBoundary({ distPluginDir: badMetaDir }),
+      /app_manage_keys must declare app-only _meta visibility/u,
+    );
+
+    // 3. Empty _meta: {} on app_* must fail
+    const emptyMetaDir = join(dir, 'empty-meta');
+    await cp(join(process.cwd(), 'dist', 'plugin'), emptyMetaDir, { recursive: true });
+    const emptySrvPath = join(emptyMetaDir, 'server', 'index.mjs');
+    await writeFile(
+      emptySrvPath,
+      srv.replace(
+        /(registerTool\("app_get_token_stats"[\s\S]*?_meta:)([A-Za-z_$][\w$]*|\{[^}]*\})/,
+        '$1{}',
+      ),
+      'utf8',
+    );
+    await assert.rejects(
+      () => verifyAgyBoundary({ distPluginDir: emptyMetaDir }),
+      /app_get_token_stats must declare app-only _meta visibility/u,
+    );
+
+    // 4. window.open() in ui/app.html must fail
+    const winOpenDir = join(dir, 'win-open');
+    await cp(join(process.cwd(), 'dist', 'plugin'), winOpenDir, { recursive: true });
+    const uiPath = join(winOpenDir, 'ui', 'app.html');
+    await writeFile(
+      uiPath,
+      (await readFile(uiPath, 'utf8')).replace('</body>', '<script>window.open("https://example.com")</script></body>'),
+      'utf8',
+    );
+    await assert.rejects(
+      () => verifyAgyBoundary({ distPluginDir: winOpenDir }),
+      /agy-ui-window-open/u,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

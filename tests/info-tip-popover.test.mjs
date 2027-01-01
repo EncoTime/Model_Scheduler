@@ -171,6 +171,48 @@ test('API provider balances card renders question-mark layout rules tip', async 
     routingSrc,
     /renderInfoTip\(\{\s*id:\s*'provider-quotas-layout',\s*title:\s*tr\('providerQuotasTitle'\),\s*text:\s*tr\('providerQuotasLayoutHint'\),\s*icon:\s*'question'\s*\}\)/u,
   );
-  assert.match(routingSrc, /class="info-tip-popover packy-groups-popover"/u);
-  assert.match(routingSrc, /data-info-tip-popover="\$\{esc\(popId\)\}"/u);
+  // Balance-only tiles: PackyCode group chips and their +N popover are gone
+  assert.doesNotMatch(routingSrc, /packy-groups-popover/u);
+
+  // CLI tab hidden tray reuses the shared popover wiring (outside-click + positioning)
+  const clisSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'clis.js'), 'utf8');
+  assert.match(clisSrc, /class="info-tip cli-hidden-tray"/u);
+  assert.match(clisSrc, /class="info-tip-popover cli-hidden-popover" popover="auto"/u);
+  assert.match(clisSrc, /data-info-tip-trigger="\$\{esc\(trayPopId\)\}"/u);
+  assert.match(clisSrc, /data-info-tip-popover="\$\{esc\(trayPopId\)\}"/u);
+});
+
+test('R1-P1-13: verifyStyleRules catches color literals and circular radius before and after nested CSS rules', async () => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dir = await mkdtemp(join(tmpdir(), 'ms-css-nest-r1-'));
+  try {
+    const preCss = join(dir, 'pre.css');
+    await writeFile(
+      preCss,
+      '.card {\n  color: #ff0000;\n  border-radius: 50%;\n  & .inner { opacity: 1; }\n}\n',
+      'utf8',
+    );
+    await assert.rejects(
+      () => verifyStyleRules({ cssPaths: [preCss], clientDirs: [dir] }),
+      (err) =>
+        /hex color literal/u.test(err.message) &&
+        /corner-shape: round/u.test(err.message),
+    );
+
+    const postCss = join(dir, 'post.css');
+    await writeFile(
+      postCss,
+      '.card {\n  & .inner { opacity: 1; }\n  background: rgba(255, 0, 0, 0.5);\n  border-radius: 999px;\n}\n',
+      'utf8',
+    );
+    await assert.rejects(
+      () => verifyStyleRules({ cssPaths: [postCss], clientDirs: [dir] }),
+      (err) =>
+        /rgb\(\)\/hsl\(\) color function literal/u.test(err.message) &&
+        /corner-shape: round/u.test(err.message),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

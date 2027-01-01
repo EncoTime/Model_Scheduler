@@ -24,6 +24,24 @@ import { createRunsTab } from './tabs/runs.js';
 import { createLanguageTab } from './tabs/language.js';
 import { createTriggersTab } from './tabs/triggers.js';
 import { createStatsTab } from './tabs/stats.js';
+import {
+  esc,
+  clampPct,
+  resolveCopyBaseUrlTarget,
+  formatDuration,
+  formatBytes,
+  formatLocalTimestampWithLocale,
+  formatQuotaGroupName,
+  formatMoney,
+  formatColabDurationUi,
+  computeLiveColabSessionTelemetryCore,
+  patchLogPreText,
+  hasSameObjectKeys,
+  hasCliStructureMatch,
+  formatQueryTime,
+  escapeAttrSelectorValue,
+  normalizeStatePayloadWithBridge,
+} from './ui-helpers.js';
 
 export function mountConsole(rootEl, options = {}) {
   if (!rootEl) {
@@ -167,6 +185,34 @@ const initialLangPref = hostBridge.initialLang && (hostBridge.initialLang === HO
   ? hostBridge.initialLang
   : readCachedLang();
 
+const DETAILS_OPEN_STORAGE_KEY = 'model_scheduler_details_open_v1';
+const FORBIDDEN_DETAILS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function readRememberedDetailsOpen() {
+  try {
+    const raw = window.localStorage?.getItem(DETAILS_OPEN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!k || FORBIDDEN_DETAILS_KEYS.has(k) || typeof v !== 'boolean') continue;
+      out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeRememberedDetailsOpen(state) {
+  try {
+    window.localStorage?.setItem(DETAILS_OPEN_STORAGE_KEY, JSON.stringify(state || {}));
+  } catch {
+    // ignore storage quota/privacy failures
+  }
+}
+
 const uiState = {
   langPref: initialLangPref,
   lang: initialLangPref === HOST_LANGUAGE_PREF ? resolveUiLanguageFromLocale(
@@ -188,11 +234,13 @@ const uiState = {
   modelSearch: '',
   diagnosticsText: '',
   selectedRunTaskKey: null,
+  rememberedDetailsOpen: readRememberedDetailsOpen(),
   logsOpen: false,
   logsLoading: false,
   logsReqSeq: 0,
   logEntries: [],
   logFilterLevel: 'all',
+  logFilterRunId: '',
   logFilterCategory: 'all',
   exportText: '',
   importText: '',
@@ -524,21 +572,6 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
 }
 
-function esc(str) {
-  return String(str ?? '')
-    .replace(/&/gu, '&amp;')
-    .replace(/</gu, '&lt;')
-    .replace(/>/gu, '&gt;')
-    .replace(/"/gu, '&quot;')
-    .replace(/'/gu, '&#39;');
-}
-
-function clampPct(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(100, Math.round(n)));
-}
-
 function selectCopyShortcutToast() {
   const raw = tr('toastSelectCopy');
   const isMac = /mac|iphone|ipad/iu.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
@@ -579,10 +612,6 @@ async function copyTextToClipboard(text) {
   }
 }
 
-function resolveCopyBaseUrlTarget(input) {
-  return (input?.value || '').trim() || (input?.dataset?.defaultUrl || '').trim();
-}
-
 async function copyConversationId(convId) {
   const id = String(convId ?? '').trim();
   if (!id) return;
@@ -591,35 +620,8 @@ async function copyConversationId(convId) {
   else showToast(tr('actionFailed'));
 }
 
-function formatDuration(ms) {
-  const n = Number(ms);
-  if (!Number.isFinite(n) || n <= 0) return '0s';
-  if (n < 999.5) return `${Math.round(n)}ms`;
-  return `${(n / 1000).toFixed(1)}s`;
-}
-
-function formatBytes(bytes) {
-  const raw = Number(bytes);
-  const n = Number.isFinite(raw) && raw > 0 ? raw : 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function formatLocalTimestamp(ts, fallbackTs = '') {
-  const candidates = [ts, fallbackTs];
-  for (const val of candidates) {
-    if (!val) continue;
-    const d = new Date(val);
-    if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleString(getHtmlLang(uiState.lang));
-    }
-  }
-  return '';
-}
-
-function formatQuotaGroupName(name) {
-  return String(name ?? '').trim().replace(/\bmodels\b/giu, 'Models');
+  return formatLocalTimestampWithLocale(ts, fallbackTs, getHtmlLang(uiState.lang));
 }
 
 function syncLangFromConfig(config) {
@@ -681,17 +683,6 @@ function syncStaticChrome({ force = false } = {}) {
 function canSafeBackgroundRender(relevantTabs) {
   if (uiState.dragging || uiState.editingSlot || uiState.inFlightMutations > 0 || isEditingFormInput()) return false;
   return relevantTabs.includes(uiState.tab);
-}
-
-function formatMoney(amount, currency = 'USD') {
-  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '';
-  if (currency === '%') return `${Math.round(amount)}%`;
-  const abs = Math.abs(amount).toFixed(2);
-  const sign = amount < 0 && Number(abs) !== 0 ? '-' : '';
-  if (currency === 'CNY') return `${sign}¥${abs}`;
-  if (currency === 'EUR') return `${sign}€${abs}`;
-  if (!currency || currency === 'USD') return `${sign}$${abs}`;
-  return `${sign}${abs} ${currency}`;
 }
 
 function deferOrRenderForTabs(relevantTabs) {
@@ -1028,86 +1019,11 @@ const COLAB_AUTH_WATCH_WINDOW_MS = 3 * 60 * 1000;
 const COLAB_FOCUS_REFRESH_MIN_GAP_MS = 10_000;
 const COLAB_TELEMETRY_TICK_MS = 15_000;
 
-function formatColabDurationUi(uptimeSec) {
-  const totalSec = Math.max(0, Math.floor(Number(uptimeSec) || 0));
-  if (totalSec < 60) return '<1m';
-  const totalMin = Math.floor(totalSec / 60);
-  if (totalMin < 60) return `${totalMin}m`;
-  const totalHours = Math.floor(totalMin / 60);
-  const remMin = totalMin % 60;
-  if (totalHours < 24) return remMin > 0 ? `${totalHours}h ${remMin}m` : `${totalHours}h`;
-  const days = Math.floor(totalHours / 24);
-  const remHours = totalHours % 24;
-  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
-}
-
 function computeLiveColabSessionTelemetry(session, colabQuota, activeCount, nowMs = Date.now()) {
-  const startedAtMsRaw = Number(session?.startedAtMs);
-  const hasStart = Number.isFinite(startedAtMsRaw) && startedAtMsRaw > 0;
-  const startedAtMs = hasStart ? Math.min(startedAtMsRaw, nowMs) : null;
-  const startedAtSource = session?.startedAtSource === 'cli_log' ? 'cli_log' : 'observed';
-  const uptimeSec =
-    startedAtMs !== null
-      ? Math.max(0, Math.floor((nowMs - startedAtMs) / 1000))
-      : Math.max(0, Math.floor(Number(session?.uptimeSec) || 0));
-  const uptimeText = startedAtMs !== null || session?.uptimeSec !== undefined ? formatColabDurationUi(uptimeSec) : '--';
-  const startedTimeStr = startedAtMs !== null ? formatLocalTimestamp(new Date(startedAtMs).toISOString()) : '';
-  const uptimeTip = startedTimeStr
-    ? tr(startedAtSource === 'cli_log' ? 'colabSessionStartedAtTip' : 'colabSessionObservedTip', { time: startedTimeStr })
-    : '';
-
-  const liveRate =
-    colabQuota?.ok && typeof colabQuota.rateHourly === 'number' && Number.isFinite(colabQuota.rateHourly)
-      ? Math.max(0, colabQuota.rateHourly)
-      : null;
-
-  let usedText = '--';
-  let usedCls = 'is-muted';
-  let usedTip = '';
-  let consumedCuMode = session?.consumedCuMode || 'unavailable';
-
-  if (liveRate === 0) {
-    consumedCuMode = 'exact_zero';
-    usedText = '0.00 CU';
-    usedCls = 'is-zero';
-    usedTip = tr('colabSessionConsumedEstTip', { rate: '0.00' });
-  } else if (activeCount === 1 && liveRate !== null && liveRate > 0) {
-    consumedCuMode = startedAtSource === 'cli_log' ? 'estimated' : 'observed';
-    const cu = Math.round(((uptimeSec / 3600) * liveRate) * 100) / 100;
-    usedText = `≈ ${cu.toFixed(2)} CU`;
-    usedCls = 'is-est';
-    usedTip = tr('colabSessionConsumedEstTip', { rate: liveRate.toFixed(2) });
-  } else if (activeCount > 1 && liveRate !== null && liveRate > 0) {
-    consumedCuMode = 'multi_instance_shared';
-    usedText = tr('colabSessionSharedBilling');
-    usedCls = 'is-muted';
-    usedTip = tr('colabSessionConsumedSharedTip', { rate: liveRate.toFixed(2) });
-  } else if (session?.consumedCuMode === 'exact_zero') {
-    usedText = '0.00 CU';
-    usedCls = 'is-zero';
-  } else if (
-    (session?.consumedCuMode === 'estimated' || session?.consumedCuMode === 'observed') &&
-    typeof session?.consumedCu === 'number' &&
-    Number.isFinite(session.consumedCu)
-  ) {
-    usedText = `≈ ${session.consumedCu.toFixed(2)} CU`;
-    usedCls = 'is-est';
-  } else if (session?.consumedCuMode === 'multi_instance_shared') {
-    usedText = tr('colabSessionSharedBilling');
-    usedCls = 'is-muted';
-  }
-
-  return {
-    startedAtMs,
-    startedAtSource,
-    uptimeSec,
-    uptimeText,
-    uptimeTip,
-    usedText,
-    usedCls,
-    usedTip,
-    consumedCuMode,
-  };
+  return computeLiveColabSessionTelemetryCore(session, colabQuota, activeCount, nowMs, {
+    tr,
+    formatLocalTimestamp,
+  });
 }
 
 function stopColabTelemetryTick() {
@@ -1693,7 +1609,7 @@ async function callTool(name, args = {}) {
 }
 
 function normalizeStatePayload(raw) {
-  return typeof hostBridge.normalizeStatePayload === 'function' ? hostBridge.normalizeStatePayload(raw) : raw;
+  return normalizeStatePayloadWithBridge(hostBridge, raw);
 }
 
 function bumpStateEpoch() {
@@ -1918,7 +1834,7 @@ async function refreshStateAfterUpdate() {
       uiState.pendingRenderAfterEdit = true;
       syncHeaderHealth({ withChrome: true });
     } else {
-      render({ preserveView: true });
+      render({ preserveView: true, force: true });
     }
     return { ok: true };
   } catch (e) {
@@ -1939,54 +1855,6 @@ async function openExternalUrl(url) {
   }
   const copied = await copyTextToClipboard(url);
   showToast(copied ? tr('toastRepoCopied', { url }) : url);
-}
-
-function patchLogPreText(preEl, nextText) {
-  if (!preEl) return false;
-  const wasNearBottom = preEl.scrollHeight - preEl.scrollTop - preEl.clientHeight <= 16;
-  if (preEl.textContent !== nextText) {
-    preEl.textContent = nextText;
-  }
-  if (wasNearBottom) {
-    preEl.scrollTop = preEl.scrollHeight;
-  }
-  return true;
-}
-
-function hasSameObjectKeys(a, b) {
-  const keysA = Object.keys(a || {}).sort();
-  const keysB = Object.keys(b || {}).sort();
-  if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i++) {
-    if (keysA[i] !== keysB[i]) return false;
-  }
-  return true;
-}
-
-function hasCliStructureMatch(prevClis, nextClis) {
-  if (!hasSameObjectKeys(prevClis, nextClis)) return false;
-  for (const [id, next] of Object.entries(nextClis || {})) {
-    const prev = prevClis?.[id];
-    if (!prev || !next) return false;
-    if (
-      prev.installed !== next.installed ||
-      prev.version !== next.version ||
-      prev.latestVersion !== next.latestVersion ||
-      prev.updateAvailable !== next.updateAvailable ||
-      prev.displayPath !== next.displayPath ||
-      prev.detectError !== next.detectError ||
-      prev.canAutoInstall !== next.canAutoInstall ||
-      prev.canAutoUninstall !== next.canAutoUninstall ||
-      prev.homebrewAvailable !== next.homebrewAvailable ||
-      Boolean(prev.installJob?.log) !== Boolean(next.installJob?.log) ||
-      prev.installJob?.state !== next.installJob?.state ||
-      prev.installJob?.action !== next.installJob?.action ||
-      prev.installJob?.errorCode !== next.installJob?.errorCode
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function ensureUpdatePolling() {
@@ -2020,6 +1888,7 @@ function ensureUpdatePolling() {
             : null;
           if (updaterPre) {
             patchLogPreText(updaterPre, translateUpdaterLog(nextJob?.log || ''));
+            invalidateRenderCache();
             syncHeaderHealth();
           } else if (
             uiState.tab === 'runs' &&
@@ -2108,6 +1977,7 @@ function ensureCliJobPolling() {
             if (allLogsPresent) {
               for (const [pre, logText] of logTargets) {
                 patchLogPreText(pre, logText);
+                invalidateRenderCache();
               }
               syncHeaderHealth();
               patchedLogs = true;
@@ -3139,22 +3009,6 @@ function getSlotStatusBadge(slot, stage = 'plan') {
   return { state: 'err', title: label, html: `<span class="badge badge-warn">${esc(label)}</span>` };
 }
 
-function formatQueryTime(val) {
-  if (!val) return '';
-  const d = typeof val === 'number' ? new Date(val) : new Date(val);
-  if (Number.isNaN(d.getTime())) return '';
-  const now = new Date();
-  const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  if (sameDay) return timeStr;
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${mm}-${dd} ${timeStr}`;
-}
-
 function getModelOptionsForProvider(providerId, tokenGroup = '') {
   const providers = uiState.data?.config?.providers;
   const p = providers && Object.hasOwn(providers, providerId) ? providers[providerId] : null;
@@ -3644,6 +3498,86 @@ function clearActivePointerDragCleanup(fn) {
   if (activePointerDragCleanup === fn) activePointerDragCleanup = null;
 }
 
+function createDragGhost(sourceEl, pointerEv) {
+  const noopRect = { left: 0, right: 0, top: 0, bottom: 0, width: 1, height: 1, centerX: 0, centerY: 0 };
+  if (!sourceEl || typeof sourceEl.getBoundingClientRect !== 'function' || typeof sourceEl.cloneNode !== 'function') {
+    return { update: () => noopRect, getRect: () => noopRect, destroy: () => {} };
+  }
+  const rect = sourceEl.getBoundingClientRect();
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  const grabOffsetX = pointerEv.clientX - rect.left;
+  const grabOffsetY = pointerEv.clientY - rect.top;
+  const visualHeight = Math.min(height, 260);
+  const visualGrabY = Math.min(Math.max(0, grabOffsetY), Math.max(0, visualHeight - 20));
+  const ghostHost = rootEl.closest?.('.ms-root') || rootEl || document.body;
+
+  const clone = sourceEl.cloneNode(true);
+  clone.querySelectorAll?.('[popover]')?.forEach((n) => n.remove());
+  const stripAttrs = (el) => {
+    if (!el || typeof el.removeAttribute !== 'function') return;
+    el.removeAttribute('id');
+    if (el.attributes) {
+      for (const attr of [...el.attributes]) {
+        if (attr.name.startsWith('data-')) el.removeAttribute(attr.name);
+      }
+    }
+  };
+  stripAttrs(clone);
+  clone.querySelectorAll?.('*')?.forEach(stripAttrs);
+  clone.classList?.remove('is-dragging', 'drop-before', 'drop-after', 'drop-before-inline', 'drop-after-inline');
+  clone.classList?.add('ms-drag-ghost');
+  clone.setAttribute?.('aria-hidden', 'true');
+  clone.style.width = `${width}px`;
+  clone.style.height = `${visualHeight}px`;
+
+  ghostHost.appendChild(clone);
+  ghostHost.classList?.add('is-pointer-dragging');
+  const probe = clone.getBoundingClientRect();
+  const cbX = probe.left;
+  const cbY = probe.top;
+  const reduceMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const buildRect = (clientX, clientY) => {
+    const left = clientX - grabOffsetX;
+    const top = clientY - grabOffsetY;
+    return {
+      left,
+      right: left + width,
+      top,
+      bottom: top + height,
+      width,
+      height,
+      centerX: left + width / 2,
+      centerY: top + height / 2,
+    };
+  };
+
+  const update = (clientX, clientY) => {
+    const g = buildRect(clientX, clientY);
+    const visTop = clientY - visualGrabY;
+    clone.style.transform = reduceMotion
+      ? `translate3d(${(g.left - cbX).toFixed(1)}px, ${(visTop - cbY).toFixed(1)}px, 0)`
+      : `translate3d(${(g.left - cbX).toFixed(1)}px, ${(visTop - cbY).toFixed(1)}px, 0) scale(1.015)`;
+    return g;
+  };
+
+  update(pointerEv.clientX, pointerEv.clientY);
+
+  let destroyed = false;
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    clone.remove();
+    ghostHost.classList?.remove('is-pointer-dragging');
+  };
+
+  return { update, getRect: buildRect, destroy };
+}
+
 const showApplyUpdateToast = (job) => {
   const last = job?.state === 'failed' ? String(job.log || '').trim().split(/\r?\n/u).pop() : '';
   showToast(job?.state === 'failed' ? translateUpdaterLog(last) || tr('actionFailed') : tr('toastUpdateStarted'));
@@ -3705,6 +3639,7 @@ const tabCtx = {
   copyConversationId,
   copyTextToClipboard,
   countEligibleStageModelsUi,
+  createDragGhost,
   deferOrRenderForTabs,
   effortBadgeLabel,
   effortDisplayName,
@@ -3762,11 +3697,13 @@ const tabCtx = {
   panelRoot,
   patchRefreshButtons,
   populateAddSlotDatalist,
+  bindCustomVScrollbars,
   providerDisplayName,
   providerUsesClaudeFlagsUi,
   providerUsesSandboxUi,
   refreshStateAfterUpdate,
   render,
+  invalidateRenderCache,
   renderAfterMutation,
   renderEffortOptions,
   renderModelCombo,
@@ -4021,15 +3958,6 @@ function bindCustomVScrollbars(root) {
   }
 }
 
-function escapeAttrSelectorValue(val) {
-  return String(val ?? '')
-    .replace(/\\/gu, '\\\\')
-    .replace(/"/gu, '\\"')
-    .replace(/\r/gu, '\\d ')
-    .replace(/\n/gu, '\\a ')
-    .replace(/\f/gu, '\\c ');
-}
-
 function captureFocusSelector(root) {
   const el = document.activeElement;
   if (!el || !root || !root.contains(el)) return null;
@@ -4128,7 +4056,15 @@ function cleanupProviderQuotaLayoutObserver() {
   }
 }
 
-function render({ preserveView = false } = {}) {
+let lastRenderedTab = '';
+let lastRenderedLang = '';
+let lastRenderedHtml = '';
+
+function invalidateRenderCache() {
+  lastRenderedHtml = '';
+}
+
+function render({ preserveView = false, force = false } = {}) {
   if (disposed) return;
   syncStaticChrome();
   patchRefreshButtons();
@@ -4137,6 +4073,9 @@ function render({ preserveView = false } = {}) {
     cleanupProviderQuotaLayoutObserver();
     cleanupRunsTaskListOrientation();
     cleanupCustomVScrollbars();
+    lastRenderedTab = '';
+    lastRenderedLang = '';
+    lastRenderedHtml = '';
     if (!byId('btn-retry-connect')) {
       panelRoot.innerHTML = `<div class="loading-box">${esc(tr('loadingState'))}</div>`;
     }
@@ -4152,6 +4091,32 @@ function render({ preserveView = false } = {}) {
   ensureUpdatePolling();
   ensureActiveRunPolling();
   ensureColabAuthPolling();
+
+  let nextHtml = '';
+  if (uiState.tab === 'quotas') nextHtml = routingTab.renderQuotasTab();
+  else if (uiState.tab === 'routing') nextHtml = routingTab.renderRoutingTab();
+  else if (uiState.tab === 'providers') nextHtml = providersTab.renderProvidersTab();
+  else if (uiState.tab === 'keys') nextHtml = keysTab.renderKeysTab();
+  else if (uiState.tab === 'clis') nextHtml = clisTab.renderClisTab();
+  else if (uiState.tab === 'colab') nextHtml = colabTab.renderColabTab();
+  else if (uiState.tab === 'triggers') nextHtml = triggersTab.renderTriggersTab();
+  else if (uiState.tab === 'stats') nextHtml = statsTab.renderStatsTab();
+  else if (uiState.tab === 'backup') nextHtml = backupTab.renderBackupTab();
+  else if (uiState.tab === 'runs') nextHtml = runsTab.renderRunsTab();
+  else if (uiState.tab === 'language') nextHtml = languageTab.renderLanguageTab();
+
+  // Skip full innerHTML teardown & event rebind when a background preserveView render produces identical HTML.
+  if (
+    preserveView &&
+    !force &&
+    uiState.tab === lastRenderedTab &&
+    uiState.lang === lastRenderedLang &&
+    nextHtml === lastRenderedHtml
+  ) {
+    patchRefreshButtons();
+    ensureColabTelemetryTick();
+    return;
+  }
 
   let prevPanelScroll = 0;
   let prevWinScroll = 0;
@@ -4197,17 +4162,10 @@ function render({ preserveView = false } = {}) {
   cleanupProviderQuotaLayoutObserver();
   cleanupRunsTaskListOrientation();
   cleanupCustomVScrollbars();
-  if (uiState.tab === 'quotas') panelRoot.innerHTML = routingTab.renderQuotasTab();
-  else if (uiState.tab === 'routing') panelRoot.innerHTML = routingTab.renderRoutingTab();
-  else if (uiState.tab === 'providers') panelRoot.innerHTML = providersTab.renderProvidersTab();
-  else if (uiState.tab === 'keys') panelRoot.innerHTML = keysTab.renderKeysTab();
-  else if (uiState.tab === 'clis') panelRoot.innerHTML = clisTab.renderClisTab();
-  else if (uiState.tab === 'colab') panelRoot.innerHTML = colabTab.renderColabTab();
-  else if (uiState.tab === 'triggers') panelRoot.innerHTML = triggersTab.renderTriggersTab();
-  else if (uiState.tab === 'stats') panelRoot.innerHTML = statsTab.renderStatsTab();
-  else if (uiState.tab === 'backup') panelRoot.innerHTML = backupTab.renderBackupTab();
-  else if (uiState.tab === 'runs') panelRoot.innerHTML = runsTab.renderRunsTab();
-  else if (uiState.tab === 'language') panelRoot.innerHTML = languageTab.renderLanguageTab();
+  panelRoot.innerHTML = nextHtml;
+  lastRenderedTab = uiState.tab;
+  lastRenderedLang = uiState.lang;
+  lastRenderedHtml = nextHtml;
 
   if (preserveView) {
     const nextDetails = panelRoot.querySelectorAll('details');
@@ -4218,6 +4176,9 @@ function render({ preserveView = false } = {}) {
           if (saved && typeof saved === 'object') {
             if (saved.defaultOpen === '0' && el.dataset.defaultOpen === '1') {
               el.open = true;
+            } else if (saved.defaultOpen === '1' && el.dataset.defaultOpen === '0' && el.dataset.collapseOnSettle === '1') {
+              // A running job just settled successfully (e.g. CLI install/update finished): auto-collapse its log.
+              el.open = false;
             } else {
               el.open = Boolean(saved.open);
             }
@@ -4715,6 +4676,17 @@ function bindInfoTips() {
 function bindPanelEvents() {
   bindModelCombos();
   bindInfoTips();
+  panelRoot.querySelectorAll('details[data-remember-open="1"][data-details-id]').forEach((el) => {
+    el.addEventListener('toggle', () => {
+      const id = el.dataset.detailsId;
+      if (!id || FORBIDDEN_DETAILS_KEYS.has(id)) return;
+      if (!uiState.rememberedDetailsOpen || typeof uiState.rememberedDetailsOpen !== 'object') {
+        uiState.rememberedDetailsOpen = {};
+      }
+      uiState.rememberedDetailsOpen[id] = Boolean(el.open);
+      writeRememberedDetailsOpen(uiState.rememberedDetailsOpen);
+    });
+  });
   // Cross-tab shortcut links
   panelRoot.querySelectorAll('[data-goto-tab]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -5019,7 +4991,7 @@ topRefreshBtn?.addEventListener('click', async () => {
     }
     // Sync UI immediately after app_get_state so DOM never desyncs during slow quota refreshes
     if (!uiState.dragging && !uiState.editingSlot && uiState.inFlightMutations === 0 && !isEditingFormInput()) {
-      render({ preserveView: true });
+      render({ preserveView: true, force: true });
     } else {
       if (uiState.dragging) uiState.pendingRenderAfterDrag = true;
       else uiState.pendingRenderAfterEdit = true;
@@ -5291,7 +5263,7 @@ async function boot() {
         const prevClis = { ...(uiState.data?.clis || {}) };
         const prevAgyInstalled = Boolean(prevClis.agy?.installed);
         const prevColabInstalled = Boolean(prevClis.colab?.installed);
-        void callTool("app_cli_detect", { checkLatest: false })
+        void callTool("app_cli_detect", { checkLatest: false, includeHidden: false })
           .then((det) => {
             if (
               disposed ||

@@ -57,24 +57,27 @@ export function createI18n({
   afterTranslate = null,
   beforeEnglishRules = null,
 } = {}) {
-  const merged = {};
-  for (const l of SUPPORTED_LANGUAGES) {
-    const id = l.id;
-    merged[id] = Object.freeze({
-      ...(CORE_MESSAGES[id] || {}),
-      ...(overlayDicts && Object.hasOwn(overlayDicts, id) ? overlayDicts[id] : {}),
-    });
-  }
-  const MESSAGES = Object.freeze(merged);
+  // Lazily merge per-language dictionaries on first access so boot only builds the active locale.
+  const mergedCache = Object.create(null);
+  const getDict = (lang) => {
+    const id = VALID_LANGUAGE_SET.has(lang) ? lang : DEFAULT_FALLBACK_LANGUAGE;
+    if (!mergedCache[id]) {
+      mergedCache[id] = Object.freeze({
+        ...(CORE_MESSAGES[id] || {}),
+        ...(overlayDicts && Object.hasOwn(overlayDicts, id) ? overlayDicts[id] : {}),
+      });
+    }
+    return mergedCache[id];
+  };
 
   function t(lang, key, vars = null) {
-    const dict = Object.hasOwn(MESSAGES, lang) ? MESSAGES[lang] : MESSAGES[DEFAULT_FALLBACK_LANGUAGE];
+    const dict = getDict(lang);
     const raw = Object.hasOwn(dict, key)
       ? dict[key]
-      : Object.hasOwn(MESSAGES[DEFAULT_FALLBACK_LANGUAGE], key)
-        ? MESSAGES[DEFAULT_FALLBACK_LANGUAGE][key]
-        : Object.hasOwn(MESSAGES.zh, key)
-          ? MESSAGES.zh[key]
+      : Object.hasOwn(getDict(DEFAULT_FALLBACK_LANGUAGE), key)
+        ? getDict(DEFAULT_FALLBACK_LANGUAGE)[key]
+        : Object.hasOwn(getDict('zh'), key)
+          ? getDict('zh')[key]
           : key;
     let str = String(raw);
     if (vars && typeof vars === 'object') {
@@ -395,6 +398,16 @@ export function createI18n({
     }
     return text;
   }
+
+  const MESSAGES = {};
+  for (const l of SUPPORTED_LANGUAGES) {
+    const id = l.id;
+    Object.defineProperty(MESSAGES, id, {
+      enumerable: true,
+      get: () => getDict(id),
+    });
+  }
+  Object.freeze(MESSAGES);
 
   return {
     MESSAGES,

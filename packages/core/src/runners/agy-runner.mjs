@@ -1006,6 +1006,8 @@ export async function runAgyTask({
       agyErrorStatus: activeAgyError?.status || '',
       aborted: res.aborted,
       durationMs: res.durationMs,
+      ...(typeof res.spawnMs === 'number' ? { spawnMs: res.spawnMs } : {}),
+      ...(typeof res.ttfbMs === 'number' ? { ttfbMs: res.ttfbMs } : {}),
     };
   } finally {
     if (tempPromptDir) {

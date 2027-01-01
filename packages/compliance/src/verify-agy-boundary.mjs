@@ -41,7 +41,10 @@ export const FORBIDDEN_AGY_PATTERNS = Object.freeze([
   { id: 'direct-llm-adapter', pattern: /llm-adapter/u },
   // Direct main-chat token recording & AGY main-chat transcript/DB probing bans
   { id: 'direct-chat-stats-recorder', pattern: /\brecordChatTokenUsage\b|\bbuildChatTokenEvent\b/u },
+  { id: 'direct-chat-run-recorder', pattern: /\brecordChatRun\b|\bbuildChatRunRecord\b/u },
   { id: 'agy-ui-source-filter-enabled', pattern: /\bsupportsSourceFilter\s*:\s*(?:true|!0)\b/u },
+  { id: 'agy-ui-chat-traces-enabled', pattern: /\bsupportsChatTraces\s*:\s*(?:true|!0)\b/u },
+  { id: 'agy-ui-window-open', pattern: /\bwindow\.open\s*\(/u },
   { id: 'agy-transcript-scrape', pattern: /transcript(?:_full)?\.jsonl\b/u },
   { id: 'agy-brain-dir-scrape', pattern: /\.gemini[\\/]antigravity[\\/]brain\b/u },
   { id: 'agy-vscode-db-scrape', pattern: /\bstate\.vscdb\b|globalStorage[\\/]/u },
@@ -103,6 +106,65 @@ async function collectTextFiles(dir, out = [], violations = [], rootDir = dir) {
   return out;
 }
 
+function extractBalancedObject(src, openBraceIdx) {
+  if (openBraceIdx < 0 || src[openBraceIdx] !== '{') return '';
+  let depth = 0;
+  let quote = null;
+  for (let i = openBraceIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < src.length) {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return src.slice(openBraceIdx, i + 1);
+      }
+    }
+  }
+  return '';
+}
+
+function resolveToolMetaObject(serverSrc, slice) {
+  const metaMatch = /_meta\s*:\s*/u.exec(slice);
+  if (!metaMatch) return '';
+  const valStart = metaMatch.index + metaMatch[0].length;
+  if (slice[valStart] === '{') {
+    return extractBalancedObject(slice, valStart);
+  }
+  const identMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)/u.exec(slice.slice(valStart));
+  if (!identMatch) return '';
+  const ident = identMatch[1];
+  const escIdent = ident.replace(/\$/gu, '\\$');
+  const assignRe = new RegExp(`(?:const|let|var|,|;)\\s*${escIdent}\\s*=\\s*\\{`, 'gu');
+  let m;
+  while ((m = assignRe.exec(serverSrc)) !== null) {
+    const braceIdx = m.index + m[0].length - 1;
+    const obj = extractBalancedObject(serverSrc, braceIdx);
+    if (obj && /\bvisibility\b/u.test(obj)) return obj;
+  }
+  return '';
+}
+
+function isAppOnlyMetaObject(metaObjText) {
+  if (!metaObjText) return false;
+  const visMatch = /visibility\s*:\s*\[([^\]]*)\]/u.exec(metaObjText);
+  if (!visMatch) return false;
+  const arr = visMatch[1];
+  if (!/["']app["']/u.test(arr)) return false;
+  if (/["']model["']/u.test(arr)) return false;
+  return true;
+}
+
 export async function verifyAgyBoundary({
   distPluginDir = join(repoRoot, 'dist', 'plugin'),
 } = {}) {
@@ -129,21 +191,47 @@ export async function verifyAgyBoundary({
     }
   }
 
-  // Verify packaged AGY server enforces workflow-only token stats and app-only visibility
+  // Verify packaged AGY server enforces workflow-only token stats/diagnostics and app-only visibility for all app_* tools
   const serverPath = join(distPluginDir, 'server', 'index.mjs');
   if (existsSync(serverPath)) {
     const serverSrc = await readFile(serverPath, 'utf8');
-    if (!/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,850}source\s*:\s*["']workflow["']/u.test(serverSrc)) {
+    const regRe = /registerTool\(\s*["']([^"']+)["']/gu;
+    const registrations = [];
+    let regMatch;
+    while ((regMatch = regRe.exec(serverSrc)) !== null) {
+      registrations.push({ name: regMatch[1], index: regMatch.index });
+    }
+    const toolSlices = new Map();
+    for (let i = 0; i < registrations.length; i++) {
+      const start = registrations[i].index;
+      const end = i + 1 < registrations.length ? registrations[i + 1].index : serverSrc.length;
+      toolSlices.set(registrations[i].name, serverSrc.slice(start, end));
+    }
+    for (const required of ['app_get_token_stats', 'app_clear_token_stats', 'app_get_diagnostics', 'app_get_runs', 'app_get_logs']) {
+      if (!toolSlices.has(required)) {
+        violations.push(`server/index.mjs: missing expected app-only tool ${required}`);
+      }
+    }
+    for (const [toolName, slice] of toolSlices.entries()) {
+      if (toolName.startsWith('app_')) {
+        const metaObjText = resolveToolMetaObject(serverSrc, slice);
+        if (!isAppOnlyMetaObject(metaObjText)) {
+          violations.push(
+            `server/index.mjs: ${toolName} must declare app-only _meta visibility (["app"] without "model")`,
+          );
+        }
+      }
+    }
+    const statsSlice = toolSlices.get('app_get_token_stats') || '';
+    if (statsSlice && !/source\s*:\s*["']workflow["']/u.test(statsSlice)) {
       violations.push('server/index.mjs: app_get_token_stats must enforce source: "workflow" on AGY');
     }
-    if (/registerTool\(\s*["']app_get_token_stats["'][\s\S]{0,450}stage\s*:\s*[^)\n}]*["']chat["']/u.test(serverSrc)) {
+    if (statsSlice && /stage\s*:\s*[^)\n}]*["']chat["']/u.test(statsSlice)) {
       violations.push('server/index.mjs: app_get_token_stats must not expose stage "chat" on AGY');
     }
-    for (const toolName of ['app_get_token_stats', 'app_clear_token_stats']) {
-      const metaRe = new RegExp(`registerTool\\(\\s*["']${toolName}["'][\\s\\S]{0,600}_meta\\s*:`, 'u');
-      if (!metaRe.test(serverSrc)) {
-        violations.push(`server/index.mjs: ${toolName} must declare app-only _meta visibility`);
-      }
+    const diagSlice = toolSlices.get('app_get_diagnostics') || '';
+    if (diagSlice && !/source\s*:\s*["']workflow["']/u.test(diagSlice)) {
+      violations.push('server/index.mjs: app_get_diagnostics must enforce source: "workflow" on AGY');
     }
   }
 

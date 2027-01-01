@@ -638,5 +638,7 @@ export async function runClaudeTask({
     timeoutReason: res.timeoutReason || '',
     aborted: res.aborted,
     durationMs: res.durationMs,
+    ...(typeof res.spawnMs === 'number' ? { spawnMs: res.spawnMs } : {}),
+    ...(typeof res.ttfbMs === 'number' ? { ttfbMs: res.ttfbMs } : {}),
   };
 }

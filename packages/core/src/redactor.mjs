@@ -3531,3 +3531,68 @@ export function createDeltaRedactor(secretValues = [], { preExpanded = false } =
     },
   };
 }
+
+function stripTrailingPathPunct(seg) {
+  let out = seg;
+  while (out.length > 0) {
+    const last = out[out.length - 1];
+    if (last === ')' && (out.match(/\(/gu) || []).length >= (out.match(/\)/gu) || []).length) {
+      break;
+    }
+    if (/[.,;:!?)\]]/u.test(last)) {
+      out = out.slice(0, -1);
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+const PATH_STOP_WORD_LOOKAHEAD =
+  '(?!(?:ENOENT|EACCES|EPERM|EBUSY|EISDIR|ENOTDIR|ECONNRESET|ETIMEDOUT|EINVAL|calling|using|from|into|with|while|when|failed|error|not|does|is|was|permission|denied)\\b)';
+const URL_TOKEN_PREFIX = '\u0000MSURL';
+
+export function redactLocalPaths(text) {
+  const replaceWithTail = (match) => {
+    const clean = stripTrailingPathPunct(match);
+    const tail = match.slice(clean.length);
+    return `<local-path>${tail}`;
+  };
+  const savedUrls = [];
+  let out = String(text ?? '')
+    .replace(/file:\/\/(?:localhost)?\/(?:[A-Za-z]:[\\/]|[^\s"'<>|])+(?: [^\s"'<>|:]+)*/giu, replaceWithTail)
+    .replace(/(?:https?|wss?|ftp|socks5h?):\/\/[^\s"'<>|]+/giu, (url) => {
+      const idx = savedUrls.length;
+      savedUrls.push(url);
+      return `${URL_TOKEN_PREFIX}${idx}\u0000`;
+    });
+
+  out = out
+    .replace(/\\\\[^\s"'<>|/\\]+\\[^\s"'<>|]+/gu, replaceWithTail)
+    .replace(
+      new RegExp(
+        `(?<![A-Za-z0-9_])[A-Za-z]:(?:\\\\|\\/(?!\\/))(?:[^\\\\/\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\\\/\\s"'<>|:\\u0000]+)*[\\\\/])*[^\\\\/\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\\\/\\s"'<>|:\\u0000]+)*`,
+        'giu',
+      ),
+      replaceWithTail,
+    )
+    .replace(
+      new RegExp(
+        `(?<![A-Za-z0-9._~-])~[\\\\/](?:[^\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\s"'<>|:\\u0000]+)*)`,
+        'giu',
+      ),
+      replaceWithTail,
+    )
+    .replace(
+      new RegExp(
+        `(?<![A-Za-z0-9._~/-])\\/(?:Users|home|Volumes|private|var|tmp|opt|etc|mnt|srv|root|Library|Applications)\\/(?:[^\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\s"'<>|:\\u0000]+)*)`,
+        'giu',
+      ),
+      replaceWithTail,
+    );
+
+  if (savedUrls.length > 0) {
+    out = out.replace(/\u0000MSURL(\d+)\u0000/gu, (_, i) => savedUrls[Number(i)] ?? '');
+  }
+  return out;
+}

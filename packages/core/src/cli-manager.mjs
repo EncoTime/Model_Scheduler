@@ -22,6 +22,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from 'node:path';
 
 import { fetchWithRetry, isRetryableHttpStatus } from './net-retry.mjs';
+import { getPackyGroupCompliance, isUnifiedPackyProvider, resolvePackyGroupWireApi } from './packycode.mjs';
+import { getEffectiveBaseUrl } from './store-helpers.mjs';
 import { containsSecretFragment, redactSecrets } from './redactor.mjs';
 import {
   ensureEssentialPlatformEnv,
@@ -33,6 +35,7 @@ import {
 } from './runners/base.mjs';
 
 const DETECT_TTL_MS = 5 * 60_000;
+const DETECT_MISSING_TTL_MS = 30_000;
 const MAX_DETECT_RETRIES = 3;
 
 export const CLI_SPECS = Object.freeze({
@@ -2246,7 +2249,8 @@ export class CliManager {
     const gen = this.detectGen.get(cliId) || 0;
     const existing = this.cache.get(cliId);
     const now = Date.now();
-    const localFresh = existing && now - existing.detectedAtMs < DETECT_TTL_MS;
+    const effectiveLocalTtl = existing?.state?.installed ? DETECT_TTL_MS : DETECT_MISSING_TTL_MS;
+    const localFresh = existing && now - existing.detectedAtMs < effectiveLocalTtl;
     const latestFailedBackoffActive = Boolean(existing?.latestFailedAtMs && now - existing.latestFailedAtMs < 15_000);
     const latestFresh =
       !checkLatest ||
@@ -2406,9 +2410,83 @@ export class CliManager {
     }
   }
 
-  async detectAll({ forceRefresh = false, checkLatest = false } = {}) {
+  _getRequiredCliIds() {
+    const required = new Set();
+    const providers = this.store?.config?.providers;
+    const routing = this.store?.config?.routing;
+    if (providers && typeof providers === 'object') {
+      for (const p of Object.values(providers)) {
+        if (!p || typeof p !== 'object' || p.enabled === false) continue;
+        const cli = String(p.cli || '').trim().toLowerCase();
+        if (cli && Object.hasOwn(CLI_SPECS, cli)) required.add(cli);
+      }
+    }
+    if (routing && typeof routing === 'object' && providers && typeof providers === 'object') {
+      for (const stage of ['plan', 'implement', 'direct']) {
+        const slots = Array.isArray(routing[stage]) ? routing[stage] : [];
+        for (const slot of slots) {
+          if (!slot || typeof slot !== 'object' || slot.enabled === false) continue;
+          const prov = Object.hasOwn(providers, slot.providerId) ? providers[slot.providerId] : null;
+          if (!prov || prov.enabled === false) continue;
+          const runner = String(slot.runner || '').trim().toLowerCase();
+          if (runner && runner !== 'auto' && runner !== 'http' && Object.hasOwn(CLI_SPECS, runner)) {
+            required.add(runner);
+          }
+          const effectiveBaseUrl = getEffectiveBaseUrl(prov);
+          const effectiveGroup = String(slot.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
+          const compliance = getPackyGroupCompliance(prov, effectiveBaseUrl, {
+            tokenGroupOverride: effectiveGroup,
+          });
+          if (compliance.restricted && compliance.requiredCli && Object.hasOwn(CLI_SPECS, compliance.requiredCli)) {
+            required.add(compliance.requiredCli);
+          }
+          if (stage === 'implement' && (!runner || runner === 'auto') && String(prov.cli || 'auto').toLowerCase() === 'auto') {
+            const wire =
+              isUnifiedPackyProvider(prov, effectiveBaseUrl) && effectiveGroup
+                ? resolvePackyGroupWireApi(effectiveGroup)
+                : String(prov.wireApi || 'chat').trim().toLowerCase();
+            if (wire === 'anthropic') {
+              required.add('claude');
+              required.add('pi');
+            } else if (wire === 'responses') {
+              required.add('codex');
+              required.add('pi');
+            } else if (wire === 'gemini') {
+              required.add('pi');
+            } else {
+              required.add('dsh');
+              required.add('pi');
+              required.add('codex');
+            }
+          }
+        }
+      }
+    }
+    if (this.store?.config?.colabMonitor?.enabled) {
+      required.add('colab');
+    }
+    const builtinCli = String(this.store?.builtinProvider?.cli || '').trim().toLowerCase();
+    if (builtinCli && Object.hasOwn(CLI_SPECS, builtinCli)) {
+      required.add(builtinCli);
+    }
+    return required;
+  }
+
+  async detectAll({ forceRefresh = false, checkLatest = false, includeHidden = false } = {}) {
     const ids = Object.keys(CLI_SPECS);
-    const results = await Promise.all(ids.map((id) => this.detectOne(id, { forceRefresh, checkLatest })));
+    const rawHidden = this.store?.config?.routing?.hiddenClis;
+    const hiddenSet = new Set(Array.isArray(rawHidden) ? rawHidden.map((id) => String(id || '').trim().toLowerCase()) : []);
+    const skipHidden = !includeHidden && !forceRefresh && !checkLatest && hiddenSet.size > 0;
+    const requiredSet = skipHidden ? this._getRequiredCliIds() : null;
+    const cachedSnapshot = skipHidden ? this.getCachedStates() : null;
+    const results = await Promise.all(
+      ids.map((id) => {
+        if (skipHidden && hiddenSet.has(id) && !requiredSet.has(id)) {
+          return Promise.resolve(cachedSnapshot[id]);
+        }
+        return this.detectOne(id, { forceRefresh, checkLatest });
+      }),
+    );
     return Object.fromEntries(results.map((r) => [r.id, r]));
   }
 

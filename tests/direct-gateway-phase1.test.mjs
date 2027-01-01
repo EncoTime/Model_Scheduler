@@ -667,4 +667,247 @@ describe('Phase 1 direct-gateway & decoupled dual-switch suite', () => {
     assert.deepEqual(mixin.routing.filterSlotPackyGroups('direct', allGroups), ['gemini', 'deepseek-officially']);
     assert.deepEqual(mixin.routing.filterSlotPackyGroups('plan', allGroups), allGroups);
   });
+
+  it('DirectGatewayServer records stage: chat execution traces with failover attempts, redacted errors, and zero token-stats double-count', async () => {
+    const dataDir = await makeTempDir('ms-dg-trace-');
+    const service = new ModelSchedulerOpencodeService({ dataDir });
+    await service.init();
+
+    const badSecret = 'sk-trace-secret-should-not-leak-999';
+    const provBad = await service.store.addProvider({
+      name: 'Fail Relay',
+      baseUrl: 'https://fail.example.test/v1',
+      wireApi: 'chat',
+      kind: 'payg',
+      enabled: true,
+      defaultModel: 'm-bad',
+      selectedModels: ['m-bad'],
+    });
+    await service.store.addKey(provBad.id, { label: 'Bad Key', secret: badSecret });
+
+    const provGood = await service.store.addProvider({
+      name: 'Good Relay',
+      baseUrl: 'https://good.example.test/v1',
+      wireApi: 'chat',
+      kind: 'payg',
+      enabled: true,
+      defaultModel: 'm-good',
+      selectedModels: ['m-good'],
+    });
+    await service.store.addKey(provGood.id, { label: 'Good Key', secret: 'sk-good-key-888' });
+
+    await service.store.updateRouting({
+      directModelEnabled: true,
+      direct: [
+        { id: 'd1', providerId: provBad.id, model: 'm-bad', label: 'Fail', enabled: true, runner: 'auto', effort: '' },
+        { id: 'd2', providerId: provGood.id, model: 'm-good', label: 'Good', enabled: true, runner: 'auto', effort: '' },
+      ],
+    });
+
+    const fetchImpl = async (url) => {
+      if (String(url).includes('fail.example.test')) {
+        return new Response(JSON.stringify({ error: { message: `bad auth ${badSecret}` } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const sse = makeChatSseResponse('ok from good');
+      return new Response(sse.body, {
+        status: sse.status,
+        headers: { 'content-type': 'text/event-stream', 'x-request-id': 'req_gw_r1_ok' },
+      });
+    };
+
+    const gw = new DirectGatewayServer({ service, fetchImpl });
+    const started = await gw.start();
+    try {
+      const r1 = await httpRequest({
+        port: started.port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: { Authorization: `Bearer ${started.bearerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'auto',
+          stream: true,
+          messages: [{ role: 'user', content: 'sensitive-user-prompt-text' }],
+        }),
+      });
+      assert.equal(r1.status, 200, r1.text);
+
+      const r2 = await httpRequest({
+        port: started.port,
+        path: '/v1/responses',
+        method: 'POST',
+        headers: { Authorization: `Bearer ${started.bearerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'auto',
+          stream: false,
+          input: 'another-private-prompt',
+        }),
+      });
+      assert.equal(r2.status, 200, r2.text);
+
+      // Allow fire-and-forget recordChatRun / recordChatTokenUsage writes to flush
+      await new Promise((r) => setTimeout(r, 80));
+
+      const runs = service.store.getRuns().filter((r) => r.stage === 'chat');
+      assert.equal(runs.length, 2);
+      // getRuns() is newest-first: runs[1] is /v1/chat/completions (failed -> succeeded), runs[0] is /v1/responses (skipped -> succeeded)
+      const first = runs[1];
+      const second = runs[0];
+      assert.equal(first.status, 'succeeded');
+      assert.equal(first.winnerProviderId, provGood.id);
+      assert.equal(first.winnerModel, 'm-good');
+      assert.equal(first.usage.input_tokens, 10);
+      assert.equal(first.usage.output_tokens, 5);
+      assert.equal(first.attempts.length, 2);
+      assert.equal(first.attempts[0].outcome, 'failed');
+      assert.equal(first.attempts[0].keySlot, 1);
+      assert.equal(first.attempts[0].httpStatus, 401);
+      assert.equal(first.attempts[1].outcome, 'succeeded');
+      assert.equal(first.attempts[1].keySlot, 1);
+      assert.equal(first.attempts[1].requestId, 'req_gw_r1_ok');
+      assert.equal(first.attempts[1].httpStatus, 200);
+      assert.equal(first.outputChars, 'ok from good'.length);
+      assert.equal(second.status, 'succeeded');
+      assert.equal(second.attempts[0].outcome, 'skipped');
+      assert.equal(second.attempts[1].outcome, 'succeeded');
+      assert.equal(second.attempts[1].keySlot, 1);
+      assert.equal(second.attempts[1].httpStatus, 200);
+      assert.equal(second.attempts[1].finishReason, 'stop');
+      assert.equal(typeof second.attempts[1].ttfbMs, 'number');
+      assert.equal(second.attempts[1].wireApi, 'chat');
+      assert.equal(second.finishReason, 'stop');
+      assert.equal(typeof second.ttfbMs, 'number');
+      assert.equal(JSON.stringify(runs).includes(badSecret), false, 'secret must be redacted from chat traces');
+      assert.equal(JSON.stringify(runs).includes('sensitive-user-prompt-text'), false, 'raw prompt must never be stored');
+
+      // Token stats must count each turn once (no double-counting from runs.json)
+      const stats = await service.store.getTokenStats({ range: '1h', source: 'chat' });
+      assert.equal(stats.summary.eventCount, 2);
+      assert.equal(stats.summary.inputTokens, 20);
+      assert.equal(stats.summary.outputTokens, 10);
+    } finally {
+      await gw.stop();
+      await service.shutdown();
+    }
+  });
+
+  it('R1-P1-6 & R1-P1-7: streams valid "{}" for zero-arg tool calls and preserves metadata on 429 & mid-stream terminal errors', async () => {
+    const dataDir = await makeTempDir('ms-dg-r1-');
+    const service = new ModelSchedulerOpencodeService({ dataDir });
+    await service.init();
+
+    const prov = await service.store.addProvider({
+      name: 'Meta Relay',
+      baseUrl: 'https://meta.example.test/v1',
+      wireApi: 'anthropic',
+      kind: 'payg',
+      enabled: true,
+      defaultModel: 'claude-test',
+      selectedModels: ['claude-test'],
+    });
+    await service.store.addKey(prov.id, { label: 'K1', secret: 'sk-meta-key-11111111' });
+    await service.store.updateRouting({
+      directModelEnabled: true,
+      direct: [{ providerId: prov.id, model: 'claude-test', enabled: true, effort: 'high' }],
+    });
+
+    let step = 0;
+    const gw = new DirectGatewayServer({
+      service,
+      fetchImpl: async () => {
+        step++;
+        if (step === 1) {
+          // Anthropic zero-argument tool_use block (no input_json_delta)
+          const sse = [
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10}}}\n\n',
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_time","input":{}}}\n\n',
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}\n\n',
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+          ].join('');
+          return new Response(sse, {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream', 'x-request-id': 'req-zero-arg' },
+          });
+        }
+        if (step === 2) {
+          // Mid-stream SSE error after partial output (before 429 puts key on cooldown)
+          const midErrSse = [
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_2","usage":{"input_tokens":12}}}\n\n',
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}\n\n',
+            'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"mid-stream reset"}}\n\n',
+          ].join('');
+          return new Response(midErrSse, {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream', 'x-request-id': 'req-mid-999' },
+          });
+        }
+        // Pre-header HTTP 429 with x-request-id
+        return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'x-request-id': 'req-429-abc' },
+        });
+      },
+    });
+    const info = await gw.start();
+    try {
+      // 1. Zero-arg tool call streaming
+      const r1 = await fetch(`${info.v1BaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${info.bearerToken}` },
+        body: JSON.stringify({ model: 'auto', stream: true, messages: [{ role: 'user', content: 'time?' }] }),
+      });
+      const raw1 = await r1.text();
+      const argsStr = raw1
+        .split('\n')
+        .filter((l) => l.startsWith('data: {'))
+        .map((l) => JSON.parse(l.slice(6)))
+        .flatMap((c) => c.choices?.[0]?.delta?.tool_calls || [])
+        .map((tc) => tc.function?.arguments ?? '')
+        .join('');
+      assert.equal(argsStr, '{}');
+      assert.deepEqual(JSON.parse(argsStr), {});
+
+      // 2. Mid-stream SSE error metadata
+      const r2 = await fetch(`${info.v1BaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${info.bearerToken}` },
+        body: JSON.stringify({ model: 'auto', stream: true, messages: [{ role: 'user', content: 'stream' }] }),
+      });
+      await r2.text();
+
+      // 3. HTTP 429 error metadata
+      await fetch(`${info.v1BaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${info.bearerToken}` },
+        body: JSON.stringify({ model: 'auto', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      await new Promise((r) => setTimeout(r, 40));
+
+      const chatRuns = service.store.getRuns().filter((r) => r.stage === 'chat');
+      assert.equal(chatRuns.length, 3);
+      // newest-first: [0]=429, [1]=mid-stream error, [2]=zero-arg ok
+      const rateRun = chatRuns[0];
+      assert.equal(rateRun.attempts[0].httpStatus, 429);
+      assert.equal(rateRun.attempts[0].requestId, 'req-429-abc');
+      assert.equal(rateRun.attempts[0].wireApi, 'anthropic');
+      assert.equal(rateRun.attempts[0].effort, 'high');
+
+      const midRun = chatRuns[1];
+      assert.equal(typeof midRun.ttfbMs, 'number');
+      assert.equal(midRun.outputChars, 'partial'.length);
+      assert.equal(midRun.attempts[0].keySlot, 1);
+      assert.equal(midRun.attempts[0].wireApi, 'anthropic');
+      assert.equal(midRun.attempts[0].effort, 'high');
+      assert.equal(midRun.attempts[0].httpStatus, 200);
+      assert.equal(midRun.attempts[0].requestId, 'req-mid-999');
+      assert.equal(typeof midRun.attempts[0].ttfbMs, 'number');
+    } finally {
+      await gw.stop();
+      await service.shutdown();
+    }
+  });
 });

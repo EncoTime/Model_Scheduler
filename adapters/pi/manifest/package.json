@@ -1,6 +1,6 @@
 {
   "name": "pi-model-scheduler",
-  "version": "3.6.2",
+  "version": "3.7.0",
   "description": "Model Scheduler extension package for Pi Coding Agent — multi-model orchestration, quota-aware failover, scenario presets, custom triggers, and a 6-language 9-tab visual console.",
   "type": "module",
   "license": "Apache-2.0",

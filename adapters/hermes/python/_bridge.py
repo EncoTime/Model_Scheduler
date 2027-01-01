@@ -9,7 +9,7 @@ import subprocess
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 _NON_RETRYABLE_METHODS = frozenset(
@@ -107,6 +107,7 @@ class NodeBridgeClient:
         self._pending_by_gen: Dict[int, Dict[str, _PendingCall]] = {}
         self._stopping_gens: set[int] = set()
         self._activation_counts: Dict[str, int] = {}
+        self._dir_epochs: Dict[str, int] = {}
         self._gen = 0
 
     def _spawn_unlocked(self) -> Tuple[subprocess.Popen[bytes], int]:
@@ -207,9 +208,12 @@ class NodeBridgeClient:
         waiter: _PendingCall,
         *,
         allow_spawn: bool = True,
+        abort_if_locked: Optional[Callable[[], bool]] = None,
     ) -> Tuple[Optional[subprocess.Popen[bytes]], int]:
         old: Optional[subprocess.Popen[bytes]] = None
         with self._state_lock:
+            if abort_if_locked is not None and abort_if_locked():
+                return None, -1
             proc = self._proc
             gen = self._gen
             if proc is None or proc.poll() is not None:
@@ -268,6 +272,7 @@ class NodeBridgeClient:
         key = _canonical_data_dir_key(data_dir)
         with self._state_lock:
             self._activation_counts[key] = self._activation_counts.get(key, 0) + 1
+            self._dir_epochs[key] = self._dir_epochs.get(key, 0) + 1
 
     def release_activation(self, data_dir: str = "") -> None:
         key = _canonical_data_dir_key(data_dir)
@@ -279,13 +284,23 @@ class NodeBridgeClient:
             else:
                 self._activation_counts[key] = cur - 1
                 dir_reached_zero = False
+            epoch_snapshot = self._dir_epochs.get(key, 0)
             total_remaining = sum(self._activation_counts.values())
             has_proc = self._proc is not None and self._proc.poll() is None
         if total_remaining == 0:
-            self.shutdown()
+            self.shutdown(only_if_idle=True)
         elif dir_reached_zero and key and has_proc:
             try:
-                self.call("profile.dispose", {"dataDir": key}, timeout=3.0, allow_spawn=False)
+                self.call(
+                    "profile.dispose",
+                    {"dataDir": key},
+                    timeout=3.0,
+                    allow_spawn=False,
+                    abort_if_locked=lambda: (
+                        self._activation_counts.get(key, 0) > 0
+                        or self._dir_epochs.get(key, 0) != epoch_snapshot
+                    ),
+                )
             except NodeBridgeError:
                 pass
 
@@ -296,6 +311,7 @@ class NodeBridgeClient:
         *,
         timeout: float = 120.0,
         allow_spawn: bool = True,
+        abort_if_locked: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         req_params = params if isinstance(params, dict) else {}
         retryable = method not in _NON_RETRYABLE_METHODS
@@ -318,7 +334,14 @@ class NodeBridgeClient:
                 raise NodeBridgeError(f"Failed to serialize bridge request: {exc}") from exc
 
             waiter = _PendingCall()
-            proc, gen = self._ensure_proc_and_register(req_id, waiter, allow_spawn=allow_spawn)
+            proc, gen = self._ensure_proc_and_register(
+                req_id,
+                waiter,
+                allow_spawn=allow_spawn,
+                abort_if_locked=abort_if_locked,
+            )
+            if gen == -1:
+                return {}
             if proc is None:
                 raise NodeBridgeError("Node bridge is not running.")
 
@@ -363,8 +386,10 @@ class NodeBridgeClient:
 
         raise NodeBridgeError(last_error or "Node bridge call failed.")
 
-    def shutdown(self) -> None:
+    def shutdown(self, *, only_if_idle: bool = False) -> None:
         with self._state_lock:
+            if only_if_idle and sum(self._activation_counts.values()) > 0:
+                return
             proc = self._proc
             gen = self._gen
             self._proc = None

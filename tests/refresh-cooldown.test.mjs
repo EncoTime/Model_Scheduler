@@ -16,6 +16,7 @@ import {
   renderCooldownRingSvg,
   renderRefreshIconSvg,
 } from '#ui/refresh-cooldown.js';
+import { resolveCliDisplayOrder } from '#core/shared/quota-card-order.mjs';
 import { readUiAppSource, readUiStylesSource, readAgyLocaleDict } from './helpers/ui-source.mjs';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -2471,17 +2472,49 @@ test('renderClisTab disables install buttons and Homebrew switch while config is
   const makeRenderer = (locked) =>
     new Function(
       'uiState', 'tr', 'esc', 'isConfigLockedByActiveRun', 'renderRunningLockBanner', 'renderInfoTip', 'formatCliJobStateI18n',
-      'idAttrs', 'domId', 'platformProfile',
+      'idAttrs', 'domId', 'platformProfile', 'GRIP_ICON_SVG', 'resolveCliDisplayOrder',
       `${clisTabSrc}; return renderClisTab;`,
-    )(uiState, tr, esc, () => locked, () => '', () => '', () => 'idle', (n) => `id="${n}" data-id="${n}"`, (n) => n, { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] });
+    )(uiState, tr, esc, () => locked, () => '', () => '', () => 'idle', (n) => `id="${n}" data-id="${n}"`, (n) => n, { id: 'agy', builtinProviderId: 'agy', cliDisplayOrder: ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh'] }, '<svg/>', resolveCliDisplayOrder);
 
   const lockedHtml = makeRenderer(true)();
   assert.match(lockedHtml, /data-cli-install="codex"[^>]*disabled/u, 'install button must be disabled while a run locks the config');
   assert.match(lockedHtml, /id="chk-prefer-homebrew"[^>]*disabled/u, 'Homebrew switch must be disabled while a run locks the config');
 
+  assert.match(lockedHtml, /data-cli-hide="codex"[^>]*disabled/u, 'hide button must be disabled while a run locks the config');
+
   const unlockedHtml = makeRenderer(false)();
   assert.doesNotMatch(unlockedHtml, /data-cli-install="codex"[^>]*disabled/u);
   assert.doesNotMatch(unlockedHtml, /id="chk-prefer-homebrew"[^>]*disabled/u);
+  assert.match(unlockedHtml, /data-cli-hide="codex"/u);
+  // Single visible CLI => no drag handle, no hidden tray
+  assert.doesNotMatch(unlockedHtml, /data-cli-drag-idx=/u);
+  assert.doesNotMatch(unlockedHtml, /cli-hidden-tray/u);
+
+  // Saved order + hidden list: sortable visible cards, hidden CLIs collected in the tray popover
+  uiState.data.clis.agy = { id: 'agy', name: 'Antigravity CLI', installed: true, version: '1.0.0', canAutoInstall: true, installJob: { state: 'idle' } };
+  uiState.data.clis.pi = { id: 'pi', name: 'Pi CLI', installed: false, canAutoInstall: true, installJob: { state: 'idle' } };
+  uiState.data.config.routing = { cliOrder: ['pi', 'codex', 'agy'], hiddenClis: ['agy'] };
+  const sortedHtml = makeRenderer(false)();
+  const piPos = sortedHtml.indexOf('data-cli-card-id="pi"');
+  const codexPos = sortedHtml.indexOf('data-cli-card-id="codex"');
+  assert.ok(piPos >= 0 && codexPos > piPos, 'saved cliOrder must drive card order');
+  assert.doesNotMatch(sortedHtml, /data-cli-card-id="agy"/u, 'hidden CLI must not render as a card');
+  assert.match(sortedHtml, /data-cli-drag-idx="0"[^>]*data-cli-drag-id="pi"/u);
+  assert.match(sortedHtml, /class="info-tip cli-hidden-tray"/u);
+  assert.match(sortedHtml, /cliHiddenTrayBtn/u);
+  assert.match(sortedHtml, /data-cli-unhide="agy"/u);
+  uiState.data.config.routing = { hiddenClis: ['agy', 'codex', 'pi'] };
+  const allHiddenHtml = makeRenderer(false)();
+  assert.match(allHiddenHtml, /cliAllHiddenHint/u);
+  assert.match(allHiddenHtml, /data-cli-unhide-all="1"/u);
+
+  // Finished install logs auto-collapse after a running job settles successfully
+  assert.match(clisTabSrc, /data-collapse-on-settle="1"/u);
+  assert.match(appSrc, /saved\.defaultOpen === '1' && el\.dataset\.defaultOpen === '0' && el\.dataset\.collapseOnSettle === '1'/u);
+
+  // CLI order / hidden prefs persist through the config-locked routing save path
+  assert.match(appSrc, /callTool\('app_save_routing', \{ routing: routingPatch \}\)/u);
+  assert.match(appSrc, /cliOrder: applyVisibleCliOrder\(readFullCliOrder\(\), nextVisibleIds\)/u);
 
   // Mutations stay guarded: install + Homebrew switch run through runMutation with the config-lock option
   const installHandler = extractEventHandlerSource(appSrc, "panelRoot.querySelectorAll('[data-cli-install]')");
@@ -2901,4 +2934,16 @@ test('terminal command blocks (.cmd-code) support click and keyboard auto-copy a
       `${lang}.json missing non-empty clickToCopyCommand`,
     );
   }
+});
+
+test('scenario presets toolbar exposes Calibrate All, remembers drawer open state, and keeps drawer expanded after save', async () => {
+  const controllerSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'controller.js'), 'utf8');
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+
+  assert.match(controllerSrc, /model_scheduler_details_open_v1/u);
+  assert.match(controllerSrc, /details\[data-remember-open="1"\]\[data-details-id\]/u);
+  assert.match(routingSrc, /btn-scenario-calibrate-all/u);
+  assert.match(routingSrc, /data-details-id="stage-prompts" data-remember-open="1"/u);
+  assert.match(routingSrc, /toastScenarioCalibrated[\s\S]{0,80}preserveView:\s*true/u);
+  assert.match(routingSrc, /toastScenarioCalibratedAll[\s\S]{0,80}preserveView:\s*true/u);
 });

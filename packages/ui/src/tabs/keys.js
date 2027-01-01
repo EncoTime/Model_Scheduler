@@ -1,3 +1,5 @@
+import { computeVerticalDropIndex } from '#core/shared/drag-reorder.mjs';
+
 export function createKeysTab(ctx) {
   const {
     byId,
@@ -10,6 +12,7 @@ export function createKeysTab(ctx) {
     callTool,
     clearActivePointerDragCleanup,
     cliDisplayName,
+    createDragGhost,
     ensurePackyCatalogLoaded,
     esc,
     escapeAttrSelectorValue,
@@ -942,10 +945,8 @@ export function createKeysTab(ctx) {
       uiState.dragging = true;
       const sourceRow = rowEls[fromIdx];
       sourceRow?.classList.add('is-dragging');
-      const rowMids = rowEls.map((r) => {
-        const rect = r.getBoundingClientRect();
-        return rect.top + rect.height / 2;
-      });
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const ghost = createDragGhost(sourceRow, ev);
 
       let insertIdx = fromIdx;
       let cleaned = false;
@@ -957,18 +958,19 @@ export function createKeysTab(ctx) {
       const onMove = (moveEv) => {
         if (cleaned || moveEv.pointerId !== ev.pointerId) return;
         clearMarkers();
-        const y = moveEv.clientY;
-        let computed = rowEls.length - 1;
-        for (let i = 0; i < rowMids.length; i++) {
-          if (y < rowMids[i]) {
-            computed = i;
-            if (i !== fromIdx && i !== fromIdx + 1) rowEls[i].classList.add('drop-before');
-            insertIdx = i > fromIdx ? i - 1 : i;
-            return;
-          }
+        const ghostRect = ghost.update(moveEv.clientX, moveEv.clientY);
+        const res = computeVerticalDropIndex(rowRects, fromIdx, ghostRect.top, ghostRect.height);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && rowEls[res.indicatorIdx]) {
+          rowEls[res.indicatorIdx].classList.add(res.indicatorSide === 'after' ? 'drop-after' : 'drop-before');
         }
-        if (computed !== fromIdx) rowEls[computed].classList.add('drop-after');
-        insertIdx = computed;
+      };
+
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
       };
 
       const abortDrag = () => {
@@ -976,10 +978,12 @@ export function createKeysTab(ctx) {
         cleaned = true;
         uiState.dragging = false;
         clearMarkers();
+        ghost.destroy();
         sourceRow?.classList.remove('is-dragging');
         moveTarget.removeEventListener('pointermove', onMove);
         moveTarget.removeEventListener('pointerup', onUp);
         moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
         if (captured) handle.removeEventListener('lostpointercapture', onCancel);
         try {
           if (captured && handle.hasPointerCapture?.(ev.pointerId)) {
@@ -1056,6 +1060,7 @@ export function createKeysTab(ctx) {
       moveTarget.addEventListener('pointermove', onMove);
       moveTarget.addEventListener('pointerup', onUp);
       moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
       if (captured) handle.addEventListener('lostpointercapture', onCancel);
     });
 

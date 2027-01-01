@@ -351,7 +351,6 @@ case "$PLATFORM" in
     fi
     sync_with_backup "$STAGE_DIR" "$OPENCODE_TARGET_DIR"
     echo "Installed Model Scheduler for OpenCode -> ${OPENCODE_TARGET_DIR}"
-    local escaped_oc_dir
     escaped_oc_dir="$(printf '%s' "$OPENCODE_TARGET_DIR" | sed 's/\\/\\\\/g; s/"/\\"/g')"
     echo "Ensure your opencode.jsonc includes:"
     echo "  { \"plugins\": [\"${escaped_oc_dir}\"] }"

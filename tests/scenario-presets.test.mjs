@@ -11,6 +11,8 @@ import {
   SCENARIO_PRESETS_EXPORT_FORMAT,
   buildScenarioPresetsIndexBlock,
   buildScenarioStage1PromptBlock,
+  calibrateScenarioPreset,
+  calibrateScenarioPresetsList,
   evaluateScenarioPresetCompatibility,
   exportScenarioPresetsPayload,
   findScenarioPresetKeywordConflict,
@@ -164,6 +166,162 @@ test('evaluateScenarioPresetCompatibility detects missing models, mode downgrade
   assert.equal(warnCase.modeDowngrades.length, 2);
   assert.equal(warnCase.httpOnlyPlanWarning, true);
   assert.equal(warnCase.modelDrift, true);
+});
+
+test('calibrateScenarioPreset repairs missing models, downgrades, HTTP-only plan warning, and model drift', () => {
+  const rc = {
+    planMode: 'serial',
+    implementMode: 'serial',
+    planSlots: [{ providerId: 'openai', effectiveModel: 'new-model', isHttpOnly: true }],
+    implementSlots: [{ providerId: 'openai', effectiveModel: 'new-model', isHttpOnly: false }],
+  };
+  const dirty = makeDebugPreset({
+    routingOverride: {
+      planMode: 'ensemble',
+      implementMode: 'parallel',
+      preferredPlanModels: [{ providerId: 'missing', model: 'ghost-model' }],
+      preferredImplementModels: [{ providerId: 'gone', model: 'old-impl' }],
+    },
+    compatibility: { requiresPlanFileTools: true, authoredModels: ['old-model'] },
+  });
+
+  const res = calibrateScenarioPreset(dirty, rc);
+  assert.equal(res.changed, true);
+  assert.equal(res.compatBefore.status, 'warn');
+  assert.equal(res.compatAfter.status, 'ok');
+  assert.equal(res.preset.routingOverride.planMode, 'inherit');
+  assert.equal(res.preset.routingOverride.implementMode, 'inherit');
+  assert.deepEqual(res.preset.routingOverride.preferredPlanModels, []);
+  assert.deepEqual(res.preset.routingOverride.preferredImplementModels, []);
+  assert.equal(res.preset.compatibility.requiresPlanFileTools, false);
+  assert.deepEqual(res.preset.compatibility.authoredModels, ['new-model']);
+  assert.ok(res.changes.includes('preferredPlanModels'));
+  assert.ok(res.changes.includes('preferredImplementModels'));
+  assert.ok(res.changes.includes('planMode'));
+  assert.ok(res.changes.includes('implementMode'));
+  assert.ok(res.changes.includes('requiresPlanFileTools'));
+  assert.ok(res.changes.includes('authoredModels'));
+  assert.doesNotThrow(() => validateScenarioPresetsList([res.preset]));
+
+  // Re-running calibration is idempotent
+  const second = calibrateScenarioPreset(res.preset, rc);
+  assert.equal(second.changed, false);
+  assert.deepEqual(second.changes, []);
+  assert.equal(second.compatAfter.status, 'ok');
+
+  // Same model set in different casing stays idempotent (changed: false)
+  const recased = {
+    ...res.preset,
+    compatibility: { ...res.preset.compatibility, authoredModels: ['NEW-MODEL'] },
+  };
+  const third = calibrateScenarioPreset(recased, rc);
+  assert.equal(third.changed, false);
+  assert.deepEqual(third.changes, []);
+});
+
+test('calibrateScenarioPreset remaps moved/unique-provider models and drops ambiguous ones', () => {
+  const rc = {
+    planMode: 'ensemble',
+    implementMode: 'serial',
+    planSlots: [
+      { providerId: 'packy', effectiveModel: 'gpt-5', tokenGroup: 'codex', isHttpOnly: false },
+      { providerId: 'deepseek', effectiveModel: 'deepseek-reasoner', isHttpOnly: false },
+      { providerId: 'multi', effectiveModel: 'm-a', isHttpOnly: false },
+      { providerId: 'multi', effectiveModel: 'm-b', isHttpOnly: false },
+    ],
+    implementSlots: [{ providerId: 'packy', effectiveModel: 'gpt-5', tokenGroup: 'codex', isHttpOnly: false }],
+  };
+  const preset = makeDebugPreset({
+    routingOverride: {
+      planMode: 'ensemble',
+      implementMode: 'inherit',
+      preferredPlanModels: [
+        // Exact model moved from old-prov -> packy [codex]
+        { providerId: 'old-prov', model: 'gpt-5' },
+        // Same provider has unique active slot with upgraded model name
+        { providerId: 'deepseek', model: 'deepseek-r1-old' },
+        // Provider has multiple slots and model doesn't match any -> dropped rather than guessing
+        { providerId: 'multi', model: 'm-retired' },
+      ],
+      preferredImplementModels: [],
+    },
+    compatibility: { requiresPlanFileTools: false, authoredModels: [] },
+  });
+
+  const res = calibrateScenarioPreset(preset, rc);
+  assert.equal(res.changed, true);
+  assert.deepEqual(res.preset.routingOverride.preferredPlanModels, [
+    { providerId: 'packy', model: 'gpt-5', tokenGroup: 'codex' },
+    { providerId: 'deepseek', model: 'deepseek-reasoner' },
+  ]);
+  assert.equal(res.preset.routingOverride.planMode, 'ensemble');
+  assert.deepEqual(res.preset.compatibility.authoredModels, []);
+  assert.equal(res.compatAfter.status, 'ok');
+});
+
+test('calibrateScenarioPreset leaves compatible universal presets untouched and handles >16 active models', () => {
+  const smallRc = {
+    planMode: 'serial',
+    implementMode: 'serial',
+    planSlots: [{ providerId: 'agy', effectiveModel: 'gemini-4-neon-high', isHttpOnly: false }],
+    implementSlots: [{ providerId: 'agy', effectiveModel: 'gemini-4-neon-high', isHttpOnly: false }],
+  };
+  const universal = makeDebugPreset({
+    routingOverride: { planMode: 'inherit', implementMode: 'inherit', preferredPlanModels: [], preferredImplementModels: [] },
+    compatibility: { requiresPlanFileTools: false, authoredModels: [] },
+  });
+  const noop = calibrateScenarioPreset(universal, smallRc);
+  assert.equal(noop.changed, false);
+  assert.deepEqual(noop.preset.compatibility.authoredModels, []);
+  assert.equal(noop.compatAfter.status, 'ok');
+
+  const manySlots = Array.from({ length: 18 }, (_, i) => ({
+    providerId: `p${i}`,
+    effectiveModel: `model-${i}`,
+    isHttpOnly: false,
+  }));
+  const drifted = makeDebugPreset({
+    routingOverride: { planMode: 'inherit', implementMode: 'inherit', preferredPlanModels: [], preferredImplementModels: [] },
+    compatibility: { requiresPlanFileTools: false, authoredModels: ['legacy-model'] },
+  });
+  const cleared = calibrateScenarioPreset(drifted, { planSlots: manySlots, implementSlots: [] });
+  assert.equal(cleared.changed, true);
+  assert.deepEqual(cleared.preset.compatibility.authoredModels, []);
+  assert.equal(cleared.compatAfter.status, 'ok');
+});
+
+test('calibrateScenarioPresetsList batch-calibrates mixed presets and stays idempotent', () => {
+  const rc = {
+    planMode: 'serial',
+    implementMode: 'serial',
+    planSlots: [{ providerId: 'openai', effectiveModel: 'new-model', isHttpOnly: true }],
+    implementSlots: [{ providerId: 'openai', effectiveModel: 'new-model', isHttpOnly: false }],
+  };
+  const okPreset = makeDebugPreset({
+    id: 'ok-one',
+    name: 'Already OK',
+    keywords: ['ok-kw'],
+    routingOverride: { planMode: 'inherit', implementMode: 'inherit', preferredPlanModels: [], preferredImplementModels: [] },
+    compatibility: { requiresPlanFileTools: false, authoredModels: [] },
+  });
+  const warnPreset = makeDebugPreset({
+    id: 'warn-one',
+    name: 'Needs Fix',
+    keywords: ['warn-kw'],
+    routingOverride: { planMode: 'ensemble', implementMode: 'inherit', preferredPlanModels: [{ providerId: 'gone', model: 'x' }], preferredImplementModels: [] },
+    compatibility: { requiresPlanFileTools: true, authoredModels: ['old-model'] },
+  });
+
+  const batch = calibrateScenarioPresetsList([okPreset, warnPreset], rc);
+  assert.equal(batch.changed, true);
+  assert.equal(batch.calibratedCount, 1);
+  assert.deepEqual(batch.calibratedIds, ['warn-one']);
+  assert.doesNotThrow(() => validateScenarioPresetsList(batch.presets));
+
+  const second = calibrateScenarioPresetsList(batch.presets, rc);
+  assert.equal(second.changed, false);
+  assert.equal(second.calibratedCount, 0);
+  assert.deepEqual(second.calibratedIds, []);
 });
 
 test('resolveStagePromptForRun overrides default without stacking and falls back when missing/disabled', () => {
@@ -661,4 +819,55 @@ test('READMEs, GUIDE docs, and standalone TEMPLATES docs contain valid presets, 
       assert.ok(idxMatch[1].includes(`id="${p.id}"`), `${rel}: starter preset "${p.id}" missing from Codex hook index`);
     }
   }
+});
+
+test('R1-P1-4: calibrateScenarioPreset preserves authoredModels when active slots use CLI default models', () => {
+  const preset = {
+    id: 'debug-fix',
+    name: 'Debug Fix',
+    enabled: true,
+    keywords: ['debug'],
+    whenToUse: 'Debug issues',
+    routingOverride: {
+      planMode: 'inherit',
+      implementMode: 'inherit',
+      preferredPlanModels: [],
+      preferredImplementModels: [],
+      mismatchPolicy: 'fallback_to_global',
+    },
+    stagePrompts: {
+      overall: { enabled: false, text: '' },
+      plan: { enabled: false, text: '' },
+      implement: { enabled: false, text: '' },
+    },
+    compatibility: { requiresPlanFileTools: false, authoredModels: ['gemini-2.5-pro'] },
+  };
+  const rc = {
+    planMode: 'serial',
+    implementMode: 'serial',
+    planSlots: [{ providerId: 'agy', effectiveModel: '', isHttpOnly: false }],
+    implementSlots: [{ providerId: 'codex', effectiveModel: '', isHttpOnly: false }],
+  };
+  const compatBefore = evaluateScenarioPresetCompatibility(preset, rc);
+  assert.equal(compatBefore.status, 'ok');
+  assert.equal(compatBefore.modelDrift, false);
+  const res = calibrateScenarioPreset(preset, rc);
+  assert.equal(res.changed, false);
+  assert.deepEqual(res.preset.compatibility.authoredModels, ['gemini-2.5-pro']);
+});
+
+test('R1-P1-10 & R1-P1-11: routing.js re-renders after deleting edited preset and saving/toggling stage prompts', async () => {
+  const routingSrc = await readFile(join(rootDir, 'packages', 'ui', 'src', 'tabs', 'routing.js'), 'utf8');
+  assert.match(
+    routingSrc,
+    /if\s*\(ok\s*&&\s*uiState\.scenarioPresetEditingId\s*===\s*id\)\s*\{\s*uiState\.scenarioPresetEditingId\s*=\s*null;\s*uiState\.scenarioPresetDraft\s*=\s*null;\s*render\(\{\s*preserveView:\s*true\s*\}\);/u,
+  );
+  assert.match(
+    routingSrc,
+    /if\s*\(ok\)\s*\{\s*uiState\.stagePromptsDraft\s*=\s*null;\s*render\(\{\s*preserveView:\s*true\s*\}\);\s*if\s*\(nextEnabled\s*&&\s*wasEmpty\)/u,
+  );
+  assert.match(
+    routingSrc,
+    /byId\('btn-save-stage-prompts'\)\?\.addEventListener\('click'[\s\S]*?uiState\.stagePromptsDraft\s*=\s*null;\s*render\(\{\s*preserveView:\s*true\s*\}\);/u,
+  );
 });

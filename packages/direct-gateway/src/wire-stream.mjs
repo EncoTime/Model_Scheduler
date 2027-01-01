@@ -11,6 +11,7 @@
 
 import { normalizeBaseUrl } from '#core/catalog.mjs';
 import { safeShortMessage } from '#core/redactor.mjs';
+import { sanitizeRequestId } from '#core/shared/trace-metrics.mjs';
 import {
   applyThinkingParams,
   buildOpencodeSessionHeaders,
@@ -31,8 +32,8 @@ const MAX_STREAM_WALL_TIMEOUT_MS = 20 * 60 * 1000;
  * Build DSH attribution headers matching `@deepseek-ai/dsh-llm/attribution`.
  * Preserves `DSH_USER_AGENT_SUFFIX` when valid.
  */
-export function getDefaultGatewayHeaders({ version = '3.6.2' } = {}) {
-  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.6.2').trim()}` };
+export function getDefaultGatewayHeaders({ version = '3.7.0' } = {}) {
+  return { 'user-agent': `model-scheduler-gateway/${String(version || '3.7.0').trim()}` };
 }
 
 export function getDshAttributionHeaders({ version = '0.4.0-rc.1', env = process.env } = {}) {
@@ -1404,6 +1405,7 @@ export async function* streamWireProvider({
   signal,
   fetchImpl = fetch,
   attributionHeaders = getDshAttributionHeaders(),
+  onResponseMeta = null,
   secrets = [],
   idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
   maxWallTimeoutMs = MAX_STREAM_WALL_TIMEOUT_MS,
@@ -1470,6 +1472,32 @@ export async function* streamWireProvider({
   let res = await postRequest(req.body);
   let bodyText = '';
 
+  const emitResponseMeta = (response) => {
+    const cb =
+      typeof onResponseMeta === 'function'
+        ? onResponseMeta
+        : typeof options?.onResponseMeta === 'function'
+          ? options.onResponseMeta
+          : null;
+    if (!cb || !response) return;
+    try {
+      const rawReqId =
+        response.headers?.get?.('x-request-id') ||
+        response.headers?.get?.('openai-request-id') ||
+        response.headers?.get?.('anthropic-request-id') ||
+        response.headers?.get?.('request-id') ||
+        '';
+      cb({
+        httpStatus: Number(response.status) || 0,
+        requestId: sanitizeRequestId(rawReqId),
+        wireApi,
+      });
+    } catch {
+      // telemetry callback must never interrupt streaming
+    }
+  };
+  emitResponseMeta(res);
+
   if (!res.ok) {
     try {
       bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);
@@ -1483,6 +1511,7 @@ export async function* streamWireProvider({
     ) {
       const strippedBody = stripThinkingParams(req.body, { originalMaxTokens: req.originalMaxTokens });
       res = await postRequest(strippedBody);
+      emitResponseMeta(res);
       if (!res.ok) {
         try {
           bodyText = await readBoundedText(res, MAX_ERROR_BODY_BYTES, combinedSignal);

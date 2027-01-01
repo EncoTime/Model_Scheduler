@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readlinkSync } from 'node:fs';
 import { appendFile, lstat, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
-import { containsSecretFragment, expandSecretVariants, redactWithVariants } from './redactor.mjs';
+import { containsSecretFragment, expandSecretVariants, redactLocalPaths, redactWithVariants } from './redactor.mjs';
 import { realpathNativeSync, stripWinExtendedPrefix } from './runners/base.mjs';
 
 export const VALID_LOG_LEVELS = new Set(['info', 'warn', 'error']);
@@ -698,6 +698,53 @@ export class PluginLogger {
     }
 
     return { ...baseStats(), entries };
+  }
+
+  async summarizeRecentIssues({ limit = 300, maxGroups = 15, secrets = [] } = {}) {
+    const safeSecrets = Array.isArray(secrets) ? secrets : [];
+    const variants = expandSecretVariants(safeSecrets);
+    const { entries } = await this.readRecent({ level: 'all', limit });
+    const map = new Map();
+    let totalWarnings = 0;
+    let totalErrors = 0;
+    const cleanText = (val, maxLen) =>
+      redactLocalPaths(redactWithVariants(String(val ?? '').replace(/[\r\n]+/gu, ' ').trim(), variants)).slice(0, maxLen);
+    for (const e of entries) {
+      if (!e || (e.level !== 'warn' && e.level !== 'error')) continue;
+      if (e.level === 'warn') totalWarnings++;
+      else totalErrors++;
+      const providerId = cleanText(e.meta?.providerId || '', 64);
+      const event = cleanText(e.event || 'unknown', 80) || 'unknown';
+      const category = cleanText(e.category || 'plugin', 32) || 'plugin';
+      const key = `${e.level}|${category}|${event}|${providerId}`;
+      const sampleMsg = cleanText(e.msg || '', 140);
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, {
+          level: e.level,
+          category,
+          event,
+          ...(providerId ? { providerId } : {}),
+          count: 1,
+          latestTs: e.ts || '',
+          sampleMsg,
+        });
+      } else {
+        prev.count++;
+        if (String(e.ts || '') > prev.latestTs) {
+          prev.latestTs = e.ts || '';
+          if (sampleMsg) prev.sampleMsg = sampleMsg;
+        }
+      }
+    }
+    const groups = [...map.values()]
+      .sort((a, b) => b.count - a.count || String(b.latestTs).localeCompare(String(a.latestTs)))
+      .slice(0, Math.max(1, Math.min(50, Number(maxGroups) || 15)));
+    return {
+      totalWarnings,
+      totalErrors,
+      groups,
+    };
   }
 
   async clearLogs() {

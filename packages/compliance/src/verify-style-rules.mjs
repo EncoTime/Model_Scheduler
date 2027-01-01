@@ -11,6 +11,79 @@ import { isSameEntryPath } from '#core/runners/base.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
+function extractCssRuleBlocks(stripped) {
+  const blocks = [];
+  const stack = [];
+  let buf = '';
+  let quote = null;
+  let parenDepth = 0;
+
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (quote) {
+      buf += ch;
+      if (ch === '\\' && i + 1 < stripped.length) {
+        buf += stripped[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth++;
+      buf += ch;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth > 0) parenDepth--;
+      buf += ch;
+      continue;
+    }
+    if (ch === '{') {
+      let splitAt = -1;
+      if (stack.length > 0) {
+        let localQuote = null;
+        let localParen = 0;
+        for (let j = 0; j < buf.length; j++) {
+          const c = buf[j];
+          if (localQuote) {
+            if (c === '\\' && j + 1 < buf.length) j++;
+            else if (c === localQuote) localQuote = null;
+            continue;
+          }
+          if (c === '"' || c === "'") localQuote = c;
+          else if (c === '(') localParen++;
+          else if (c === ')' && localParen > 0) localParen--;
+          else if (c === ';' && localParen === 0) splitAt = j;
+        }
+      }
+      if (splitAt >= 0) {
+        stack[stack.length - 1].ownDecls += buf.slice(0, splitAt + 1);
+        buf = buf.slice(splitAt + 1);
+      }
+      stack.push({ sel: buf.trim(), ownDecls: '' });
+      buf = '';
+      continue;
+    }
+    if (ch === '}') {
+      if (stack.length > 0) {
+        const top = stack.pop();
+        top.ownDecls += buf;
+        blocks.push({ sel: top.sel, body: top.ownDecls });
+      }
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+  return blocks;
+}
+
 export async function verifyStyleRules({
   cssPath = join(repoRoot, 'packages', 'ui', 'src', 'styles', 'base.css'),
   clientDir = join(repoRoot, 'packages', 'ui', 'src'),
@@ -28,12 +101,9 @@ export async function verifyStyleRules({
     const stripped = css.replace(/\/\*[\s\S]*?\*\//gu, '');
 
     // 1. Disallow color literals inside declaration bodies (hex, rgb/rgba/hsl/hsla, white/black)
-    const blocks = stripped.split('}');
-    for (const rawBlock of blocks) {
-      if (!rawBlock.includes('{')) continue;
-      const parts = rawBlock.split('{');
-      const sel = (parts[parts.length - 2] || '').trim();
-      const body = parts[parts.length - 1] || '';
+    const blocks = extractCssRuleBlocks(stripped);
+    for (const { sel, body } of blocks) {
+      if (!body.trim()) continue;
 
       if (!allowColorLiterals) {
         if (/(?:[:(,\s])#[0-9a-fA-F]{3,8}\b/u.test(body)) {

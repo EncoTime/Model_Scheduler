@@ -19,6 +19,7 @@ import { z } from 'zod';
 
 import { AgyQuotaCache, evaluateAgyQuotaGate } from '#core/agy-quota.mjs';
 import { resolveSafeHomedir } from '#core/runners/base.mjs';
+import { buildColabTraceRecord, buildPolicyTraceRecord } from '#core/shared/trace-metrics.mjs';
 import { DEFAULT_BALANCE_TTL_SEC, ProviderBalanceCache, queryPackyTokenUsage } from '#core/balance.mjs';
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from '#core/catalog.mjs';
 import { CLI_SPECS, CliManager, validateConfiguredCliPath } from '#core/cli-manager.mjs';
@@ -110,7 +111,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.6.2';
+export const PLUGIN_VERSION = '3.7.0';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -361,9 +362,36 @@ export async function createSchedulerServer({
   const opencodeEffortsCache = new OpencodeModelEffortsCache();
   const effectivePluginRoot = pluginRoot || resolvePluginRoot();
   const router = new ModelRouter({ store, cliManager, agyQuotaCache, opencodeEffortsCache, logger, pluginVersion: PLUGIN_VERSION });
-  const guardConfigWritable = () => {
+  const policyTraceCooldowns = new Map();
+  const guardConfigWritable = (endpoint = '') => {
     const activeRuns = router.getActiveRunsSummary();
     if (activeRuns.length > 0) {
+      const key = String(endpoint || 'config');
+      const now = Date.now();
+      const lastTs = policyTraceCooldowns.get(key) || 0;
+      if (now - lastTs > 10_000 && typeof store?.appendRun === 'function') {
+        policyTraceCooldowns.set(key, now);
+        const nowIso = new Date(now).toISOString();
+        void Promise.resolve(
+          store.appendRun(
+            {
+              id: `policy-${randomBytes(4).toString('hex')}`,
+              stage: 'policy',
+              mode: 'serial',
+              status: 'aborted',
+              startedAt: nowIso,
+              completedAt: nowIso,
+              hostSurface: 'app',
+              pluginVersion: PLUGIN_VERSION,
+              policyReason: 'config_locked',
+              durationMs: 0,
+              attempts: [],
+              error: endpoint ? `Blocked ${endpoint} while run active.` : 'Blocked config mutation while run active.',
+            },
+            { skipTokenStats: true },
+          ),
+        ).catch(() => {});
+      }
       return errResult(CONFIG_LOCKED_WHILE_RUNNING_MSG, {
         code: 'CONFIG_LOCKED_WHILE_RUNNING',
         activeRunCount: activeRuns.length,
@@ -491,6 +519,7 @@ export async function createSchedulerServer({
       String(cur.dir || '') !== String(next.dir || '')
     ) {
       logger.configure(next);
+      cachedLogIssues = { version: -1, dir: '', atMs: 0, data: null };
     }
   };
   const reloadAndSync = async () => {
@@ -516,6 +545,33 @@ export async function createSchedulerServer({
       cachedLoggingMeta = { version: afterVersion, atMs: Date.now(), stats };
     }
     return stats;
+  };
+  const LOG_ISSUES_TTL_MS = 10_000;
+  let cachedLogIssues = { version: -1, dir: '', atMs: 0, data: null };
+  const getLogIssuesCached = async ({ force = false } = {}) => {
+    const now = Date.now();
+    const version = typeof logger.getStatsVersion === 'function' ? logger.getStatsVersion() : -1;
+    const dir = String(logger.getEffectiveDir?.() || logger.config?.dir || '');
+    if (
+      !force &&
+      cachedLogIssues.data &&
+      cachedLogIssues.version === version &&
+      cachedLogIssues.dir === dir &&
+      now - cachedLogIssues.atMs < LOG_ISSUES_TTL_MS
+    ) {
+      return cachedLogIssues.data;
+    }
+    const data =
+      typeof logger.summarizeRecentIssues === 'function'
+        ? await logger
+            .summarizeRecentIssues({ limit: 300, maxGroups: 15, secrets: store.getAllSecretValues() })
+            .catch(() => null)
+        : null;
+    const afterVersion = typeof logger.getStatsVersion === 'function' ? logger.getStatsVersion() : -1;
+    if (afterVersion === version) {
+      cachedLogIssues = { version: afterVersion, dir, atMs: Date.now(), data };
+    }
+    return data;
   };
   const safeRecordKeyOutcome = (providerId, keyId, outcome) =>
     store.recordKeyOutcome(providerId, keyId, outcome).catch((err) => {
@@ -589,7 +645,12 @@ export async function createSchedulerServer({
       colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
       providerQuotas: providerBalanceCache.getAll(),
       updaterStatus: updater.getState(),
-      ...(includeLoggingMeta === false ? {} : { loggingMeta: await getLoggingMetaCached() }),
+      ...(includeLoggingMeta === false
+        ? {}
+        : {
+            loggingMeta: await getLoggingMetaCached(),
+            logIssues: await getLogIssuesCached(),
+          }),
       activeRun: router.getActiveRunSummary(),
       activeRuns: router.getActiveRunsSummary(),
       runs: store.getRuns(),
@@ -1150,6 +1211,20 @@ export async function createSchedulerServer({
           ].join('\n');
         } else {
           activeScenarioPreset = { id: requestedPresetId, notFound: true };
+          void store
+            .appendRun(
+              buildPolicyTraceRecord({
+                reason: 'preset_not_found',
+                stage: 'summary',
+                status: 'aborted',
+                presetId: requestedPresetId,
+                detail: 'Scenario preset not found or disabled; using default routing.',
+                pluginVersion: PLUGIN_VERSION,
+                hostSurface: store.hostSurface || 'app',
+              }),
+              { skipTokenStats: true },
+            )
+            .catch(() => {});
           scenarioBlock = `[Scenario Preset "${requestedPresetId}" not found or disabled; using default routing and stage prompts.]`;
           stage1Block = buildStage1PromptBlock(cfg, {
             scope,
@@ -1316,6 +1391,8 @@ export async function createSchedulerServer({
         conversationId: resolveEffectiveConversationId(conversationId, extra),
         sessionTitle: sessionTitle || '',
         presetId: cleanPresetId,
+        stagePromptChars: resolvedPrompt.text ? resolvedPrompt.text.length : 0,
+        contextSummaryChars: trimmedContext.length,
       });
       if (!started.ok) {
         return errResult(`Stage 2 Detail Planning failed (${started.status}): ${started.error}`, compactRunMeta(started));
@@ -1445,6 +1522,7 @@ export async function createSchedulerServer({
         sessionTitle: sessionTitle || '',
         targetFiles: targetFiles || [],
         presetId: cleanPresetId,
+        stagePromptChars: resolvedPrompt.text ? resolvedPrompt.text.length : 0,
       });
       if (!started.ok) {
         return errResult(`Stage 3 Implementation failed (${started.status}): ${started.error}`, compactRunMeta(started));
@@ -2099,6 +2177,8 @@ export async function createSchedulerServer({
       const controller = new AbortController();
       activeColabCreateController = controller;
       activeColabCreateProgress = { phase: 'attempting', accelerator, highMem: Boolean(highMem), attempt: 1, totalRequests: 0 };
+      const colabCreateStartedMs = Date.now();
+      const colabCreateStartedIso = new Date(colabCreateStartedMs).toISOString();
       try {
         await reloadAndSync();
         const authMode = getColabAuthMode();
@@ -2117,6 +2197,30 @@ export async function createSchedulerServer({
           },
           secrets,
         });
+        const colabReqAcc = accelerator || 'CPU';
+        const colabEffAcc = res?.selectedAccelerator || colabReqAcc;
+        void store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'create_runtime',
+              status: res?.ok ? 'succeeded' : controller.signal.aborted ? 'aborted' : 'failed',
+              startedAt: colabCreateStartedIso,
+              durationMs: Math.max(0, Date.now() - colabCreateStartedMs),
+              requestedAccelerator: colabReqAcc,
+              effectiveAccelerator: colabEffAcc,
+              stepDownApplied: Boolean(
+                res?.fellBack ||
+                  (res?.selectedAccelerator &&
+                    colabReqAcc &&
+                    String(res.selectedAccelerator).toUpperCase() !== String(colabReqAcc).toUpperCase()),
+              ),
+              error: res?.ok ? '' : safeShortMessage(res?.error || '', secrets, 160),
+              pluginVersion: PLUGIN_VERSION,
+              hostSurface: store.hostSurface || 'app',
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         if (!res.ok) {
           return errResult(res.error || 'Failed to create Colab runtime.', {
             errorCode: res.errorCode,
@@ -2336,6 +2440,8 @@ export async function createSchedulerServer({
       }
       const controller = new AbortController();
       activeColabExecController = controller;
+      const colabExecStartedMs = Date.now();
+      const colabExecStartedIso = new Date(colabExecStartedMs).toISOString();
       try {
         await reloadAndSync();
         const res = await execColabCode(cliManager, {
@@ -2346,8 +2452,36 @@ export async function createSchedulerServer({
           signal: controller.signal,
           secrets: store.getAllSecretValues(),
         });
+        void store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'exec',
+              status: res?.ok ? 'succeeded' : controller.signal.aborted ? 'aborted' : 'failed',
+              startedAt: colabExecStartedIso,
+              durationMs: Math.max(0, Date.now() - colabExecStartedMs),
+              error: res?.ok ? '' : safeShortMessage(res?.error || '', store.getAllSecretValues(), 160),
+              pluginVersion: PLUGIN_VERSION,
+              hostSurface: 'app',
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         return okResult(res.ok ? 'Execution complete' : res.error || 'Execution failed', res);
       } catch (err) {
+        void store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'exec',
+              status: controller.signal.aborted ? 'aborted' : 'failed',
+              startedAt: colabExecStartedIso,
+              durationMs: Math.max(0, Date.now() - colabExecStartedMs),
+              error: safeShortMessage(err?.message || String(err), store.getAllSecretValues(), 160),
+              pluginVersion: PLUGIN_VERSION,
+              hostSurface: 'app',
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         return errResult(safeShortMessage(err?.message || String(err), store.getAllSecretValues()));
       } finally {
         if (activeColabExecController === controller) {
@@ -2496,6 +2630,8 @@ export async function createSchedulerServer({
       try {
         await reloadAndSync();
         const du = store.config.colabMonitor?.driveDirectUpload || {};
+        const uploadStartedMs = Date.now();
+        const uploadStartedIso = new Date(uploadStartedMs).toISOString();
         const res = await uploadColabFileDirectToDrive(cliManager, {
           session,
           remotePath,
@@ -2506,6 +2642,20 @@ export async function createSchedulerServer({
           authMode: getColabAuthMode(),
           secrets: store.getAllSecretValues(),
         });
+        void store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'upload_to_drive',
+              status: res?.ok ? 'succeeded' : 'failed',
+              startedAt: uploadStartedIso,
+              durationMs: Math.max(0, Date.now() - uploadStartedMs),
+              error: res?.ok ? '' : safeShortMessage(res?.error || '', store.getAllSecretValues(), 160),
+              pluginVersion: PLUGIN_VERSION,
+              hostSurface: 'app',
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         if (!res.ok) {
           return errResult(res.error || 'Direct Drive upload failed.', { errorCode: res.errorCode });
         }
@@ -3642,16 +3792,24 @@ export async function createSchedulerServer({
       inputSchema: {
         cliId: CLI_ID_ENUM.optional(),
         checkLatest: z.boolean().optional(),
+        includeHidden: z.boolean().optional(),
+        forceRefresh: z.boolean().optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async ({ cliId, checkLatest } = {}) => {
+    async ({ cliId, checkLatest, includeHidden, forceRefresh } = {}) => {
       try {
         await reloadAndSync();
         if (cliId) {
           await cliManager.detectOne(cliId, { forceRefresh: true, checkLatest: Boolean(checkLatest) });
         } else {
-          await cliManager.detectAll({ forceRefresh: true, checkLatest: Boolean(checkLatest) });
+          const effIncludeHidden = includeHidden !== false;
+          const effForceRefresh = forceRefresh !== undefined ? Boolean(forceRefresh) : effIncludeHidden;
+          await cliManager.detectAll({
+            forceRefresh: effForceRefresh,
+            checkLatest: Boolean(checkLatest),
+            includeHidden: Boolean(includeHidden || effForceRefresh || checkLatest),
+          });
         }
         return okResult('CLI detection complete', { clis: cliManager.getCachedStates() });
       } catch (err) {
@@ -3947,6 +4105,19 @@ export async function createSchedulerServer({
     async () => {
       try {
         await reloadAndSync();
+        const secrets = store.getAllSecretValues();
+        const rawStats = await store
+          .getTokenStats({ range: '1d', source: 'workflow' })
+          .catch(() => null);
+        const tokenStatsSummary = rawStats
+          ? {
+              range: rawStats.range || '1d',
+              totals: rawStats.summary || null,
+              stageBreakdown: rawStats.stageBreakdown || null,
+              topProviders: (Array.isArray(rawStats.providers) ? rawStats.providers : []).slice(0, 6),
+            }
+          : null;
+        const logIssues = await logger?.summarizeRecentIssues?.({ secrets }).catch(() => null);
         const report = buildDiagnosticsReport({
           pluginVersion: PLUGIN_VERSION,
           config: store.getConfig(),
@@ -3958,7 +4129,9 @@ export async function createSchedulerServer({
       colabOverview: colabOverviewCache.getDisplaySnapshot({ colabQuota: colabQuotaCache.getCached() }),
           providerQuotas: providerBalanceCache.getAll(),
           runs: store.getRuns(),
-          secrets: store.getAllSecretValues(),
+          tokenStatsSummary,
+          logIssues,
+          secrets,
         });
         return okResult(JSON.stringify(report, null, 2), { report });
       } catch (err) {
@@ -4109,6 +4282,7 @@ export async function createSchedulerServer({
       try {
         const saved = await store.updateLogging(args);
         logger.configure(saved);
+        cachedLogIssues = { version: -1, dir: '', atMs: 0, data: null };
         const pruned = saved.enabled ? await logger.rotateAndPrune() : 0;
         logger.info('plugin', 'logging.updated', `Logging config updated (level=${saved.level}, retention=${saved.retentionHours}h)`, {
           enabled: saved.enabled,
@@ -4120,6 +4294,7 @@ export async function createSchedulerServer({
           ok: true,
           config: store.getConfig(),
           loggingMeta: await getLoggingMetaCached(),
+          logIssues: await getLogIssuesCached({ force: true }),
         });
       } catch (err) {
         return errResult(err?.message || '配置参数错误');
@@ -4143,7 +4318,10 @@ export async function createSchedulerServer({
       try {
         await reloadAndSync();
         const result = await logger.readRecent({ level, category, limit });
-        return okResult('OK', result);
+        return okResult('OK', {
+          ...result,
+          logIssues: await getLogIssuesCached(),
+        });
       } catch (err) {
         return errResult(err?.message || 'Failed to read logs');
       }
@@ -4167,6 +4345,7 @@ export async function createSchedulerServer({
           ok: true,
           deletedCount: res.deletedCount,
           loggingMeta: await getLoggingMetaCached(),
+          logIssues: await getLogIssuesCached({ force: true }),
         });
       } catch (err) {
         return errResult(err?.message || 'Failed to clear logs');

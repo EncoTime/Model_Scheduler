@@ -145,7 +145,7 @@ async function copyPackageFiles() {
     '',
     '# Model Scheduler for Hermes Agent',
     '',
-    'Multi-model orchestration plugin for NousResearch Hermes Agent powered by a thin `hermes_sdk` Python shell and a shared Node.js scheduling core, with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 9-tab visual console.',
+    'Multi-model orchestration plugin for NousResearch Hermes Agent powered by a thin `hermes_sdk` Python shell and a shared Node.js scheduling core, with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 11-tab visual console.',
     '',
     '## Requirements',
     '',

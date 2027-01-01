@@ -434,9 +434,9 @@ spec.loader.exec_module(bm)
 c = bm.NodeBridgeClient(mod_dir)
 orig_ensure = c._ensure_proc_and_register
 fired = False
-def racing_ensure(req_id, waiter, *, allow_spawn=True):
+def racing_ensure(req_id, waiter, *, allow_spawn=True, abort_if_locked=None):
     global fired
-    proc, gen = orig_ensure(req_id, waiter, allow_spawn=allow_spawn)
+    proc, gen = orig_ensure(req_id, waiter, allow_spawn=allow_spawn, abort_if_locked=abort_if_locked)
     if not fired:
         fired = True
         c.shutdown()
@@ -511,11 +511,11 @@ assert c.call("health", {}, timeout=5.0)["ok"] is True
 orig_call = c.call
 gate = threading.Event()
 entered = threading.Event()
-def hook(m, p=None, *, timeout=120.0, allow_spawn=True):
+def hook(m, p=None, *, timeout=120.0, allow_spawn=True, abort_if_locked=None):
     if m == "profile.dispose":
         entered.set()
         gate.wait(timeout=3.0)
-    return orig_call(m, p, timeout=timeout, allow_spawn=allow_spawn)
+    return orig_call(m, p, timeout=timeout, allow_spawn=allow_spawn, abort_if_locked=abort_if_locked)
 c.call = hook
 
 tA = threading.Thread(target=c.release_activation, args=("/tmp/dirA",))

@@ -129,6 +129,8 @@ export function createStatsTab(ctx) {
     panelRoot,
     providerDisplayName,
     render,
+    invalidateRenderCache,
+    setTab,
     showToast,
     tr,
     uiState,
@@ -220,7 +222,7 @@ export function createStatsTab(ctx) {
         payload.fromTs > payload.toTs)
     ) {
       uiState.statsClearPreview = { ok: false, error: tr('statsClearInvalidRange') };
-      if (uiState.tab === 'stats') render({ preserveView: true });
+      if (uiState.tab === 'stats') patchClearPanelDom();
       return;
     }
     const seq = (uiState.statsPreviewSeq = (uiState.statsPreviewSeq || 0) + 1);
@@ -232,7 +234,7 @@ export function createStatsTab(ctx) {
       if (seq !== uiState.statsPreviewSeq) return;
       uiState.statsClearPreview = { ok: false, error: err?.message || tr('actionFailed') };
     }
-    if (uiState.tab === 'stats') render({ preserveView: true });
+    if (uiState.tab === 'stats') patchClearPanelDom();
   }
 
   async function fetchTokenStats({ silent = true, showSuccessToast = false } = {}) {
@@ -240,8 +242,9 @@ export function createStatsTab(ctx) {
     const mySeq = (uiState.statsReqSeq = (uiState.statsReqSeq || 0) + 1);
     const epoch = uiState.stateEpoch;
     uiState.statsLoading = true;
-    if (uiState.tab === 'stats' && !uiState.statsData) {
-      render({ preserveView: true });
+    if (uiState.tab === 'stats') {
+      if (!uiState.statsData) render({ preserveView: true });
+      else patchStatsToolbarState();
     }
     try {
       const effectiveStage = resolveEffectiveStage(uiState.statsData);
@@ -279,7 +282,7 @@ export function createStatsTab(ctx) {
       if (mySeq === uiState.statsReqSeq) {
         uiState.statsLoading = false;
         if (uiState.tab === 'stats') {
-          render({ preserveView: true });
+          patchStatsDom();
         }
       }
     }
@@ -656,26 +659,64 @@ export function createStatsTab(ctx) {
         ? extensions.stats.renderComplianceNotice()
         : '';
 
+    const activeStage = resolveEffectiveStage(stats);
+    const sourceFilterHtml = renderStatsSourceFilter(stats, activeStage);
+    const stageSummaryKeys = supportsSourceFilter() ? ['plan', 'implement', 'chat'] : ['plan', 'implement'];
+    const stageBreakdownStripHtml = renderStatsStageStrip(stats, stageSummaryKeys);
+    const routingDisabledNoticeHtml = renderStatsEmptyNotice(stats, summary);
+
+    const rangeButtonsHtml = RANGE_OPTIONS.map((opt) => {
+      const active = uiState.statsRange === opt.id;
+      return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-stats-range="${esc(opt.id)}">${esc(tr(opt.labelKey))}</button>`;
+    }).join('');
+
+    const bodyContent = renderStatsBody(stats, summary, activeStage);
+
+    return `
+      <section class="card stats-toolbar-card">
+        <div class="stats-toolbar-row">
+          <div class="stats-range-group" role="group" aria-label="${esc(tr('statsTimeRangeLabel'))}">
+            ${rangeButtonsHtml}
+          </div>
+          <div class="stats-toolbar-actions">
+            <span data-stats-source-host>${sourceFilterHtml}</span>
+            ${complianceNotice}
+            <button type="button" class="btn btn-sm" ${idAttrs('btn-stats-refresh')} ${uiState.statsLoading ? 'disabled' : ''}>${esc(uiState.statsLoading ? tr('refreshing') : tr('topRefresh'))}</button>
+            <button type="button" class="btn btn-sm ${uiState.statsClearOpen ? 'btn-danger' : ''}" ${idAttrs('btn-stats-clear-toggle')} aria-expanded="${uiState.statsClearOpen ? 'true' : 'false'}" aria-controls="${domId('stats-clear-panel')}">${esc(tr('statsClearBtn'))}</button>
+          </div>
+        </div>
+        <div data-stats-stage-strip>${stageBreakdownStripHtml}</div>
+        <div data-stats-empty-notice-host>${routingDisabledNoticeHtml}</div>
+      </section>
+      <div data-stats-clear-host>${renderClearPanel()}</div>
+      <div data-stats-body>${bodyContent}</div>
+    `;
+  }
+
+  function renderStatsSourceFilter(stats, activeStage) {
     const scopeDesc = getScopeDescriptor(stats);
     const allowedScopes = supportsSourceFilter()
       ? scopeDesc.scopes
       : scopeDesc.scopes.filter((s) => s !== 'chat');
-    const activeStage = resolveEffectiveStage(stats);
+    if (allowedScopes.length <= 1) return '';
+    return `<div class="stats-source-group" role="group" aria-label="${esc(tr('statsSourceFilterLabel'))}">
+      ${allowedScopes
+        .map((sk) => {
+          const active = activeStage === sk;
+          return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-stats-stage="${esc(sk)}">${esc(stageLabel(sk))}</button>`;
+        })
+        .join('')}
+    </div>`;
+  }
+
+  function renderStatsEmptyNotice(stats, summary) {
+    return typeof extensions?.stats?.renderEmptyStateNotice === 'function'
+      ? extensions.stats.renderEmptyStateNotice(uiState.data?.config, stats, summary)
+      : '';
+  }
+
+  function renderStatsStageStrip(stats, stageSummaryKeys) {
     const stageBreakdown = stats?.stageBreakdown || null;
-
-    const sourceFilterHtml =
-      allowedScopes.length > 1
-        ? `<div class="stats-source-group" role="group" aria-label="${esc(tr('statsSourceFilterLabel'))}">
-            ${allowedScopes
-              .map((sk) => {
-                const active = activeStage === sk;
-                return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-stats-stage="${esc(sk)}">${esc(stageLabel(sk))}</button>`;
-              })
-              .join('')}
-          </div>`
-        : '';
-
-    const stageSummaryKeys = supportsSourceFilter() ? ['plan', 'implement', 'chat'] : ['plan', 'implement'];
     const stageSummaryItems = stageBreakdown
       ? stageSummaryKeys
           .map((sk) => {
@@ -688,41 +729,32 @@ export function createStatsTab(ctx) {
           .filter(Boolean)
       : [];
     const stageSummaryGrandTotal = stageSummaryItems.reduce((s, it) => s + it.totalTokens, 0);
-    const stageBreakdownStripHtml =
-      stageSummaryItems.length > 0
-        ? `<div class="stats-stage-strip">
-            ${stageSummaryItems
-              .map((it) => {
-                const pct =
-                  stageSummaryGrandTotal > 0
-                    ? Math.round((it.totalTokens / stageSummaryGrandTotal) * 1000) / 10
-                    : 0;
-                const badgeCls =
-                  it.key === 'plan'
-                    ? 'badge-info'
-                    : it.key === 'implement'
-                      ? 'badge-ok'
-                      : 'badge-muted';
-                return `<span class="stats-stage-chip">
-                  <span class="badge ${badgeCls}">${esc(stageLabel(it.key))}</span>
-                  <span class="mono">${esc(formatCompactTokens(it.totalTokens))}</span>
-                  <span class="muted mono">(${pct}% · ${it.count})</span>
-                </span>`;
-              })
-              .join('')}
-          </div>`
-        : '';
+    return stageSummaryItems.length > 0
+      ? `<div class="stats-stage-strip">
+          ${stageSummaryItems
+            .map((it) => {
+              const pct =
+                stageSummaryGrandTotal > 0
+                  ? Math.round((it.totalTokens / stageSummaryGrandTotal) * 1000) / 10
+                  : 0;
+              const badgeCls =
+                it.key === 'plan'
+                  ? 'badge-info'
+                  : it.key === 'implement'
+                    ? 'badge-ok'
+                    : 'badge-muted';
+              return `<span class="stats-stage-chip">
+                <span class="badge ${badgeCls}">${esc(stageLabel(it.key))}</span>
+                <span class="mono">${esc(formatCompactTokens(it.totalTokens))}</span>
+                <span class="muted mono">(${pct}% · ${it.count})</span>
+              </span>`;
+            })
+            .join('')}
+        </div>`
+      : '';
+  }
 
-    const routingDisabledNoticeHtml =
-      typeof extensions?.stats?.renderEmptyStateNotice === 'function'
-        ? extensions.stats.renderEmptyStateNotice(uiState.data?.config, stats, summary)
-        : '';
-
-    const rangeButtonsHtml = RANGE_OPTIONS.map((opt) => {
-      const active = uiState.statsRange === opt.id;
-      return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-stats-range="${esc(opt.id)}">${esc(tr(opt.labelKey))}</button>`;
-    }).join('');
-
+  function renderStatsBody(stats, summary, activeStage) {
     const deltaHtml =
       typeof summary.deltaPercent === 'number' && Number.isFinite(summary.deltaPercent)
         ? `<span class="badge ${summary.deltaPercent > 0 ? 'badge-warn' : summary.deltaPercent < 0 ? 'badge-ok' : 'badge-muted'} mono">${summary.deltaPercent > 0 ? '+' : ''}${summary.deltaPercent}%</span>`
@@ -735,7 +767,7 @@ export function createStatsTab(ctx) {
     const selectedSession = stats?.selectedSession || null;
     const activeKey = selectedSession?.sessionKey || uiState.statsSelectedSessionKey || '';
 
-    const bodyContent = !stats && uiState.statsLoading
+    return !stats && uiState.statsLoading
       ? `<section class="card"><div class="loading-box">${esc(tr('statsLoading'))}</div></section>`
       : uiState.statsError && !stats
         ? `<section class="card"><div class="notice warn"><span>${esc(uiState.statsError)}</span></div></section>`
@@ -841,26 +873,132 @@ export function createStatsTab(ctx) {
             }
           </section>
         `;
+  }
 
-    return `
-      <section class="card stats-toolbar-card">
-        <div class="stats-toolbar-row">
-          <div class="stats-range-group" role="group" aria-label="${esc(tr('statsTimeRangeLabel'))}">
-            ${rangeButtonsHtml}
-          </div>
-          <div class="stats-toolbar-actions">
-            ${sourceFilterHtml}
-            ${complianceNotice}
-            <button type="button" class="btn btn-sm" ${idAttrs('btn-stats-refresh')} ${uiState.statsLoading ? 'disabled' : ''}>${esc(uiState.statsLoading ? tr('refreshing') : tr('topRefresh'))}</button>
-            <button type="button" class="btn btn-sm ${uiState.statsClearOpen ? 'btn-danger' : ''}" ${idAttrs('btn-stats-clear-toggle')} aria-expanded="${uiState.statsClearOpen ? 'true' : 'false'}" aria-controls="${domId('stats-clear-panel')}">${esc(tr('statsClearBtn'))}</button>
-          </div>
-        </div>
-        ${stageBreakdownStripHtml}
-        ${routingDisabledNoticeHtml}
-      </section>
-      ${renderClearPanel()}
-      ${bodyContent}
-    `;
+  function patchStatsToolbarState() {
+    qsa('[data-stats-range]').forEach((btn) => {
+      const active = btn.dataset.statsRange === uiState.statsRange;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const activeStage = resolveEffectiveStage(uiState.statsData);
+    qsa('[data-stats-stage]').forEach((btn) => {
+      const active = btn.dataset.statsStage === activeStage;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const refreshBtn = byId('btn-stats-refresh');
+    if (refreshBtn) {
+      refreshBtn.disabled = Boolean(uiState.statsLoading);
+      refreshBtn.textContent = uiState.statsLoading ? tr('refreshing') : tr('topRefresh');
+    }
+    const clearToggle = byId('btn-stats-clear-toggle');
+    if (clearToggle) {
+      clearToggle.classList.toggle('btn-danger', Boolean(uiState.statsClearOpen));
+      clearToggle.setAttribute('aria-expanded', uiState.statsClearOpen ? 'true' : 'false');
+    }
+    invalidateRenderCache?.();
+  }
+
+  function bindStatsStageButtons(scopeRoot) {
+    if (!scopeRoot) return;
+    scopeRoot.querySelectorAll('[data-stats-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.statsStage;
+        if (!next || next === uiState.statsStage) return;
+        uiState.statsStage = next;
+        patchStatsToolbarState();
+        void fetchTokenStats({ silent: true });
+      });
+    });
+  }
+
+  function bindStatsEmptyNoticeLinks(scopeRoot) {
+    if (!scopeRoot || typeof setTab !== 'function') return;
+    scopeRoot.querySelectorAll('[data-goto-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.gotoTab;
+        if (nextTab) setTab(nextTab);
+      });
+    });
+  }
+
+  function patchClearPanelDom() {
+    const host = panelRoot.querySelector('[data-stats-clear-host]');
+    if (!host) {
+      render({ preserveView: true });
+      return;
+    }
+    host.innerHTML = renderClearPanel();
+    invalidateRenderCache?.();
+    patchStatsToolbarState();
+    bindClearPanelEvents();
+  }
+
+  function patchStatsDom() {
+    const bodyEl = panelRoot.querySelector('[data-stats-body]');
+    if (!bodyEl) {
+      render({ preserveView: true });
+      return;
+    }
+    ensureStatsState();
+    const stats = uiState.statsData;
+    const summary = stats?.summary || {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      cacheReadTokens: 0,
+      reasoningTokens: 0,
+      inputShare: 0,
+      outputShare: 0,
+      eventCount: 0,
+      sessionCount: 0,
+      missingUsageCount: 0,
+      deltaPercent: null,
+    };
+    const activeStage = resolveEffectiveStage(stats);
+    const stageSummaryKeys = supportsSourceFilter() ? ['plan', 'implement', 'chat'] : ['plan', 'implement'];
+
+    const prevSearch = byId('stats-session-search');
+    const wasSearchFocused = Boolean(prevSearch && document.activeElement === prevSearch);
+    const selStart = wasSearchFocused ? prevSearch.selectionStart : null;
+    const selEnd = wasSearchFocused ? prevSearch.selectionEnd : null;
+    const prevSessionList = panelRoot.querySelector('[data-scroll-id="stats-session-list"]');
+    const prevSessionScrollTop = prevSessionList ? prevSessionList.scrollTop : 0;
+
+    const sourceHost = panelRoot.querySelector('[data-stats-source-host]');
+    if (sourceHost) {
+      sourceHost.innerHTML = renderStatsSourceFilter(stats, activeStage);
+      bindStatsStageButtons(sourceHost);
+    }
+    const noticeHost = panelRoot.querySelector('[data-stats-empty-notice-host]');
+    if (noticeHost) {
+      noticeHost.innerHTML = renderStatsEmptyNotice(stats, summary);
+      bindStatsEmptyNoticeLinks(noticeHost);
+    }
+    patchStatsToolbarState();
+    const stripEl = panelRoot.querySelector('[data-stats-stage-strip]');
+    if (stripEl) stripEl.innerHTML = renderStatsStageStrip(stats, stageSummaryKeys);
+    bodyEl.innerHTML = renderStatsBody(stats, summary, activeStage);
+    invalidateRenderCache?.();
+    bindStatsBodyEvents();
+
+    const nextSessionList = panelRoot.querySelector('[data-scroll-id="stats-session-list"]');
+    if (nextSessionList && prevSessionScrollTop > 0) {
+      nextSessionList.scrollTop = prevSessionScrollTop;
+    }
+
+    if (wasSearchFocused) {
+      const nextSearch = byId('stats-session-search');
+      if (nextSearch) {
+        nextSearch.focus();
+        try {
+          if (selStart !== null && selEnd !== null) nextSearch.setSelectionRange(selStart, selEnd);
+        } catch {
+          // ignore unsupported selection range on search input
+        }
+      }
+    }
   }
 
   function bindChartTooltipEvents() {
@@ -910,59 +1048,10 @@ export function createStatsTab(ctx) {
     wrap.addEventListener('pointerleave', hideTip);
   }
 
-  function bindStatsTabEvents() {
-    if (uiState.tab !== 'stats') return;
-    ensureStatsState();
-
-    qsa('[data-stats-range]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.statsRange;
-        if (!next || next === uiState.statsRange) return;
-        uiState.statsRange = next;
-        render({ preserveView: true });
-        void fetchTokenStats({ silent: true });
-      });
-    });
-
-    qsa('[data-stats-stage]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.statsStage;
-        if (!next || next === uiState.statsStage) return;
-        uiState.statsStage = next;
-        render({ preserveView: true });
-        void fetchTokenStats({ silent: true });
-      });
-    });
-
-    qsa('[data-stats-sort]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.statsSort;
-        if (!next || next === uiState.statsSortBy) return;
-        uiState.statsSortBy = next;
-        render({ preserveView: true });
-        void fetchTokenStats({ silent: true });
-      });
-    });
-
-    byId('btn-stats-refresh')?.addEventListener('click', () => {
-      void fetchTokenStats({ silent: false, showSuccessToast: true });
-    });
-
-    byId('btn-stats-clear-toggle')?.addEventListener('click', () => {
-      uiState.statsClearOpen = !uiState.statsClearOpen;
-      if (uiState.statsClearOpen) {
-        uiState.statsClearTo = toDatetimeLocalValue(Date.now());
-        uiState.statsClearPreview = null;
-        render({ preserveView: true });
-        void refreshClearPreview();
-      } else {
-        render({ preserveView: true });
-      }
-    });
-
+  function bindClearPanelEvents() {
     byId('btn-stats-clear-close')?.addEventListener('click', () => {
       uiState.statsClearOpen = false;
-      render({ preserveView: true });
+      patchClearPanelDom();
     });
 
     qsa('[data-stats-clear-mode]').forEach((btn) => {
@@ -975,7 +1064,7 @@ export function createStatsTab(ctx) {
         } else if (nextMode === 'last' && !CLEAR_LAST_PRESETS.some((p) => p.id === uiState.statsClearPreset)) {
           uiState.statsClearPreset = '1h';
         }
-        render({ preserveView: true });
+        patchClearPanelDom();
         void refreshClearPreview();
       });
     });
@@ -985,7 +1074,7 @@ export function createStatsTab(ctx) {
         const nextPreset = btn.dataset.statsClearPreset;
         if (!nextPreset) return;
         uiState.statsClearPreset = nextPreset;
-        render({ preserveView: true });
+        patchClearPanelDom();
         void refreshClearPreview();
       });
     });
@@ -1015,7 +1104,7 @@ export function createStatsTab(ctx) {
         return;
       }
       uiState.statsClearBusy = true;
-      render({ preserveView: true });
+      patchClearPanelDom();
       try {
         const res = await callTool('app_clear_token_stats', payload);
         uiState.statsClearOpen = false;
@@ -1026,8 +1115,24 @@ export function createStatsTab(ctx) {
         showToast(err?.message || tr('actionFailed'));
       } finally {
         uiState.statsClearBusy = false;
-        if (uiState.tab === 'stats') render({ preserveView: true });
+        if (uiState.tab === 'stats') patchClearPanelDom();
       }
+    });
+  }
+
+  function bindStatsBodyEvents() {
+    qsa('[data-stats-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.statsSort;
+        if (!next || next === uiState.statsSortBy) return;
+        uiState.statsSortBy = next;
+        qsa('[data-stats-sort]').forEach((el) => {
+          const active = el.dataset.statsSort === next;
+          el.classList.toggle('active', active);
+          el.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        void fetchTokenStats({ silent: true });
+      });
     });
 
     const searchInput = byId('stats-session-search');
@@ -1057,11 +1162,16 @@ export function createStatsTab(ctx) {
         const key = btn.dataset.statsSessionKey || '';
         if (!key || key === uiState.statsSelectedSessionKey) return;
         uiState.statsSelectedSessionKey = key;
+        qsa('[data-stats-session-key]').forEach((el) => {
+          const selected = el.dataset.statsSessionKey === key;
+          el.setAttribute('aria-selected', selected ? 'true' : 'false');
+          el.setAttribute('tabindex', selected ? '0' : '-1');
+        });
         void fetchTokenStats({ silent: true });
       });
     });
 
-    panelRoot.querySelectorAll('[data-copy-conv-id]').forEach((btn) => {
+    panelRoot.querySelectorAll('[data-stats-body] [data-copy-conv-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cid = btn.dataset.copyConvId || '';
         if (cid && typeof copyConversationId === 'function') {
@@ -1071,6 +1181,50 @@ export function createStatsTab(ctx) {
     });
 
     bindChartTooltipEvents();
+  }
+
+  function bindStatsTabEvents() {
+    if (uiState.tab !== 'stats') return;
+    ensureStatsState();
+
+    qsa('[data-stats-range]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.statsRange;
+        if (!next || next === uiState.statsRange) return;
+        uiState.statsRange = next;
+        patchStatsToolbarState();
+        void fetchTokenStats({ silent: true });
+      });
+    });
+
+    qsa('[data-stats-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.statsStage;
+        if (!next || next === uiState.statsStage) return;
+        uiState.statsStage = next;
+        patchStatsToolbarState();
+        void fetchTokenStats({ silent: true });
+      });
+    });
+
+    byId('btn-stats-refresh')?.addEventListener('click', () => {
+      void fetchTokenStats({ silent: false, showSuccessToast: true });
+    });
+
+    byId('btn-stats-clear-toggle')?.addEventListener('click', () => {
+      uiState.statsClearOpen = !uiState.statsClearOpen;
+      if (uiState.statsClearOpen) {
+        uiState.statsClearTo = toDatetimeLocalValue(Date.now());
+        uiState.statsClearPreview = null;
+        patchClearPanelDom();
+        void refreshClearPreview();
+      } else {
+        patchClearPanelDom();
+      }
+    });
+
+    bindClearPanelEvents();
+    bindStatsBodyEvents();
   }
 
   return {

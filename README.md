@@ -60,7 +60,7 @@ Start in the dedicated **Quotas** and **Routing** tabs to monitor balances and o
    Different tasks need different working styles—stuffing bug-fixing, game dev, and plugin rules into one global prompt gets noisy fast. Now you can keep multiple isolated presets (**empty by default, zero clutter**):
    - **Keyword or Intent Matching**: Define triggers like `debug`, `game dev`, or `plugin dev` with a short description. Each task loads **only the single preset that matches**, keeping unrelated rules out of the way.
    - **Smooth Automatic Fallback**: Optionally attach preferred modes or models to a preset. If an imported preset lists a model you haven't set up—or one hits a limit—Model Scheduler automatically falls back to your active global queue without failing.
-   - **AI-Assisted Setup & Calibration**: Click **Copy AI Template** to have AI build ready-to-import presets for your exact active models; later, when you switch models, click **AI Calibrate** to adapt any preset in one step.
+   - **AI-Assisted Setup & One-Click Calibration**: Click **Copy AI Template** to have AI build ready-to-import presets for your exact active models; later, when you switch models, click **Calibrate** to automatically repair and save preset parameters (and **Copy AI Calibrate Prompt** stays in the preset editor if you want AI to revise prompt prose).
    - **Want ready-made examples?** Copy the [6-Preset Core Starter Pack](./docs/TEMPLATES.md#21-one-click-import-6-preset-core-starter-pack-recommended) from the template library and import in seconds.
 
 <p align="center">
@@ -179,10 +179,10 @@ Windows (PowerShell, add `-Profile desktop` for the desktop app):
 
 **Option B: Install from Release Tarball**
 
-Download `dsh-model-scheduler-3.6.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
+Download `dsh-model-scheduler-3.7.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), then run:
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.6.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.7.0.tgz
 ```
 
 Use `--profile desktop` if you are installing into the DeepSeek Harness desktop app.
@@ -202,7 +202,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.6.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.7.0.tgz
 ```
 
 <!-- GITHUB-DSH-ONLY-END -->
@@ -241,7 +241,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-Alternatively, download `codex-model-scheduler-3.6.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
+Alternatively, download `codex-model-scheduler-3.7.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), unzip it, and add the extracted folder via `codex plugin marketplace add <unzipped-folder>`.
 
 ### For Pi Coding Agent
 
@@ -267,7 +267,7 @@ Windows (PowerShell):
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-Alternatively, download `pi-model-scheduler-3.6.2.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
+Alternatively, download `pi-model-scheduler-3.7.0.tgz` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases), extract it to a permanent folder, and run `pi install <folder>`. Run `/ms` in Pi to open the visual console, check routing status, or switch modes.
 
 ### For Hermes Agent
 
@@ -289,7 +289,7 @@ Windows (PowerShell):
 
 **Option B: Manual Release Download**
 
-1. Download `hermes-model-scheduler-3.6.2.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) and extract it to `~/.hermes/plugins/model-scheduler/`.
+1. Download `hermes-model-scheduler-3.7.0.zip` from [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) and extract it to `~/.hermes/plugins/model-scheduler/`.
 2. Enable it with `hermes plugins enable model-scheduler`.
 3. Run `/ms` in Hermes to open the visual console, check routing status, or switch modes. To update later, run `hermes plugins update model-scheduler` (or re-run the installer above).
 

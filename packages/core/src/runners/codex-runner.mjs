@@ -300,6 +300,8 @@ export async function runCodexTask({
       timeoutReason: res.timeoutReason || '',
       aborted: res.aborted,
       durationMs: res.durationMs,
+      ...(typeof res.spawnMs === 'number' ? { spawnMs: res.spawnMs } : {}),
+      ...(typeof res.ttfbMs === 'number' ? { ttfbMs: res.ttfbMs } : {}),
     };
   } finally {
     await rm(tempHome, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});

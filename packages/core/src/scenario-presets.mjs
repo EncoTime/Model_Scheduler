@@ -44,6 +44,8 @@ import {
   doesSlotMatchPreferredModel,
   formatPreferredModelLabel,
   evaluateScenarioPresetCompatibility,
+  calibrateScenarioPreset,
+  calibrateScenarioPresetsList,
 } from './shared/scenario-presets-format.mjs';
 
 export {
@@ -76,6 +78,8 @@ export {
   doesSlotMatchPreferredModel,
   formatPreferredModelLabel,
   evaluateScenarioPresetCompatibility,
+  calibrateScenarioPreset,
+  calibrateScenarioPresetsList,
 };
 
 function isPlainObject(v) {

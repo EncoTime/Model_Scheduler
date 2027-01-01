@@ -33,13 +33,14 @@ import {
   getEffectiveBaseUrl as defaultGetEffectiveBaseUrl,
   resolveSlotCooldownModelKey,
 } from '#core/store.mjs';
+import { normalizeTokenUsage } from '#core/token-stats.mjs';
 
 import {
   buildDirectModelCatalog,
   normalizeWireEffort,
   resolveDirectCandidates,
 } from './direct-catalog.mjs';
-import { isDirectModelActive } from './routing-extension.mjs';
+import { estimateWirePromptStats, isDirectModelActive } from './routing-extension.mjs';
 import { getDefaultGatewayHeaders, streamWireProvider } from './wire-stream.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -462,7 +463,7 @@ export class DirectGatewayServer {
   constructor({
     service,
     nativeCli = '',
-    version = '3.6.2',
+    version = '3.7.0',
     fetchImpl = fetch,
     logger = null,
     host = '127.0.0.1',
@@ -472,7 +473,7 @@ export class DirectGatewayServer {
   } = {}) {
     this.service = service;
     this.nativeCli = nativeCli;
-    this.version = String(version || '3.6.2');
+    this.version = String(version || '3.7.0');
     this.fetchImpl = fetchImpl;
     this.logger = logger;
     this.host = host === '127.0.0.1' ? host : '127.0.0.1';
@@ -684,7 +685,7 @@ export class DirectGatewayServer {
     sendJson(res, 404, { error: { message: 'Not found.', type: 'invalid_request_error', code: 'not_found' } });
   }
 
-  async _runWithFailover({ req, res, requestedModel, wireOptions, requestEffort, onAttempt }) {
+  async _runWithFailover({ req, res, requestedModel, wireOptions, requestEffort, requestId = '', sessionId = '', onAttempt }) {
     await this.service.reloadAndSync();
     const config = this.service.store.config;
     if (!isDirectModelActive(config)) {
@@ -702,8 +703,87 @@ export class DirectGatewayServer {
     const maxProviderSwitches = Math.max(1, Number(failover.maxProviderSwitches) || 5);
     const maxKeyRetries = Math.max(1, Number(failover.maxKeyRetriesPerProvider) || 3);
 
+    const runStartedAt = Date.now();
+    const runStartedIso = new Date(runStartedAt).toISOString();
+    const promptStats = estimateWirePromptStats(wireOptions);
+    const traceAttempts = [];
+    const usageTotals = {
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      reasoning_tokens: 0,
+      hasUsage: false,
+    };
+    let traceRecorded = false;
+    const addUsage = (raw) => {
+      if (!raw) return;
+      const norm = normalizeTokenUsage(raw);
+      if (!norm.hasUsage) return;
+      usageTotals.hasUsage = true;
+      usageTotals.input_tokens += norm.inputTokens;
+      usageTotals.output_tokens += norm.outputTokens;
+      usageTotals.cache_read_input_tokens += norm.cacheReadTokens;
+      usageTotals.cache_creation_input_tokens += norm.cacheWriteTokens || 0;
+      usageTotals.reasoning_tokens += norm.reasoningTokens;
+    };
+    const emitChatTrace = ({
+      status,
+      winnerProviderId = '',
+      winnerModel = '',
+      error = '',
+      ttfbMs = null,
+      finishReason = '',
+      outputChars = null,
+    }) => {
+      if (traceRecorded) return;
+      traceRecorded = true;
+      if (typeof this.service?.store?.recordChatRun !== 'function') return;
+      const usagePayload = usageTotals.hasUsage
+        ? {
+            input_tokens: usageTotals.input_tokens,
+            output_tokens: usageTotals.output_tokens,
+            ...(usageTotals.cache_read_input_tokens > 0
+              ? { cache_read_input_tokens: usageTotals.cache_read_input_tokens }
+              : {}),
+            ...(usageTotals.cache_creation_input_tokens > 0
+              ? { cache_creation_input_tokens: usageTotals.cache_creation_input_tokens }
+              : {}),
+            ...(usageTotals.reasoning_tokens > 0
+              ? { reasoning_tokens: usageTotals.reasoning_tokens }
+              : {}),
+          }
+        : null;
+      void this.service.store
+        .recordChatRun({
+          id: requestId ? `chat_${requestId}` : '',
+          startedAt: runStartedIso,
+          completedAt: new Date().toISOString(),
+          durationMs: Math.max(1, Date.now() - runStartedAt),
+          sessionId,
+          status,
+          attempts: traceAttempts,
+          winnerProviderId,
+          winnerModel,
+          usage: usagePayload,
+          ...(ttfbMs !== null ? { ttfbMs } : {}),
+          ...(finishReason ? { finishReason } : {}),
+          messageCount: promptStats.messageCount,
+          toolCount: promptStats.toolCount,
+          ...(promptStats.promptChars > 0 ? { promptChars: promptStats.promptChars } : {}),
+          ...(outputChars !== null && outputChars > 0 ? { outputChars } : {}),
+          error: error ? safeShortMessage(error, secrets, 240) : '',
+          pluginVersion: this.version,
+        })
+        .catch(() => {});
+    };
+
     const rawChain = resolveDirectCandidates(config, requestedModel, { nativeCli: this.nativeCli });
     if (rawChain.length === 0) {
+      emitChatTrace({
+        status: 'failed',
+        error: 'No enabled models are configured in Model Scheduler direct failover queue.',
+      });
       sendJson(res, 503, {
         error: {
           message: 'No enabled models are configured in Model Scheduler direct failover queue.',
@@ -735,14 +815,32 @@ export class DirectGatewayServer {
           const isUnifiedPacky = isUnifiedPackyProvider(prov, preBaseUrl);
           const effectiveGroup = String(cand.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
           if (isUnifiedPacky && !effectiveGroup) {
-            skippedReasons.push(`${cand.label}: PackyCode token group is required`);
+            const msg = `${cand.label}: PackyCode token group is required`;
+            skippedReasons.push(msg);
+            traceAttempts.push({
+              providerId: cand.providerId || prov.id || '',
+              model: cand.model || requestedModel,
+              runner: 'http',
+              outcome: 'skipped',
+              durationMs: 0,
+              error: safeShortMessage(msg, secrets, 160),
+            });
             continue;
           }
           const packyCompliance = getPackyGroupCompliance(prov, preBaseUrl, {
             tokenGroupOverride: effectiveGroup,
           });
           if (packyCompliance.restricted) {
-            skippedReasons.push(`${cand.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+            const msg = `${cand.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`;
+            skippedReasons.push(msg);
+            traceAttempts.push({
+              providerId: cand.providerId || prov.id || '',
+              model: cand.model || requestedModel,
+              runner: 'http',
+              outcome: 'skipped',
+              durationMs: 0,
+              error: safeShortMessage(msg, secrets, 160),
+            });
             continue;
           }
         }
@@ -767,19 +865,21 @@ export class DirectGatewayServer {
 
       if (ordered.length === 0) {
         if (skippedReasons.length > 0) {
+          const msg = `All Model Scheduler failover candidates failed: ${skippedReasons.join(' | ')}`;
+          emitChatTrace({ status: 'failed', error: msg });
           sendJson(res, 400, {
             error: {
-              message: safeShortMessage(
-                `All Model Scheduler failover candidates failed: ${skippedReasons.join(' | ')}`,
-                secrets,
-                360,
-              ),
+              message: safeShortMessage(msg, secrets, 360),
               type: 'invalid_request_error',
               code: 'invalid_request',
             },
           });
           return;
         }
+        emitChatTrace({
+          status: 'failed',
+          error: 'No HTTP-capable models are available in Model Scheduler direct failover queue.',
+        });
         sendJson(res, 503, {
           error: {
             message: 'No HTTP-capable models are available in Model Scheduler direct failover queue.',
@@ -799,24 +899,60 @@ export class DirectGatewayServer {
         const prov = cand.provider;
         const baseUrl = this.getEffectiveBaseUrl(prov);
         if (!baseUrl) {
-          attemptErrors.push(`${cand.label}: missing Base URL`);
+          const msg = `${cand.label}: missing Base URL`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: cand.model || requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
         const isUnifiedPacky = isUnifiedPackyProvider(prov, baseUrl);
         const effectiveGroup = String(cand.tokenGroup || prov.tokenGroup || '').trim().toLowerCase();
         if (isUnifiedPacky && !effectiveGroup) {
-          attemptErrors.push(`${cand.label}: PackyCode token group is required`);
+          const msg = `${cand.label}: PackyCode token group is required`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: cand.model || requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
         const packyCompliance = getPackyGroupCompliance(prov, baseUrl, {
           tokenGroupOverride: effectiveGroup,
         });
         if (packyCompliance.restricted) {
-          attemptErrors.push(`${cand.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`);
+          const msg = `${cand.label}: PackyCode group "${packyCompliance.group}" forbids direct HTTP streaming`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: cand.model || requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
         if (!cand.model) {
-          attemptErrors.push(`${cand.label}: missing model ID`);
+          const msg = `${cand.label}: missing model ID`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
 
@@ -825,7 +961,16 @@ export class DirectGatewayServer {
         const effectiveProv = effectiveWireApi !== prov.wireApi ? { ...prov, wireApi: effectiveWireApi } : prov;
         const isSubProvider = prov.kind === 'subscription';
         if (isSubProvider && (this._subscriptionInFlight.get(prov.id) || 0) >= 1) {
-          attemptErrors.push(`${cand.label}: subscription channel busy`);
+          const msg = `${cand.label}: subscription channel busy`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: cand.model || requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
 
@@ -845,7 +990,16 @@ export class DirectGatewayServer {
           })
           .slice(0, maxKeyRetries);
         if (keyCandidates.length === 0) {
-          attemptErrors.push(`${cand.label}: no healthy API keys`);
+          const msg = `${cand.label}: no healthy API keys`;
+          attemptErrors.push(msg);
+          traceAttempts.push({
+            providerId: cand.providerId || prov.id || '',
+            model: cand.model || requestedModel,
+            runner: 'http',
+            outcome: 'skipped',
+            durationMs: 0,
+            error: safeShortMessage(msg, secrets, 160),
+          });
           continue;
         }
 
@@ -863,7 +1017,8 @@ export class DirectGatewayServer {
         let rateOrQuotaFailures = 0;
         let lastRateOrQuotaFailure = null;
         try {
-          for (const keyEntry of keyCandidates) {
+          for (let keyIdx = 0; keyIdx < keyCandidates.length; keyIdx++) {
+            const keyEntry = keyCandidates[keyIdx];
             if (ac.signal.aborted) break;
             let keyFailed = null;
             for (const ep of endpoints) {
@@ -875,6 +1030,7 @@ export class DirectGatewayServer {
                   effectiveProv,
                   ep,
                   keyEntry,
+                  keySlot: keyIdx + 1,
                   started,
                   ac,
                   secrets,
@@ -885,15 +1041,79 @@ export class DirectGatewayServer {
                   const latencyMs = Math.max(1, Date.now() - started);
                   await this.service.store.recordKeyOutcome(prov.id, keyEntry.id, { ok: true, latencyMs }).catch(() => {});
                   this.service.store.clearProviderCooldown(prov.id, resolveSlotCooldownModelKey(cand, prov));
+                  addUsage(outcome.usage);
+                  traceAttempts.push({
+                    providerId: cand.providerId || prov.id || '',
+                    model: cand.model || requestedModel,
+                    runner: 'http',
+                    keySlot: keyIdx + 1,
+                    ...(outcome.wireApi ? { wireApi: outcome.wireApi } : {}),
+                    ...(requestEffort || cand.effort ? { effort: String(requestEffort || cand.effort).toLowerCase() } : {}),
+                    ...(outcome.httpStatus ? { httpStatus: outcome.httpStatus } : {}),
+                    ...(outcome.requestId ? { requestId: outcome.requestId } : {}),
+                    ...(outcome.ttfbMs !== undefined && outcome.ttfbMs !== null ? { ttfbMs: outcome.ttfbMs } : {}),
+                    ...(outcome.finishReason ? { finishReason: outcome.finishReason } : {}),
+                    ...(outcome.usage ? { usage: outcome.usage } : {}),
+                    outcome: 'succeeded',
+                    durationMs: latencyMs,
+                  });
+                  emitChatTrace({
+                    status: 'succeeded',
+                    winnerProviderId: cand.providerId || prov.id || '',
+                    winnerModel: cand.model || requestedModel,
+                    ttfbMs: outcome.ttfbMs ?? null,
+                    finishReason: outcome.finishReason || '',
+                    outputChars: outcome.outputChars ?? null,
+                  });
                   providerSucceeded = true;
                   return;
                 }
                 if (outcome?.terminal) {
+                  const latencyMs = Math.max(1, Date.now() - started);
+                  addUsage(outcome.usage);
+                  const termFailure = outcome.err
+                    ? classifyFailure({ status: outcome.httpStatus ?? outcome.err?.status ?? null, message: outcome.error || '', timedOut: outcome.err?.code === 'TIMEOUT', secrets }, failover)
+                    : null;
+                  const slotEffort = String(requestEffort || cand.effort || '').toLowerCase();
+                  const termWireApi = outcome.wireApi || effectiveProv.wireApi || '';
+                  const termHttpStatus = Number.isInteger(outcome.httpStatus) && outcome.httpStatus >= 100 ? outcome.httpStatus : undefined;
+                  traceAttempts.push({
+                    providerId: cand.providerId || prov.id || '',
+                    model: cand.model || requestedModel,
+                    runner: 'http',
+                    keySlot: keyIdx + 1,
+                    ...(termWireApi ? { wireApi: termWireApi } : {}),
+                    ...(slotEffort && slotEffort !== 'default' ? { effort: slotEffort } : {}),
+                    ...(termHttpStatus !== undefined ? { httpStatus: termHttpStatus } : {}),
+                    ...(outcome.requestId ? { requestId: outcome.requestId } : {}),
+                    ...(outcome.ttfbMs !== undefined && outcome.ttfbMs !== null ? { ttfbMs: outcome.ttfbMs } : {}),
+                    ...(termFailure?.kind ? { failureKind: termFailure.kind } : {}),
+                    outcome: outcome.aborted ? 'aborted' : 'failed',
+                    durationMs: latencyMs,
+                    ...(outcome.error ? { error: safeShortMessage(outcome.error, secrets, 160) } : {}),
+                  });
+                  emitChatTrace({
+                    status: outcome.aborted ? 'aborted' : 'failed',
+                    ttfbMs: outcome.ttfbMs ?? null,
+                    outputChars: outcome.outputChars ?? null,
+                    error: outcome.error || '',
+                  });
                   return;
                 }
               } catch (err) {
                 const latencyMs = Math.max(1, Date.now() - started);
-                if (ac.signal.aborted || err?.code === 'ABORTED') return;
+                if (err?._attemptUsage) addUsage(err._attemptUsage);
+                if (ac.signal.aborted || err?.code === 'ABORTED') {
+                  traceAttempts.push({
+                    providerId: cand.providerId || prov.id || '',
+                    model: cand.model || requestedModel,
+                    runner: 'http',
+                    outcome: 'aborted',
+                    durationMs: latencyMs,
+                  });
+                  emitChatTrace({ status: 'aborted' });
+                  return;
+                }
 
                 const retryAfterHeaders =
                   Number.isFinite(err?.providerRetryAfterMs) && err.providerRetryAfterMs > 0
@@ -918,7 +1138,39 @@ export class DirectGatewayServer {
                 const canTryAlt =
                   ep !== endpoints[endpoints.length - 1] &&
                   (failure.kind === FAILURE_KINDS.TRANSIENT_NETWORK || (err?.status >= 500 && err?.status <= 599));
-                if (canTryAlt) continue;
+                if (canTryAlt) {
+                  const meta = err?._responseMeta && typeof err._responseMeta === 'object' ? err._responseMeta : {};
+                  const altWireApi = meta.wireApi || effectiveProv.wireApi || '';
+                  const altEffort = String(requestEffort || cand.effort || '').toLowerCase();
+                  const altHttpStatus =
+                    Number.isInteger(err?.status) && err.status >= 100
+                      ? err.status
+                      : Number.isInteger(meta.httpStatus) && meta.httpStatus >= 100
+                        ? meta.httpStatus
+                        : undefined;
+                  traceAttempts.push({
+                    providerId: cand.providerId || prov.id || '',
+                    model: cand.model || requestedModel,
+                    runner: 'http',
+                    keySlot: keyIdx + 1,
+                    ...(altWireApi ? { wireApi: altWireApi } : {}),
+                    ...(altEffort && altEffort !== 'default' ? { effort: altEffort } : {}),
+                    ...(altHttpStatus !== undefined ? { httpStatus: altHttpStatus } : {}),
+                    ...(meta.requestId ? { requestId: meta.requestId } : {}),
+                    ...(Number.isFinite(failure?.cooldownMs) &&
+                    failure.cooldownMs > 0 &&
+                    (failure.providerOutage ||
+                      failure.kind === FAILURE_KINDS.RATE_LIMITED ||
+                      failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED)
+                      ? { cooldownTriggeredSec: Math.max(1, Math.round(failure.cooldownMs / 1000)) }
+                      : {}),
+                    outcome: 'failed',
+                    failureKind: failure.kind || 'provider_error',
+                    durationMs: latencyMs,
+                    error: safeShortMessage(err?.message || 'failed', secrets, 160),
+                  });
+                  continue;
+                }
                 break;
               }
             }
@@ -931,6 +1183,39 @@ export class DirectGatewayServer {
                   failure: keyFailed.failure,
                 })
                 .catch(() => {});
+              const kfMeta =
+                keyFailed.err?._responseMeta && typeof keyFailed.err._responseMeta === 'object'
+                  ? keyFailed.err._responseMeta
+                  : {};
+              const kfWireApi = kfMeta.wireApi || effectiveProv.wireApi || '';
+              const kfEffort = String(requestEffort || cand.effort || '').toLowerCase();
+              const kfHttpStatus =
+                Number.isInteger(keyFailed.err?.status) && keyFailed.err.status >= 100
+                  ? keyFailed.err.status
+                  : Number.isInteger(kfMeta.httpStatus) && kfMeta.httpStatus >= 100
+                    ? kfMeta.httpStatus
+                    : undefined;
+              traceAttempts.push({
+                providerId: cand.providerId || prov.id || '',
+                model: cand.model || requestedModel,
+                runner: 'http',
+                keySlot: keyIdx + 1,
+                ...(kfWireApi ? { wireApi: kfWireApi } : {}),
+                ...(kfEffort && kfEffort !== 'default' ? { effort: kfEffort } : {}),
+                ...(kfHttpStatus !== undefined ? { httpStatus: kfHttpStatus } : {}),
+                ...(kfMeta.requestId ? { requestId: kfMeta.requestId } : {}),
+                ...(Number.isFinite(keyFailed.failure?.cooldownMs) &&
+                keyFailed.failure.cooldownMs > 0 &&
+                (keyFailed.failure.providerOutage ||
+                  keyFailed.failure.kind === FAILURE_KINDS.RATE_LIMITED ||
+                  keyFailed.failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED)
+                  ? { cooldownTriggeredSec: Math.max(1, Math.round(keyFailed.failure.cooldownMs / 1000)) }
+                  : {}),
+                outcome: 'failed',
+                failureKind: keyFailed.failure?.kind || 'provider_error',
+                durationMs: keyFailed.latencyMs,
+                error: safeShortMessage(keyFailed.err?.message || 'failed', secrets, 160),
+              });
               attemptErrors.push(
                 `${cand.label}/${cand.model}: ${safeShortMessage(keyFailed.err?.message || 'failed', secrets, 120)}`,
               );
@@ -973,12 +1258,16 @@ export class DirectGatewayServer {
         if (providerSucceeded) return;
       }
 
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted) {
+        emitChatTrace({ status: 'aborted' });
+        return;
+      }
       const allErrors = [...attemptErrors, ...skippedReasons];
       const summary =
         allErrors.length > 0
           ? `All Model Scheduler failover candidates failed: ${allErrors.join(' | ')}`
           : 'All Model Scheduler failover candidates failed.';
+      emitChatTrace({ status: 'failed', error: summary });
       sendJson(res, lastStatus >= 400 && lastStatus <= 599 ? lastStatus : 502, {
         error: {
           message: safeShortMessage(summary, secrets, 360),
@@ -987,6 +1276,9 @@ export class DirectGatewayServer {
         },
       });
     } finally {
+      if (!traceRecorded && ac.signal.aborted) {
+        emitChatTrace({ status: 'aborted' });
+      }
       req.removeListener('aborted', onDisconnect);
       res.removeListener('close', onDisconnect);
       this._activeControllers.delete(ac);
@@ -1026,17 +1318,23 @@ export class DirectGatewayServer {
       requestedModel,
       wireOptions,
       requestEffort,
+      requestId: completionId,
+      sessionId: requestSessionId,
       onAttempt: async ({ cand, effectiveProv, ep, keyEntry, ac, secrets }) => {
         let yieldedAny = false;
         let textBuf = '';
         let reasoningBuf = '';
+        let outputChars = 0;
         const toolCallsByBlock = new Map();
         const toolCallEmittedName = new Map();
+        const toolCallHasArgs = new Set();
         const toolCallOrder = [];
         let lastUsage = null;
         let lastRawUsage = null;
         let finishKind = 'stop';
         const attemptStartedAt = Date.now();
+        let firstChunkAt = 0;
+        let responseMeta = { httpStatus: 0, requestId: '', wireApi: effectiveProv.wireApi || 'chat' };
         let attemptStatus = 'failed';
 
         try {
@@ -1051,12 +1349,19 @@ export class DirectGatewayServer {
             signal: ac.signal,
             fetchImpl: this.fetchImpl,
             attributionHeaders: getDefaultGatewayHeaders({ version: this.version }),
+            onResponseMeta: (meta) => {
+              if (meta) responseMeta = meta;
+            },
             secrets,
           });
 
           for await (const chunk of gen) {
+            if (!firstChunkAt && (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta')) {
+              firstChunkAt = Date.now();
+            }
             if (streamMode) {
               if (chunk.type === 'text-delta' && chunk.text) {
+                outputChars += chunk.text.length;
                 if (!yieldedAny) {
                   ensureSseHeaders();
                   writeSse({
@@ -1076,6 +1381,7 @@ export class DirectGatewayServer {
                   choices: [{ index: 0, delta: { content: chunk.text }, finish_reason: null }],
                 });
               } else if (chunk.type === 'reasoning-delta' && chunk.text) {
+                outputChars += chunk.text.length;
                 if (!yieldedAny) {
                   ensureSseHeaders();
                   writeSse({
@@ -1125,6 +1431,11 @@ export class DirectGatewayServer {
                     toolCallEmittedName.set(chunk.index, nextFullName);
                   }
                 }
+                const rawArgDelta = String(chunk.argumentsDelta || '');
+                if (rawArgDelta.length > 0) {
+                  toolCallHasArgs.add(chunk.index);
+                  outputChars += rawArgDelta.length;
+                }
                 writeSse({
                   id: completionId,
                   object: 'chat.completion.chunk',
@@ -1140,7 +1451,7 @@ export class DirectGatewayServer {
                             ...(isFirst ? { id: String(chunk.id || `call_${tcIdx}`), type: 'function' } : {}),
                             function: {
                               ...(isFirst ? { name: nameDelta } : nameDelta ? { name: nameDelta } : {}),
-                              arguments: String(chunk.argumentsDelta || ''),
+                              arguments: rawArgDelta,
                             },
                           },
                         ],
@@ -1151,7 +1462,8 @@ export class DirectGatewayServer {
                 });
               } else if (chunk.type === 'block-end' && chunk.block?.type === 'tool-call') {
                 const rawArgs = typeof chunk.block.arguments === 'string' ? chunk.block.arguments : '';
-                if (rawArgs && !toolCallsByBlock.has(chunk.index)) {
+                if (!toolCallsByBlock.has(chunk.index)) {
+                  const emitArgs = rawArgs || '{}';
                   if (!yieldedAny) {
                     ensureSseHeaders();
                     writeSse({
@@ -1166,6 +1478,8 @@ export class DirectGatewayServer {
                   const tcIdx = toolCallOrder.length;
                   toolCallsByBlock.set(chunk.index, tcIdx);
                   toolCallOrder.push(chunk.index);
+                  toolCallHasArgs.add(chunk.index);
+                  outputChars += emitArgs.length;
                   writeSse({
                     id: completionId,
                     object: 'chat.completion.chunk',
@@ -1182,7 +1496,34 @@ export class DirectGatewayServer {
                               type: 'function',
                               function: {
                                 name: String(chunk.block.name || ''),
-                                arguments: rawArgs,
+                                arguments: emitArgs,
+                              },
+                            },
+                          ],
+                        },
+                        finish_reason: null,
+                      },
+                    ],
+                  });
+                } else if (!toolCallHasArgs.has(chunk.index)) {
+                  const emitArgs = rawArgs || '{}';
+                  const tcIdx = toolCallsByBlock.get(chunk.index);
+                  toolCallHasArgs.add(chunk.index);
+                  outputChars += emitArgs.length;
+                  writeSse({
+                    id: completionId,
+                    object: 'chat.completion.chunk',
+                    created,
+                    model: requestedModel,
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          tool_calls: [
+                            {
+                              index: tcIdx,
+                              function: {
+                                arguments: emitArgs,
                               },
                             },
                           ],
@@ -1200,9 +1541,13 @@ export class DirectGatewayServer {
               }
             } else {
               if (isOutputChunk(chunk)) yieldedAny = true;
-              if (chunk.type === 'text-delta' && chunk.text) textBuf += chunk.text;
-              else if (chunk.type === 'reasoning-delta' && chunk.text) reasoningBuf += chunk.text;
-              else if (chunk.type === 'tool-call-delta') {
+              if (chunk.type === 'text-delta' && chunk.text) {
+                textBuf += chunk.text;
+                outputChars += chunk.text.length;
+              } else if (chunk.type === 'reasoning-delta' && chunk.text) {
+                reasoningBuf += chunk.text;
+                outputChars += chunk.text.length;
+              } else if (chunk.type === 'tool-call-delta') {
                 let slot = toolCallsByBlock.get(chunk.index);
                 if (!slot) {
                   slot = {
@@ -1293,14 +1638,24 @@ export class DirectGatewayServer {
             });
           }
           attemptStatus = 'succeeded';
-          return { succeeded: true };
+          return {
+            succeeded: true,
+            usage: lastRawUsage,
+            ttfbMs: firstChunkAt > 0 ? Math.max(0, firstChunkAt - attemptStartedAt) : null,
+            finishReason: finishReason || '',
+            httpStatus: responseMeta.httpStatus || 200,
+            requestId: responseMeta.requestId || '',
+            wireApi: responseMeta.wireApi || effectiveProv.wireApi || 'chat',
+            outputChars,
+          };
         } catch (err) {
           if (headersSentObj.value || res.headersSent) {
+            const redactedStreamErr = safeShortMessage(err?.message || 'Stream interrupted', secrets, 240);
             if (streamMode && !res.writableEnded && !res.destroyed) {
               ensureSseHeaders();
               writeSse({
                 error: {
-                  message: safeShortMessage(err?.message || 'Stream interrupted', secrets, 240),
+                  message: redactedStreamErr,
                   type: 'server_error',
                   code: err?.code || 'stream_error',
                 },
@@ -1310,13 +1665,31 @@ export class DirectGatewayServer {
             } else if (!res.headersSent) {
               sendJson(res, 502, {
                 error: {
-                  message: safeShortMessage(err?.message || 'Stream interrupted', secrets, 240),
+                  message: redactedStreamErr,
                   type: 'server_error',
                   code: err?.code || 'stream_error',
                 },
               });
             }
-            return { terminal: true };
+            const termTtfbMs = firstChunkAt ? Math.max(1, firstChunkAt - attemptStartedAt) : null;
+            return {
+              terminal: true,
+              usage: lastRawUsage,
+              aborted: Boolean(ac.signal.aborted || err?.code === 'ABORTED'),
+              error: safeShortMessage(err?.message || 'Stream interrupted', secrets, 140),
+              httpStatus: responseMeta.httpStatus || (Number.isInteger(err?.status) ? err.status : null),
+              requestId: responseMeta.requestId || '',
+              wireApi: responseMeta.wireApi || effectiveProv.wireApi || '',
+              ttfbMs: termTtfbMs,
+              outputChars,
+              err,
+            };
+          }
+          if (err && typeof err === 'object') {
+            if (lastRawUsage) err._attemptUsage = lastRawUsage;
+            err._responseMeta = responseMeta;
+            err._ttfbMs = firstChunkAt ? Math.max(1, firstChunkAt - attemptStartedAt) : null;
+            err._outputChars = outputChars;
           }
           throw err;
         } finally {
@@ -1381,6 +1754,8 @@ export class DirectGatewayServer {
       requestedModel,
       wireOptions,
       requestEffort,
+      requestId: responseId,
+      sessionId: requestSessionId,
       onAttempt: async ({ cand, effectiveProv, ep, keyEntry, ac, secrets }) => {
         let yieldedAny = false;
         let startedStream = false;
@@ -1388,6 +1763,9 @@ export class DirectGatewayServer {
         let lastRawUsage = null;
         let nextOutputIndex = 0;
         const attemptStartedAt = Date.now();
+        let firstChunkAt = 0;
+        let finishKind = 'stop';
+        let responseMeta = { httpStatus: 0, requestId: '', wireApi: effectiveProv.wireApi || 'responses' };
         let attemptStatus = 'failed';
 
         let reasoningItem = null;
@@ -1500,10 +1878,22 @@ export class DirectGatewayServer {
             signal: ac.signal,
             fetchImpl: this.fetchImpl,
             attributionHeaders: getDefaultGatewayHeaders({ version: this.version }),
+            onResponseMeta: (meta) => {
+              if (meta) responseMeta = meta;
+            },
             secrets,
           });
 
           for await (const chunk of gen) {
+            if (
+              !firstChunkAt &&
+              (chunk.type === 'text-delta' ||
+                chunk.type === 'reasoning-delta' ||
+                chunk.type === 'tool-call-delta' ||
+                chunk.type === 'block-end')
+            ) {
+              firstChunkAt = Date.now();
+            }
             if (chunk.type === 'reasoning-delta' && chunk.text) {
               yieldedAny = true;
               const rs = openReasoningItem();
@@ -1554,6 +1944,8 @@ export class DirectGatewayServer {
             } else if (chunk.type === 'usage') {
               lastRawUsage = chunk.usage;
               lastUsage = mapUsageToResponses(chunk.usage);
+            } else if (chunk.type === 'finish') {
+              finishKind = chunk.reason?.kind || 'stop';
             }
           }
 
@@ -1649,15 +2041,28 @@ export class DirectGatewayServer {
               output_text: messageItem?.text || '',
             });
           }
+          const finishReason = mapFinishReason(finishKind, toolCallItems.size > 0);
           attemptStatus = 'succeeded';
-          return { succeeded: true };
+          return {
+            succeeded: true,
+            usage: lastRawUsage,
+            ttfbMs: firstChunkAt > 0 ? Math.max(0, firstChunkAt - attemptStartedAt) : null,
+            finishReason: finishReason || '',
+            httpStatus: responseMeta.httpStatus || 200,
+            requestId: responseMeta.requestId || '',
+            wireApi: responseMeta.wireApi || effectiveProv.wireApi || 'responses',
+            outputChars: (messageItem?.text?.length || 0) + (reasoningItem?.text?.length || 0),
+          };
         } catch (err) {
+          const respOutputChars =
+            (messageItem?.text?.length || 0) + (reasoningItem?.text?.length || 0);
           if (headersSentObj.value || res.headersSent) {
+            const redactedStreamErr = safeShortMessage(err?.message || 'Stream interrupted', secrets, 240);
             if (streamMode && !res.writableEnded && !res.destroyed) {
               ensureSseHeaders();
               writeEvent('error', {
                 error: {
-                  message: safeShortMessage(err?.message || 'Stream interrupted', secrets, 240),
+                  message: redactedStreamErr,
                   type: 'server_error',
                   code: err?.code || 'stream_error',
                 },
@@ -1666,13 +2071,31 @@ export class DirectGatewayServer {
             } else if (!res.headersSent) {
               sendJson(res, 502, {
                 error: {
-                  message: safeShortMessage(err?.message || 'Stream interrupted', secrets, 240),
+                  message: redactedStreamErr,
                   type: 'server_error',
                   code: err?.code || 'stream_error',
                 },
               });
             }
-            return { terminal: true };
+            const termTtfbMs = firstChunkAt ? Math.max(1, firstChunkAt - attemptStartedAt) : null;
+            return {
+              terminal: true,
+              usage: lastRawUsage,
+              aborted: Boolean(ac.signal.aborted || err?.code === 'ABORTED'),
+              error: safeShortMessage(err?.message || 'Stream interrupted', secrets, 140),
+              httpStatus: responseMeta.httpStatus || (Number.isInteger(err?.status) ? err.status : null),
+              requestId: responseMeta.requestId || '',
+              wireApi: responseMeta.wireApi || effectiveProv.wireApi || '',
+              ttfbMs: termTtfbMs,
+              outputChars: respOutputChars,
+              err,
+            };
+          }
+          if (err && typeof err === 'object') {
+            if (lastRawUsage) err._attemptUsage = lastRawUsage;
+            err._responseMeta = responseMeta;
+            err._ttfbMs = firstChunkAt ? Math.max(1, firstChunkAt - attemptStartedAt) : null;
+            err._outputChars = respOutputChars;
           }
           throw err;
         } finally {

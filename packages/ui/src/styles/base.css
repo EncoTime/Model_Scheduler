@@ -497,17 +497,46 @@
 .ms-root .slot-row.disabled { opacity: 0.55; }
 
 .ms-root .slot-row.is-dragging {
-  opacity: 0.65;
+  opacity: 0.35;
   border-color: var(--accent-ring, var(--accent));
   border-style: dashed;
+  background: var(--accent-bg);
 }
 
 .ms-root .slot-row.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
 }
 
 .ms-root .slot-row.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
+}
+
+.ms-root.is-pointer-dragging,
+.ms-root.is-pointer-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ms-root .ms-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  margin: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0.9;
+  border: 1.5px dashed var(--accent-ring, var(--accent));
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-menu);
+  will-change: transform;
+  overflow: hidden;
+  transform-origin: center center;
 }
 
 .ms-root .drag-handle {
@@ -552,25 +581,110 @@
   display: flex;
   align-items: stretch;
   gap: 8px;
-  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, background-color 0.14s ease;
 }
 
 .ms-root .quota-card-sortable.is-dragging {
-  opacity: 0.55;
+  opacity: 0.35;
+  border-style: dashed;
+  border-color: var(--accent-ring, var(--accent));
+  background: var(--accent-bg);
 }
 
 .ms-root .quota-card-sortable.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
 }
 
 .ms-root .quota-card-sortable.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
 }
 
 .ms-root .quota-card-drag-handle {
   align-self: center;
   margin-left: 0;
   padding: 6px 2px;
+}
+
+/* CLI Tools tab: sortable cards & hidden CLI tray */
+.ms-root .cli-card {
+  transition: opacity 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, background-color 0.14s ease;
+}
+
+.ms-root .cli-card.is-dragging {
+  opacity: 0.35;
+  border-style: dashed;
+  border-color: var(--accent-ring, var(--accent));
+  background: var(--accent-bg);
+}
+
+.ms-root .cli-card.drop-before {
+  box-shadow: inset 0 3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
+}
+
+.ms-root .cli-card.drop-after {
+  box-shadow: inset 0 -3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
+}
+
+.ms-root .cli-drag-handle {
+  margin-left: -6px;
+  padding: 3px 2px;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.ms-root .cli-drag-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ms-root .cli-hidden-popover {
+  min-inline-size: 260px;
+}
+
+.ms-root .cli-hidden-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-root .cli-hidden-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-root .cli-hidden-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.ms-root .cli-hidden-row .badge {
+  flex-shrink: 0;
+}
+
+.ms-root .cli-hidden-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: var(--hairline) solid var(--border-1);
 }
 
 .ms-root .quota-card-content {
@@ -1185,7 +1299,7 @@
   --pq-item-gap: 10px;
   --pq-sub-size: 12px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr));
   gap: var(--pq-gap);
   align-items: stretch;
   max-block-size: 460px;
@@ -1220,7 +1334,7 @@
   position: relative;
   padding: var(--pq-pad-y) var(--pq-pad-x);
   gap: var(--pq-item-gap);
-  transition: opacity 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, background-color 0.14s ease;
 }
 
 .ms-root .provider-quota-item[hidden] {
@@ -1228,15 +1342,22 @@
 }
 
 .ms-root .provider-quota-item.is-dragging {
-  opacity: 0.55;
+  opacity: 0.35;
+  border-style: dashed;
+  border-color: var(--accent-ring, var(--accent));
+  background: var(--accent-bg);
 }
 
 .ms-root .provider-quota-item.drop-before-inline {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 4px 0 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 60%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 10%, var(--bg-1));
 }
 
 .ms-root .provider-quota-item.drop-after-inline {
-  box-shadow: inset -3px 0 0 var(--accent);
+  box-shadow: inset -4px 0 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 60%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 10%, var(--bg-1));
 }
 
 .ms-root .provider-quota-head {
@@ -1301,71 +1422,6 @@
 
 .ms-root .provider-quota-empty[hidden] {
   display: none;
-}
-
-.ms-root .packy-group-more-wrap {
-  display: none;
-  align-items: center;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-group-extra {
-  display: none;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-group-more-wrap {
-  display: inline-flex;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-quota-groups {
-  flex-wrap: nowrap;
-  overflow: hidden;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-quota-groups .badge {
-  display: inline-block;
-  vertical-align: middle;
-  font-size: 10.5px;
-  line-height: 1.5;
-  padding: 1px 6px;
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-quota-groups .badge.packy-group-extra {
-  display: none;
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-group-more-btn {
-  flex-shrink: 0;
-  cursor: pointer;
-  border: var(--hairline) solid var(--border-2);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-family: inherit;
-}
-
-@media (hover: hover) {
-  .ms-root .provider-quota-grid[data-density="compact"] .packy-group-more-btn:hover {
-    color: var(--fg-1);
-    border-color: var(--accent);
-  }
-}
-
-.ms-root .provider-quota-grid[data-density="compact"] .packy-group-more-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.ms-root .packy-groups-popover-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
 }
 
 .ms-root .quota-windows {
@@ -1963,6 +2019,14 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+
+.ms-root .runs-stage-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 
 .ms-root .runs-stage-group {
@@ -2774,6 +2838,41 @@ from {
 }
 
 .ms-root .text-err { color: var(--err-fg); }
+.ms-root .text-warn { color: var(--warn-fg); }
+
+.ms-root .runs-insights-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.ms-root .runs-insights-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ms-root .runs-insight-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ms-root .btn-link-inline {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  padding: 0 2px;
+  opacity: 0.8;
+}
 
 .ms-root .text-xs { font-size: 11px; }
 
@@ -2906,15 +3005,6 @@ from {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
-}
-
-.ms-root .packy-quota-groups {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--fg-2);
 }
 
 .ms-root .field-packy-group {
@@ -3211,15 +3301,22 @@ from {
 }
 
 .ms-root .scenario-preset-row.is-dragging {
-  opacity: 0.6;
+  opacity: 0.35;
+  border-style: dashed;
+  border-color: var(--accent-ring, var(--accent));
+  background: var(--accent-bg);
 }
 
 .ms-root .scenario-preset-row.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
 }
 
 .ms-root .scenario-preset-row.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent-ring, var(--accent));
+  border-color: color-mix(in srgb, var(--accent-ring, var(--accent)) 55%, var(--border-1));
+  background: color-mix(in srgb, var(--accent-ring, var(--accent)) 8%, var(--bg-2));
 }
 
 .ms-root .scenario-preset-meta {
@@ -4151,5 +4248,8 @@ from {
 .ms-root .subtab-pill:hover {
   color: var(--fg-1);
   background: var(--bg-3);
+}
+.ms-root .btn-link-inline:hover {
+  opacity: 1;
 }
 }

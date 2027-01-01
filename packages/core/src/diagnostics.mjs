@@ -4,79 +4,18 @@
  */
 
 import { isNodeInShellPath } from './cli-manager.mjs';
-import { redactSecrets, safeShortMessage } from './redactor.mjs';
+import { redactLocalPaths, redactSecrets, safeShortMessage } from './redactor.mjs';
 import { summarizeStagePrompts } from './stage-prompts.mjs';
 import { summarizeScenarioPresets } from './scenario-presets.mjs';
+import { normalizeTraceUsage, sanitizeRequestId } from './shared/trace-metrics.mjs';
+import { computeDiagnosticsInsights } from './shared/diagnostics-insights.mjs';
 
 export const DIAGNOSTICS_FORMAT = 'model-scheduler-diagnostics/1';
 
-function stripTrailingPathPunct(seg) {
-  let out = seg;
-  while (out.length > 0) {
-    const last = out[out.length - 1];
-    if (last === ')' && (out.match(/\(/gu) || []).length >= (out.match(/\)/gu) || []).length) {
-      break;
-    }
-    if (/[.,;:!?)\]]/u.test(last)) {
-      out = out.slice(0, -1);
-    } else {
-      break;
-    }
-  }
-  return out;
-}
-
-const PATH_STOP_WORD_LOOKAHEAD =
-  '(?!(?:ENOENT|EACCES|EPERM|EBUSY|EISDIR|ENOTDIR|ECONNRESET|ETIMEDOUT|EINVAL|calling|using|from|into|with|while|when|failed|error|not|does|is|was|permission|denied)\\b)';
-const URL_TOKEN_PREFIX = '\u0000MSURL';
-
-function redactLocalPaths(text) {
-  const replaceWithTail = (match) => {
-    const clean = stripTrailingPathPunct(match);
-    const tail = match.slice(clean.length);
-    return `<local-path>${tail}`;
-  };
-  const savedUrls = [];
-  let out = String(text ?? '')
-    .replace(/file:\/\/(?:localhost)?\/(?:[A-Za-z]:[\\/]|[^\s"'<>|])+(?: [^\s"'<>|:]+)*/giu, replaceWithTail)
-    .replace(/(?:https?|wss?|ftp|socks5h?):\/\/[^\s"'<>|]+/giu, (url) => {
-      const idx = savedUrls.length;
-      savedUrls.push(url);
-      return `${URL_TOKEN_PREFIX}${idx}\u0000`;
-    });
-
-  out = out
-    .replace(/\\\\[^\s"'<>|/\\]+\\[^\s"'<>|]+/gu, replaceWithTail)
-    .replace(
-      new RegExp(
-        `(?<![A-Za-z0-9_])[A-Za-z]:(?:\\\\|\\/(?!\\/))(?:[^\\\\/\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\\\/\\s"'<>|:\\u0000]+)*[\\\\/])*[^\\\\/\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\\\/\\s"'<>|:\\u0000]+)*`,
-        'giu',
-      ),
-      replaceWithTail,
-    )
-    .replace(
-      new RegExp(
-        `(?<![A-Za-z0-9._~-])~\\/(?:[^\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\s"'<>|:\\u0000]+)*)`,
-        'giu',
-      ),
-      replaceWithTail,
-    )
-    .replace(
-      new RegExp(
-        `(?<![A-Za-z0-9._~:/-])\\/(?:Users|home|Volumes|private|var|tmp|opt|etc|mnt|srv|root|Library|Applications)\\/(?:[^\\s"'<>|\\u0000]+(?: ${PATH_STOP_WORD_LOOKAHEAD}[^\\s"'<>|:\\u0000]+)*)`,
-        'giu',
-      ),
-      replaceWithTail,
-    );
-
-  if (savedUrls.length > 0) {
-    out = out.replace(/\u0000MSURL(\d+)\u0000/gu, (_, i) => savedUrls[Number(i)] ?? '');
-  }
-  return out;
-}
+export { redactLocalPaths };
 
 export function buildDiagnosticsReport({
-  pluginVersion = '3.6.2',
+  pluginVersion = '3.7.0',
   config,
   publicKeys,
   cliStates,
@@ -85,6 +24,8 @@ export function buildDiagnosticsReport({
   colabQuota,
   providerQuotas,
   runs,
+  tokenStatsSummary = null,
+  logIssues = null,
   secrets = [],
   env = process.env,
   extraTriggerFields = null,
@@ -158,30 +99,59 @@ export function buildDiagnosticsReport({
 
   const recentRuns = (Array.isArray(runs) ? runs : [])
     .filter((r) => r && typeof r === 'object')
-    .slice(0, 15)
-    .map((r) => ({
-      id: r.id,
-      stage: r.stage,
-      mode: r.mode || 'serial',
-      pluginVersion: r.pluginVersion || null,
-      status: r.status,
-      startedAt: r.startedAt,
-      durationMs: r.durationMs,
-      winnerProviderId: r.winnerProviderId || null,
-      winnerModel: r.winnerModel || null,
-      changedFileCount: Array.isArray(r.changedFiles) ? r.changedFiles.length : 0,
-      attempts: (Array.isArray(r.attempts) ? r.attempts : [])
-        .filter((a) => a && typeof a === 'object')
-        .map((a) => ({
-          providerId: a.providerId,
-          model: a.model,
-          outcome: a.outcome,
-          failureKind: a.failureKind || null,
-          durationMs: a.durationMs ?? 0,
-          exitCode: a.exitCode ?? null,
-          error: a.error ? safeShortMessage(redactLocalPaths(redactSecrets(a.error, safeSecrets)), safeSecrets, 100) : null,
-        })),
-    }));
+    .slice(0, 40)
+    .map((r) => {
+      const rUsage = normalizeTraceUsage(r.usage);
+      return {
+        id: r.id,
+        stage: r.stage,
+        mode: r.mode || 'serial',
+        pluginVersion: r.pluginVersion || null,
+        status: r.status,
+        startedAt: r.startedAt,
+        durationMs: r.durationMs,
+        ...(r.ttfbMs !== null && r.ttfbMs !== undefined && r.ttfbMs !== '' && typeof r.ttfbMs !== 'boolean' && Number.isFinite(Number(r.ttfbMs)) && Number(r.ttfbMs) >= 0 ? { ttfbMs: Math.round(Number(r.ttfbMs)) } : {}),
+        ...(Number.isFinite(Number(r.tokensPerSec)) && Number(r.tokensPerSec) > 0 ? { tokensPerSec: Number(r.tokensPerSec) } : {}),
+        ...(r.finishReason ? { finishReason: String(r.finishReason) } : {}),
+        ...(r.presetId ? { presetId: String(r.presetId) } : {}),
+        ...(r.presetFallbackApplied ? { presetFallbackApplied: true } : {}),
+        ...(Number.isFinite(Number(r.promptChars)) && Number(r.promptChars) > 0 ? { promptChars: Math.round(Number(r.promptChars)) } : {}),
+        ...(Number.isFinite(Number(r.outputChars)) && Number(r.outputChars) > 0 ? { outputChars: Math.round(Number(r.outputChars)) } : {}),
+        ...(r.outputTruncated ? { outputTruncated: true } : {}),
+        ...(r.messageCount !== null && r.messageCount !== undefined && r.messageCount !== '' && typeof r.messageCount !== 'boolean' && Number.isInteger(Number(r.messageCount)) && Number(r.messageCount) >= 0 ? { messageCount: Number(r.messageCount) } : {}),
+        ...(r.toolCount !== null && r.toolCount !== undefined && r.toolCount !== '' && typeof r.toolCount !== 'boolean' && Number.isInteger(Number(r.toolCount)) && Number(r.toolCount) >= 0 ? { toolCount: Number(r.toolCount) } : {}),
+        ...(rUsage ? { usage: rUsage } : {}),
+        ...(r.wastedUsage && typeof r.wastedUsage === 'object' ? { wastedUsage: r.wastedUsage } : {}),
+        ...(r.colabMeta && typeof r.colabMeta === 'object' ? { colabMeta: r.colabMeta } : {}),
+        ...(r.policyReason ? { policyReason: String(r.policyReason) } : {}),
+        winnerProviderId: r.winnerProviderId || null,
+        winnerModel: r.winnerModel || null,
+        changedFileCount: Array.isArray(r.changedFiles) ? r.changedFiles.length : 0,
+        outOfScopeChangedFilesCount: Array.isArray(r.outOfScopeChangedFiles) ? r.outOfScopeChangedFiles.length : 0,
+        persistenceWarningsCount: Array.isArray(r.persistenceWarnings) ? r.persistenceWarnings.length : 0,
+        attempts: (Array.isArray(r.attempts) ? r.attempts : [])
+          .filter((a) => a && typeof a === 'object')
+          .map((a) => ({
+            providerId: a.providerId,
+            model: a.model,
+            ...(a.runner ? { runner: a.runner } : {}),
+            ...(a.wireApi ? { wireApi: a.wireApi } : {}),
+            ...(a.effort ? { effort: a.effort } : {}),
+            ...(Number.isInteger(Number(a.httpStatus)) && Number(a.httpStatus) >= 100 ? { httpStatus: Number(a.httpStatus) } : {}),
+            ...(a.finishReason ? { finishReason: String(a.finishReason) } : {}),
+            ...(a.ttfbMs !== null && a.ttfbMs !== undefined && a.ttfbMs !== '' && typeof a.ttfbMs !== 'boolean' && Number.isFinite(Number(a.ttfbMs)) && Number(a.ttfbMs) >= 0 ? { ttfbMs: Math.round(Number(a.ttfbMs)) } : {}),
+            ...(Number.isFinite(Number(a.tokensPerSec)) && Number(a.tokensPerSec) > 0 ? { tokensPerSec: Number(a.tokensPerSec) } : {}),
+            ...(Number.isInteger(Number(a.keySlot)) && Number(a.keySlot) > 0 ? { keySlot: Number(a.keySlot) } : {}),
+            ...(Number.isFinite(Number(a.cooldownTriggeredSec)) && Number(a.cooldownTriggeredSec) > 0 ? { cooldownTriggeredSec: Math.round(Number(a.cooldownTriggeredSec)) } : {}),
+            ...(a.requestId ? { requestId: sanitizeRequestId(String(a.requestId)) } : {}),
+            outcome: a.outcome,
+            failureKind: a.failureKind || null,
+            durationMs: a.durationMs ?? 0,
+            exitCode: a.exitCode ?? null,
+            error: a.error ? safeShortMessage(redactLocalPaths(redactSecrets(a.error, safeSecrets)), safeSecrets, 100) : null,
+          })),
+      };
+    });
 
   const providerQuotaSummary = {};
   for (const [id, q] of Object.entries(providerQuotas || {})) {
@@ -228,6 +198,27 @@ export function buildDiagnosticsReport({
     fetchedAt: colabQuota?.fetchedAt || null,
     errorCode: colabQuota?.errorCode || '',
   };
+
+  const sanitizedLogIssues =
+    logIssues && typeof logIssues === 'object'
+      ? {
+          ...logIssues,
+          groups: Array.isArray(logIssues.groups)
+            ? logIssues.groups.map((g) => {
+                if (!g || typeof g !== 'object') return g;
+                const clean = (v, maxLen) =>
+                  redactLocalPaths(redactSecrets(String(v ?? ''), safeSecrets)).slice(0, maxLen);
+                return {
+                  ...g,
+                  category: clean(g.category || 'plugin', 32),
+                  event: clean(g.event || 'unknown', 80),
+                  ...(g.providerId ? { providerId: clean(g.providerId, 64) } : {}),
+                  ...(typeof g.sampleMsg === 'string' ? { sampleMsg: clean(g.sampleMsg, 140) } : {}),
+                };
+              })
+            : [],
+        }
+      : null;
 
   return {
     format: DIAGNOSTICS_FORMAT,
@@ -284,6 +275,9 @@ export function buildDiagnosticsReport({
     opencodeQuota: opencodeQuotaSummary,
     colabMonitor: colabMonitorSummary,
     providerQuotas: providerQuotaSummary,
+    ...(tokenStatsSummary && typeof tokenStatsSummary === 'object' ? { tokenStats: tokenStatsSummary } : {}),
+    ...(sanitizedLogIssues ? { logIssues: sanitizedLogIssues } : {}),
+    insights: computeDiagnosticsInsights({ runs, tokenStats: tokenStatsSummary, logIssues: sanitizedLogIssues, config }),
     recentRuns,
   };
 }

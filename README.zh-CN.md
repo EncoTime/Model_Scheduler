@@ -60,7 +60,7 @@
    不同任务本来就需要不同的“工作习惯”——以前把修 Bug、游戏开发、插件开发的要求全写在一起，不仅啰嗦还会互相干扰。现在你可以同时配置多套专属预设（**默认空白零打扰**）：
    - **说口令或自动识别意图**：设置如 `debug`、`游戏开发`、`插件开发` 等关键词与适用说明，对话命中后只加载对应的那一套要求，其余预设不会占用注意力或额度。
    - **模型不符也会自动兜底**：每套预设可按需勾选偏好的模式或模型；如果导入的预设里写了你本机没配的模型，或者某个模型临时限流，运行时会自动平滑回退到你现有的全局队列继续完成任务，不会报错卡住。
-   - **AI 帮你生成与一键校准**：点 **复制 AI 模板** 就能让 AI 根据你当前真实配置的模型生成可直接导入的配置；以后换代升级模型了，点 **AI 校准** 即可一键翻新。
+   - **AI 帮你生成与一键自动校准**：点 **复制 AI 模板** 就能让 AI 根据你当前真实配置的模型生成可直接导入的配置；以后换代升级模型了，点 **自动校准** 即可一键自动修复并保存参数（如需让 AI 改写提示词正文，也可在编辑器内复制 AI 校准模板）。
    - **想开箱即用？** 前往 [预设与配置模板库 · 6 套核心通用主包](./docs/TEMPLATES.zh-CN.md#21-一键导入6-套核心通用主包推荐) 一键复制导入即可体验。
 
 <p align="center">
@@ -176,10 +176,10 @@ Windows（PowerShell，桌面端请加上 `-Profile desktop`）：
 
 **方式二：下载发布包直接安装**
 
-前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.6.2.tgz` 后执行：
+前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `dsh-model-scheduler-3.7.0.tgz` 后执行：
 
 ```bash
-dsh plugin --profile web add ./dsh-model-scheduler-3.6.2.tgz
+dsh plugin --profile web add ./dsh-model-scheduler-3.7.0.tgz
 ```
 
 如使用 DeepSeek Harness 桌面端，请将 `--profile web` 替换为 `--profile desktop`。
@@ -199,7 +199,7 @@ git clone https://github.com/EncoTime/Model_Scheduler.git
 cd Model_Scheduler
 npm install
 npm run pack:dsh
-dsh plugin --profile web add ./dist/dsh-model-scheduler-3.6.2.tgz
+dsh plugin --profile web add ./dist/dsh-model-scheduler-3.7.0.tgz
 ```
 
 ### OpenCode
@@ -236,7 +236,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform codex
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.6.2.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `codex-model-scheduler-3.7.0.zip` 并解压，再通过 `codex plugin marketplace add <解压目录>` 添加安装。
 
 ### Pi Coding Agent
 
@@ -262,7 +262,7 @@ Windows（PowerShell）：
 & ([scriptblock]::Create((Invoke-RestMethod "https://raw.githubusercontent.com/EncoTime/Model_Scheduler/main/scripts/install.ps1"))) -Platform pi
 ```
 
-也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.6.2.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
+也可以前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `pi-model-scheduler-3.7.0.tgz` 并解压到固定目录，再执行 `pi install <解压目录>`。安装后在 Pi 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式。
 
 ### Hermes Agent
 
@@ -284,7 +284,7 @@ Windows（PowerShell）：
 
 **方式二：手动下载预构建包**
 
-1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.6.2.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
+1. 前往 [GitHub Releases](https://github.com/EncoTime/Model_Scheduler/releases) 下载 `hermes-model-scheduler-3.7.0.zip` 并解压到 `~/.hermes/plugins/model-scheduler/`。
 2. 执行 `hermes plugins enable model-scheduler` 启用插件。
 3. 安装后在 Hermes 中输入 `/ms` 即可打开可视化控制台、查看队列状态或切换模式；后续更新请运行 `hermes plugins update model-scheduler`（或重新执行上方安装命令）。
 

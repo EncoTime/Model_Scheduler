@@ -518,6 +518,8 @@ export async function runPiTask({
       timeoutReason: res.timeoutReason || '',
       aborted: res.aborted,
       durationMs: res.durationMs,
+      ...(typeof res.spawnMs === 'number' ? { spawnMs: res.spawnMs } : {}),
+      ...(typeof res.ttfbMs === 'number' ? { ttfbMs: res.ttfbMs } : {}),
     };
   } finally {
     if (tempAgentDir) {

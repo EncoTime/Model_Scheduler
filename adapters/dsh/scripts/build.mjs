@@ -170,7 +170,7 @@ async function copyPackageFiles(version) {
 <h1 align="center">Model Scheduler for DeepSeek Harness</h1>
 
 <p align="center">
-  Multi-model priority routing, automatic failover, quota & balance dashboard, official CLI manager, custom multilingual triggers, optional Google Colab workbench, and a 6-language 9-tab Web Client console for <strong>DeepSeek Harness</strong>.
+  Multi-model priority routing, automatic failover, quota & balance dashboard, official CLI manager, custom multilingual triggers, optional Google Colab workbench, and a 6-language 11-tab Web Client console for <strong>DeepSeek Harness</strong>.
 </p>
 
 <p align="center">

@@ -1591,3 +1591,112 @@ test('isExecutableInPath, Windows/Linux PyPI tool dirs, uv trampoline detection,
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('CliManager.detectAll skips hidden non-required CLIs on background detect and uses 30s negative cache for missing CLIs', async () => {
+  const store = {
+    config: {
+      preferHomebrew: false,
+      cliPaths: {},
+      colabMonitor: { enabled: false },
+      providers: {
+        p_oc: { id: 'p_oc', name: 'OC', enabled: true, cli: 'opencode' },
+      },
+      routing: {
+        hiddenClis: ['pi', 'opencode'],
+      },
+    },
+    getAllSecretValues: () => [],
+  };
+  const mgr = new CliManager(store);
+  const calls = [];
+  mgr.detectOne = async (cliId, opts) => {
+    calls.push({ cliId, opts });
+    return { id: cliId, name: cliId, installed: false, checkedAt: new Date().toISOString() };
+  };
+
+  // 1. Background detectAll skips hidden non-required 'pi', still probes hidden required 'opencode'
+  await mgr.detectAll({ forceRefresh: false, checkLatest: false, includeHidden: false });
+  const probedDefault = calls.map((c) => c.cliId);
+  assert.equal(probedDefault.includes('pi'), false, 'Hidden non-required CLI pi must be skipped');
+  assert.equal(probedDefault.includes('opencode'), true, 'Hidden CLI used by enabled provider must still be probed');
+
+  // 2. Manual forceRefresh=true / includeHidden=true probes hidden 'pi'
+  calls.length = 0;
+  await mgr.detectAll({ forceRefresh: true, checkLatest: false, includeHidden: true });
+  assert.equal(calls.some((c) => c.cliId === 'pi'), true, 'Explicit includeHidden/forceRefresh must probe pi');
+
+  // 3. Negative cache TTL (30s) for missing/failed CLIs vs 5m positive cache
+  const realMgr = new CliManager(store);
+  realMgr.lastPreferHomebrew = false;
+  realMgr.lastCustomPaths.set('pi', '');
+  const now = Date.now();
+  realMgr.cache.set('pi', {
+    state: { id: 'pi', name: 'Pi CLI', installed: false, version: null, checkedAt: new Date(now - 10_000).toISOString() },
+    detectedAtMs: now - 10_000, // within 30s negative cache
+    latestCheckedAtMs: 0,
+    latestFailedAtMs: 0,
+  });
+  const cachedMiss = await realMgr.detectOne('pi', { forceRefresh: false, checkLatest: false });
+  assert.equal(cachedMiss.installed, false);
+  assert.equal(realMgr.cache.get('pi').detectedAtMs, now - 10_000, 'Should reuse negative cache within 30s');
+
+  // Expire negative cache (>30s, <5m) -> triggers re-probe (checkedAt changes)
+  const staleTs = now - 35_000;
+  realMgr.cache.set('pi', {
+    state: { id: 'pi', name: 'Pi CLI', installed: false, version: null, checkedAt: new Date(staleTs).toISOString() },
+    detectedAtMs: staleTs,
+    latestCheckedAtMs: 0,
+    latestFailedAtMs: 0,
+  });
+  await realMgr.detectOne('pi', { forceRefresh: false, checkLatest: false });
+  assert.ok(realMgr.cache.get('pi').detectedAtMs > staleTs, 'Negative cache must expire after 30s');
+
+  // 4. R1-P1-9: _getRequiredCliIds includes store.builtinProvider & explicit routing-slot runner even when hidden
+  const slotStore = {
+    builtinProvider: { id: 'agy', cli: 'agy', name: 'Antigravity' },
+    config: {
+      colabMonitor: { enabled: false },
+      providers: {
+        openai: { id: 'openai', name: 'OpenAI', kind: 'payg', cli: 'auto', wireApi: 'responses', enabled: true },
+      },
+      routing: {
+        plan: [],
+        implement: [{ id: 's1', providerId: 'openai', model: 'gpt-5', runner: 'codex', enabled: true }],
+        hiddenClis: ['codex'],
+      },
+    },
+    getAllSecretValues: () => [],
+  };
+  const slotMgr = new CliManager(slotStore);
+  const reqSet = slotMgr._getRequiredCliIds();
+  assert.equal(reqSet.has('agy'), true, 'builtinProvider.cli must be required');
+  assert.equal(reqSet.has('codex'), true, 'explicit routing-slot runner codex must remain required when hidden');
+
+  // 5. R2-P1-4: unified PackyCode provider resolves slot.tokenGroup wireApi (cc-sale -> anthropic -> claude + pi)
+  const packyStore = {
+    config: {
+      colabMonitor: { enabled: false },
+      providers: {
+        packy: {
+          id: 'packy',
+          name: 'PackyCode',
+          kind: 'payg',
+          cli: 'auto',
+          wireApi: 'chat',
+          baseUrl: 'https://cf.api.fan',
+          unifiedGroups: true,
+          enabled: true,
+        },
+      },
+      routing: {
+        plan: [],
+        implement: [{ id: 's_packy', providerId: 'packy', model: 'claude-sonnet-4-5', runner: 'auto', tokenGroup: 'cc-sale', enabled: true }],
+        hiddenClis: ['claude', 'pi'],
+      },
+    },
+    getAllSecretValues: () => [],
+  };
+  const packyReq = new CliManager(packyStore)._getRequiredCliIds();
+  assert.equal(packyReq.has('claude'), true, 'PackyCode cc-sale auto slot must require claude CLI');
+  assert.equal(packyReq.has('pi'), true, 'PackyCode anthropic auto slot must also require pi CLI');
+});

@@ -16,6 +16,7 @@ import { DEFAULT_BALANCE_TTL_SEC, ProviderBalanceCache, queryPackyTokenUsage } f
 import { fetchHttpModels, verifyAuthenticatedKeyEndpoint } from './catalog.mjs';
 import { CLI_SPECS, CliManager, locateBrewBinary, validateConfiguredCliPath } from './cli-manager.mjs';
 import { AdcDriveStatusCache, getAdcDriveStatus, uploadColabFileDirectToDrive } from './colab-drive.mjs';
+import { buildColabTraceRecord, buildPolicyTraceRecord } from './shared/trace-metrics.mjs';
 import {
   ColabIdleTracker,
   ColabOverviewCache,
@@ -440,6 +441,7 @@ export class ModelSchedulerHostService {
       String(cur.dir || '') !== String(next.dir || '')
     ) {
       this.logger.configure(next);
+      this._logIssuesCache = null;
     }
   }
 
@@ -759,9 +761,38 @@ export class ModelSchedulerHostService {
     this._syncLoggerFromStore();
   }
 
-  _guardConfigWritable() {
+  _guardConfigWritable(endpoint = '') {
     const activeRuns = this.router?.getActiveRunsSummary?.() || [];
     if (activeRuns.length > 0) {
+      const key = String(endpoint || 'config');
+      const now = Date.now();
+      if (!this._policyTraceAt) this._policyTraceAt = new Map();
+      const lastTs = this._policyTraceAt.get(key) || 0;
+      if (now - lastTs > 10_000 && typeof this.store?.appendRun === 'function') {
+        this._policyTraceAt.set(key, now);
+        const nowIso = new Date(now).toISOString();
+        const hostSurface = this.store?.hostSurface || 'app';
+        void Promise.resolve(
+          this.store.appendRun(
+            {
+              id: `policy-${randomBytes(4).toString('hex')}`,
+              stage: 'policy',
+              mode: 'serial',
+              status: 'aborted',
+              startedAt: nowIso,
+              completedAt: nowIso,
+              ...(this.store?.emitSessionId ? { hostProfile: hostSurface } : {}),
+              hostSurface,
+              ...(this.pluginVersion ? { pluginVersion: this.pluginVersion } : {}),
+              policyReason: 'config_locked',
+              durationMs: 0,
+              attempts: [],
+              error: endpoint ? `Blocked ${endpoint} while run active.` : 'Blocked config mutation while run active.',
+            },
+            { skipTokenStats: true },
+          ),
+        ).catch(() => {});
+      }
       const err = new Error(CONFIG_LOCKED_WHILE_RUNNING_MSG);
       err.code = 'CONFIG_LOCKED_WHILE_RUNNING';
       err.activeRuns = activeRuns;
@@ -919,6 +950,20 @@ export class ModelSchedulerHostService {
           id: requestedPresetId,
           notFound: true,
         };
+        void this.store
+          .appendRun(
+            buildPolicyTraceRecord({
+              reason: 'preset_not_found',
+              stage: 'summary',
+              status: 'aborted',
+              presetId: requestedPresetId,
+              detail: 'Scenario preset not found or disabled; using default routing.',
+              pluginVersion: this.pluginVersion,
+              hostSurface: this.hostProfile,
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         scenarioBlock = `[Scenario Preset "${requestedPresetId}" not found or disabled; using default routing and stage prompts.]`;
         if (this._shouldIncludeStage1Prompt(config)) {
           stage1Block = buildStage1PromptBlock(config, {
@@ -973,6 +1018,19 @@ export class ModelSchedulerHostService {
 
   async runStageTool({ stage, args = {}, signal }) {
     if (this.isNested) {
+      void this.store
+        .appendRun(
+          buildPolicyTraceRecord({
+            reason: 'nested_depth_guard',
+            stage,
+            status: 'aborted',
+            detail: 'Recursive invocation blocked (MODEL_SCHEDULER_DEPTH >= 1).',
+            pluginVersion: this.pluginVersion,
+            hostSurface: this.hostProfile,
+          }),
+          { skipTokenStats: true },
+        )
+        .catch(() => {});
       throw new Error('Recursive Model Scheduler invocation blocked (MODEL_SCHEDULER_DEPTH >= 1).');
     }
     if (signal?.aborted) {
@@ -1040,6 +1098,8 @@ export class ModelSchedulerHostService {
       sessionTitle: String(args.sessionTitle ?? '').trim(),
       conversationId: sessionId,
       presetId,
+      stagePromptChars: resolvedPrompt.text ? resolvedPrompt.text.length : 0,
+      contextSummaryChars: stage === 'plan' ? contextSummary.length : 0,
     });
 
     if (!startRes.ok) {
@@ -1113,6 +1173,32 @@ export class ModelSchedulerHostService {
 
   // ---- UI-Only Authenticated Admin RPC Dispatch ----
 
+  async _getLogIssuesCached({ force = false } = {}) {
+    const now = Date.now();
+    const version = typeof this.logger?.getStatsVersion === 'function' ? this.logger.getStatsVersion() : -1;
+    const dir = String(this.logger?.getEffectiveDir?.() || this.logger?.config?.dir || '');
+    if (
+      !force &&
+      this._logIssuesCache &&
+      this._logIssuesCache.version === version &&
+      this._logIssuesCache.dir === dir &&
+      now - this._logIssuesCache.atMs < 10_000
+    ) {
+      return this._logIssuesCache.data;
+    }
+    const data =
+      typeof this.logger?.summarizeRecentIssues === 'function'
+        ? await this.logger
+            .summarizeRecentIssues({ limit: 300, maxGroups: 15, secrets: this.store.getAllSecretValues() })
+            .catch(() => null)
+        : null;
+    const afterVersion = typeof this.logger?.getStatsVersion === 'function' ? this.logger.getStatsVersion() : -1;
+    if (afterVersion === version) {
+      this._logIssuesCache = { version: afterVersion, dir, atMs: Date.now(), data };
+    }
+    return data;
+  }
+
   async buildStatePayload({ refreshClis = false, includeStatic = true, includeLoggingMeta = true } = {}) {
     await this.reloadAndSync();
     if (refreshClis) {
@@ -1146,7 +1232,12 @@ export class ModelSchedulerHostService {
       updaterStatus: this._getUpdaterStatus(),
       packyCatalog: this._packyCatalog,
       maxTriggerCount: this._triggersModule.MAX_TRIGGER_COUNT,
-      ...(includeLoggingMeta ? { loggingMeta: await this.logger.getStats().catch(() => null) } : {}),
+      ...(includeLoggingMeta
+        ? {
+            loggingMeta: await this.logger.getStats().catch(() => null),
+            logIssues: await this._getLogIssuesCached(),
+          }
+        : {}),
       ...(includeStatic
         ? {
             templates: this._providerTemplates,
@@ -1181,7 +1272,7 @@ export class ModelSchedulerHostService {
 
     if (this._writeLockedEndpoints.has(endpoint)) {
       await this.reloadAndSync();
-      this._guardConfigWritable();
+      this._guardConfigWritable(endpoint);
     }
 
     const adapterResult = await this._handleAdapterEndpoint(endpoint, args, signal);
@@ -1491,6 +1582,8 @@ export class ModelSchedulerHostService {
         };
         const onAbort = () => controller.abort();
         signal?.addEventListener?.('abort', onAbort, { once: true });
+        const colabCreateStartedMs = Date.now();
+        const colabCreateStartedIso = new Date(colabCreateStartedMs).toISOString();
         let res;
         try {
           await this.reloadAndSync();
@@ -1515,6 +1608,30 @@ export class ModelSchedulerHostService {
             this._colabCreateProgress = null;
           }
         }
+        const colabReqAcc = args.accelerator || 'CPU';
+        const colabEffAcc = res?.selectedAccelerator || colabReqAcc;
+        void this.store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'create_runtime',
+              status: res?.ok ? 'succeeded' : controller.signal.aborted ? 'aborted' : 'failed',
+              startedAt: colabCreateStartedIso,
+              durationMs: Math.max(0, Date.now() - colabCreateStartedMs),
+              requestedAccelerator: colabReqAcc,
+              effectiveAccelerator: colabEffAcc,
+              stepDownApplied: Boolean(
+                res?.fellBack ||
+                  (res?.selectedAccelerator &&
+                    colabReqAcc &&
+                    String(res.selectedAccelerator).toUpperCase() !== String(colabReqAcc).toUpperCase()),
+              ),
+              error: res?.ok ? '' : safeShortMessage(res?.error || '', this.store.getAllSecretValues(), 160),
+              pluginVersion: this.pluginVersion,
+              hostSurface: this.hostProfile,
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         if (!res.ok) return res;
         this.colabOverviewCache.invalidateSessions();
         const ttlSec = Math.max(
@@ -1623,9 +1740,11 @@ export class ModelSchedulerHostService {
         this._colabExecController = controller;
         const onAbort = () => controller.abort();
         signal?.addEventListener?.('abort', onAbort, { once: true });
+        const colabExecStartedMs = Date.now();
+        const colabExecStartedIso = new Date(colabExecStartedMs).toISOString();
         try {
           await this.reloadAndSync();
-          return await execColabCode(this.cliManager, {
+          const execRes = await execColabCode(this.cliManager, {
             session: args.session,
             code: args.code,
             timeoutSec: args.timeoutSec ?? 120,
@@ -1633,6 +1752,37 @@ export class ModelSchedulerHostService {
             signal: controller.signal,
             secrets: this.store.getAllSecretValues(),
           });
+          void this.store
+            .appendRun(
+              buildColabTraceRecord({
+                action: 'exec',
+                status: execRes?.ok ? 'succeeded' : controller.signal.aborted ? 'aborted' : 'failed',
+                startedAt: colabExecStartedIso,
+                durationMs: Math.max(0, Date.now() - colabExecStartedMs),
+                error: execRes?.ok ? '' : safeShortMessage(execRes?.error || '', this.store.getAllSecretValues(), 160),
+                pluginVersion: this.pluginVersion,
+                hostSurface: this.hostProfile,
+              }),
+              { skipTokenStats: true },
+            )
+            .catch(() => {});
+          return execRes;
+        } catch (err) {
+          void this.store
+            .appendRun(
+              buildColabTraceRecord({
+                action: 'exec',
+                status: controller.signal.aborted ? 'aborted' : 'failed',
+                startedAt: colabExecStartedIso,
+                durationMs: Math.max(0, Date.now() - colabExecStartedMs),
+                error: safeShortMessage(err?.message || String(err), this.store.getAllSecretValues(), 160),
+                pluginVersion: this.pluginVersion,
+                hostSurface: this.hostProfile,
+              }),
+              { skipTokenStats: true },
+            )
+            .catch(() => {});
+          throw err;
         } finally {
           signal?.removeEventListener?.('abort', onAbort);
           if (this._colabExecController === controller) this._colabExecController = null;
@@ -1688,6 +1838,8 @@ export class ModelSchedulerHostService {
       case 'app_colab_upload_to_drive': {
         await this.reloadAndSync();
         const du = this.store.config.colabMonitor?.driveDirectUpload || {};
+        const uploadStartedMs = Date.now();
+        const uploadStartedIso = new Date(uploadStartedMs).toISOString();
         const res = await uploadColabFileDirectToDrive(this.cliManager, {
           session: args.session,
           remotePath: args.remotePath,
@@ -1698,6 +1850,20 @@ export class ModelSchedulerHostService {
           authMode: this._getColabAuthMode(),
           secrets: this.store.getAllSecretValues(),
         });
+        void this.store
+          .appendRun(
+            buildColabTraceRecord({
+              action: 'upload_to_drive',
+              status: res?.ok ? 'succeeded' : 'failed',
+              startedAt: uploadStartedIso,
+              durationMs: Math.max(0, Date.now() - uploadStartedMs),
+              error: res?.ok ? '' : safeShortMessage(res?.error || '', this.store.getAllSecretValues(), 160),
+              pluginVersion: this.pluginVersion,
+              hostSurface: this.hostProfile,
+            }),
+            { skipTokenStats: true },
+          )
+          .catch(() => {});
         if (
           res.ok &&
           res.createdFolder &&
@@ -2431,7 +2597,13 @@ export class ModelSchedulerHostService {
             homebrewAvailable: isHomebrewAvailableOnHost(),
           };
         }
-        const clis = await this.cliManager.detectAll({ forceRefresh: true, checkLatest });
+        const includeHidden = args.includeHidden !== false;
+        const forceRefresh = args.forceRefresh !== undefined ? Boolean(args.forceRefresh) : includeHidden;
+        const clis = await this.cliManager.detectAll({
+          forceRefresh,
+          checkLatest,
+          includeHidden: Boolean(args.includeHidden || forceRefresh || checkLatest),
+        });
         return { ok: true, clis, homebrewAvailable: isHomebrewAvailableOnHost() };
       }
 
@@ -2547,6 +2719,7 @@ export class ModelSchedulerHostService {
         this.colabIdleTracker.clearAll();
         this.colabOverviewCache.clearAll();
         this.agyQuotaCache.clear();
+        this._logIssuesCache = null;
         if (String(config.updater?.repo || '') !== prevRepo) {
           this._resetReleaseCheckerCache();
         }
@@ -2638,6 +2811,19 @@ export class ModelSchedulerHostService {
 
       case 'app_get_diagnostics': {
         await this.reloadAndSync();
+        const secrets = this.store.getAllSecretValues();
+        const rawStats = await this.store
+          .getTokenStats({ range: '1d', source: this.hostProfile === 'agy' ? 'workflow' : 'all' })
+          .catch(() => null);
+        const tokenStatsSummary = rawStats
+          ? {
+              range: rawStats.range || '1d',
+              totals: rawStats.summary || null,
+              stageBreakdown: rawStats.stageBreakdown || null,
+              topProviders: (Array.isArray(rawStats.providers) ? rawStats.providers : []).slice(0, 6),
+            }
+          : null;
+        const logIssues = await this.logger?.summarizeRecentIssues?.({ secrets }).catch(() => null);
         const report = buildDiagnosticsReport({
           pluginVersion: this.pluginVersion,
           config: this.store.getConfig(),
@@ -2649,7 +2835,9 @@ export class ModelSchedulerHostService {
           colabOverview: this.colabOverviewCache.getDisplaySnapshot({ colabQuota: this.colabQuotaCache.getCached() }),
           providerQuotas: this.providerBalanceCache.getAll(),
           runs: this.store.getRuns(),
-          secrets: this.store.getAllSecretValues(),
+          tokenStatsSummary,
+          logIssues,
+          secrets,
         });
         report.hostProfile = this.hostProfile;
         return { ok: true, diagnostics: report, report };
@@ -2677,6 +2865,7 @@ export class ModelSchedulerHostService {
         const loggingPatch = args.logging && typeof args.logging === 'object' ? args.logging : args;
         const logging = await this.store.updateLogging(loggingPatch);
         this.logger.configure(logging);
+        this._logIssuesCache = null;
         if (logging.enabled !== false) {
           await this.logger.rotateAndPrune().catch(() => {});
         }
@@ -2684,6 +2873,7 @@ export class ModelSchedulerHostService {
           ok: true,
           logging,
           loggingMeta: await this.logger.getStats().catch(() => null),
+          logIssues: await this._getLogIssuesCached({ force: true }),
           config: this.store.getConfig(),
         };
       }
@@ -2699,6 +2889,7 @@ export class ModelSchedulerHostService {
           ok: true,
           ...result,
           loggingMeta: await this.logger.getStats().catch(() => null),
+          logIssues: await this._getLogIssuesCached(),
         };
       }
 
@@ -2709,6 +2900,7 @@ export class ModelSchedulerHostService {
           deletedCount: res.deletedCount,
           entries: [],
           loggingMeta: await this.logger.getStats().catch(() => null),
+          logIssues: await this._getLogIssuesCached({ force: true }),
         };
       }
 

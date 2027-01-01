@@ -62,7 +62,12 @@ function normalizeConversationId(run) {
 }
 
 function normalizeStage(run) {
-  return String(run?.stage || '').trim().toLowerCase() === 'plan' ? 'plan' : 'implement';
+  const raw = String(run?.stage || '').trim().toLowerCase();
+  if (raw === 'plan') return 'plan';
+  if (raw === 'chat') return 'chat';
+  if (raw === 'colab') return 'colab';
+  if (raw === 'policy') return 'policy';
+  return 'implement';
 }
 
 function normalizePluginVersion(run) {
@@ -92,8 +97,9 @@ function compareEntriesAsc(a, b) {
 
 function compareChronoTupleAsc(a, b) {
   if (a.ts !== b.ts) return a.ts - b.ts;
-  const aStagePrio = a.stage === 'implement' ? 1 : 0;
-  const bStagePrio = b.stage === 'implement' ? 1 : 0;
+  const stageRank = (s) => (s === 'plan' ? 0 : s === 'implement' ? 1 : s === 'chat' ? 2 : s === 'colab' ? 3 : 4);
+  const aStagePrio = stageRank(a.stage);
+  const bStagePrio = stageRank(b.stage);
   if (aStagePrio !== bStagePrio) return aStagePrio - bStagePrio;
   return a.completedTs - b.completedTs;
 }
@@ -143,6 +149,9 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
       existingByTitle._latestActivityTs = Math.max(existingByTitle._latestActivityTs, entry.activityTs);
       existingByTitle.entries.push(entry);
       if (entry.stage === 'plan') existingByTitle.planEntries.push(entry);
+      else if (entry.stage === 'chat') existingByTitle.chatEntries.push(entry);
+      else if (entry.stage === 'colab') existingByTitle.colabEntries.push(entry);
+      else if (entry.stage === 'policy') existingByTitle.policyEntries.push(entry);
       else existingByTitle.implementEntries.push(entry);
       curBlock = existingByTitle;
       continue;
@@ -159,9 +168,25 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
         entry.normSessionTitle &&
         curBlock._normSessionTitle === entry.normSessionTitle,
     );
+    const curIsChatOnly = Boolean(
+      curBlock &&
+        curBlock.chatEntries.length > 0 &&
+        curBlock.planEntries.length === 0 &&
+        curBlock.implementEntries.length === 0,
+    );
+    const attachConsecutiveChat =
+      entry.stage === 'chat' &&
+      curIsChatOnly &&
+      !(
+        curBlock._normSessionTitle &&
+        entry.normSessionTitle &&
+        curBlock._normSessionTitle !== entry.normSessionTitle
+      );
 
     if (
       curBlock === null ||
+      (entry.stage === 'chat' && !attachConsecutiveChat) ||
+      (entry.stage !== 'chat' && curIsChatOnly) ||
       (curBlock._normSessionTitle &&
         entry.normSessionTitle &&
         curBlock._normSessionTitle !== entry.normSessionTitle) ||
@@ -174,6 +199,9 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
         entries: [],
         planEntries: [],
         implementEntries: [],
+        chatEntries: [],
+        colabEntries: [],
+        policyEntries: [],
         _normSessionTitle: entry.normSessionTitle || '',
         _normTaskTitle: entry.normTitle || '',
         _latestTs: entry.ts,
@@ -197,6 +225,9 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
 
     curBlock.entries.push(entry);
     if (entry.stage === 'plan') curBlock.planEntries.push(entry);
+    else if (entry.stage === 'chat') curBlock.chatEntries.push(entry);
+    else if (entry.stage === 'colab') curBlock.colabEntries.push(entry);
+    else if (entry.stage === 'policy') curBlock.policyEntries.push(entry);
     else curBlock.implementEntries.push(entry);
   }
 
@@ -204,8 +235,14 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
   const tasks = rawBlocks.map((block, idx) => {
     const planEntries = [...block.planEntries].sort(newestFirst);
     const implementEntries = [...block.implementEntries].sort(newestFirst);
+    const chatEntries = [...block.chatEntries].sort(newestFirst);
+    const colabEntries = [...block.colabEntries].sort(newestFirst);
+    const policyEntries = [...block.policyEntries].sort(newestFirst);
     const planRuns = planEntries.map((entry) => entry.run);
     const implementRuns = implementEntries.map((entry) => entry.run);
+    const chatRuns = chatEntries.map((entry) => entry.run);
+    const colabRuns = colabEntries.map((entry) => entry.run);
+    const policyRuns = policyEntries.map((entry) => entry.run);
 
     const blockFirstRun = block.entries[0]?.run;
     const rawKey = `${groupKey}:task:${blockFirstRun?.id || pickValidTimestampStr(blockFirstRun?.startedAt, blockFirstRun?.completedAt) || idx + 1}`;
@@ -293,7 +330,10 @@ function buildGroupTasks(groupEntries, groupKey, newestFirst) {
       totalOutputTokens,
       planRuns,
       implementRuns,
-      totalRuns: planRuns.length + implementRuns.length,
+      chatRuns,
+      colabRuns,
+      policyRuns,
+      totalRuns: planRuns.length + implementRuns.length + chatRuns.length + colabRuns.length + policyRuns.length,
       hostSurfaces,
       pluginVersions,
       latestPluginVersion,
@@ -343,18 +383,33 @@ export function groupRunsIntoTasks(runs = []) {
           entries: [],
           planEntries: [],
           implementEntries: [],
+          chatEntries: [],
+          colabEntries: [],
+          policyEntries: [],
         };
         sessionMap.set(conversationId, sessionGroup);
       }
       sessionGroup.entries.push(entry);
       if (stage === 'plan') sessionGroup.planEntries.push(entry);
+      else if (stage === 'chat') sessionGroup.chatEntries.push(entry);
+      else if (stage === 'colab') sessionGroup.colabEntries.push(entry);
+      else if (stage === 'policy') sessionGroup.policyEntries.push(entry);
       else sessionGroup.implementEntries.push(entry);
       continue;
     }
 
     let curLegacy = curLegacyBySurface.get(surface) || null;
+    const curLegacyIsChatOnly = Boolean(
+      curLegacy &&
+        curLegacy.chatEntries.length > 0 &&
+        curLegacy.planEntries.length === 0 &&
+        curLegacy.implementEntries.length === 0,
+    );
+    const stageKindMatches =
+      stage === 'chat' ? curLegacyIsChatOnly : Boolean(curLegacy && !curLegacyIsChatOnly);
     const canAttach =
       curLegacy !== null &&
+      stageKindMatches &&
       ((ts > 0 && curLegacy._latestTs > 0 && ts - curLegacy._latestTs <= PAIRING_WINDOW_MS) ||
         Boolean(curLegacy._normTitle && normTitle && curLegacy._normTitle === normTitle));
 
@@ -368,6 +423,9 @@ export function groupRunsIntoTasks(runs = []) {
         entries: [],
         planEntries: [],
         implementEntries: [],
+        chatEntries: [],
+        colabEntries: [],
+        policyEntries: [],
       };
       legacyGroups.push(group);
       curLegacy = group;
@@ -379,6 +437,9 @@ export function groupRunsIntoTasks(runs = []) {
 
     curLegacy.entries.push(entry);
     if (stage === 'plan') curLegacy.planEntries.push(entry);
+    else if (stage === 'chat') curLegacy.chatEntries.push(entry);
+    else if (stage === 'colab') curLegacy.colabEntries.push(entry);
+    else if (stage === 'policy') curLegacy.policyEntries.push(entry);
     else curLegacy.implementEntries.push(entry);
   }
 
@@ -388,8 +449,14 @@ export function groupRunsIntoTasks(runs = []) {
   const prepared = [...sessionMap.values(), ...legacyGroups].map((group, groupIdx) => {
     const planEntries = [...group.planEntries].sort(newestFirst);
     const implementEntries = [...group.implementEntries].sort(newestFirst);
+    const chatEntries = [...group.chatEntries].sort(newestFirst);
+    const colabEntries = [...group.colabEntries].sort(newestFirst);
+    const policyEntries = [...group.policyEntries].sort(newestFirst);
     const planRuns = planEntries.map((entry) => entry.run);
     const implementRuns = implementEntries.map((entry) => entry.run);
+    const chatRuns = chatEntries.map((entry) => entry.run);
+    const colabRuns = colabEntries.map((entry) => entry.run);
+    const policyRuns = policyEntries.map((entry) => entry.run);
 
     const firstEntry = group.entries[0];
     const firstRun = firstEntry.run;
@@ -444,8 +511,16 @@ export function groupRunsIntoTasks(runs = []) {
             group.implementEntries[0],
           )
         : null;
+    const latestChatEntry =
+      group.chatEntries.length > 0
+        ? group.chatEntries.reduce(
+            (latest, entry) => (compareActivityAsc(entry, latest) >= 0 ? entry : latest),
+            group.chatEntries[0],
+          )
+        : null;
     const latestPlanStatus = normalizeStatus(latestPlanEntry);
     const latestImplementStatus = normalizeStatus(latestImplementEntry);
+    const latestChatStatus = normalizeStatus(latestChatEntry);
 
     let taskTitle = '';
     for (const entry of group.entries) {
@@ -509,9 +584,13 @@ export function groupRunsIntoTasks(runs = []) {
       status,
       latestPlanStatus,
       latestImplementStatus,
+      latestChatStatus,
       planRuns,
       implementRuns,
-      totalRuns: planRuns.length + implementRuns.length,
+      chatRuns,
+      colabRuns,
+      policyRuns,
+      totalRuns: planRuns.length + implementRuns.length + chatRuns.length + colabRuns.length + policyRuns.length,
       changedFilesCount: changedFiles.size,
       sampleFile: basename(sampleSource),
       hostSurfaces,

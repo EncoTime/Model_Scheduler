@@ -136,7 +136,7 @@ async function copyPackageFiles() {
     '',
     '# Model Scheduler for Pi Coding Agent',
     '',
-    'Multi-model orchestration extension package for Pi Coding Agent with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 9-tab visual console.',
+    'Multi-model orchestration extension package for Pi Coding Agent with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 11-tab visual console.',
     '',
     '## Install',
     '',

@@ -4,6 +4,8 @@
  * ZERO `app_*` management tools are ever registered here.
  */
 
+import { buildPolicyTraceRecord } from '#core/shared/trace-metrics.mjs';
+
 const RUN_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -139,6 +141,21 @@ export function createModelSchedulerTools(service) {
       isConcurrencySafe: () => true,
       async execute(args, exec) {
         if (service.shouldYieldToAgentTeam?.(exec?.agent)) {
+          const yieldSessionId = args?.sessionId || exec?.agent?.session?.id || '';
+          void service.store
+            ?.appendRun?.(
+              buildPolicyTraceRecord({
+                reason: 'agent_teams_backoff',
+                stage: 'plan',
+                status: 'aborted',
+                sessionId: yieldSessionId,
+                detail: 'Workflow yielded to DeepSeek Harness Agent Teams.',
+                pluginVersion: service.pluginVersion || '',
+                hostSurface: service.hostProfile || 'dsh',
+              }),
+              { skipTokenStats: true },
+            )
+            ?.catch?.(() => {});
           return {
             ok: false,
             status: 'yielded',
@@ -187,6 +204,21 @@ export function createModelSchedulerTools(service) {
       isConcurrencySafe: (args) => Array.isArray(args?.targetFiles) && args.targetFiles.length > 0,
       async execute(args, exec) {
         if (service.shouldYieldToAgentTeam?.(exec?.agent)) {
+          const yieldSessionId = args?.sessionId || exec?.agent?.session?.id || '';
+          void service.store
+            ?.appendRun?.(
+              buildPolicyTraceRecord({
+                reason: 'agent_teams_backoff',
+                stage: 'implement',
+                status: 'aborted',
+                sessionId: yieldSessionId,
+                detail: 'Workflow yielded to DeepSeek Harness Agent Teams.',
+                pluginVersion: service.pluginVersion || '',
+                hostSurface: service.hostProfile || 'dsh',
+              }),
+              { skipTokenStats: true },
+            )
+            ?.catch?.(() => {});
           return {
             ok: false,
             status: 'yielded',

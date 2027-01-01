@@ -873,4 +873,88 @@ test('DSH llm-adapter records main-chat token usage for both native dsh and HTTP
   assert.equal(clearRes.deletedEvents, 2);
   const afterClear = await service.dispatchRpc('app_get_token_stats', { range: '1h', source: 'all' });
   assert.equal(afterClear.summary.totalTokens, 0);
+
+  // Verify both direct main-chat turns were recorded as stage: 'chat' execution traces without raw prompts
+  // getRuns() is newest-first: chatRuns[0] is native dsh, chatRuns[1] is HTTP
+  const chatRuns = service.store.getRuns().filter((r) => r.stage === 'chat');
+  assert.equal(chatRuns.length, 2);
+  assert.equal(chatRuns[0].sessionId, 'dsh-sess-1');
+  assert.equal(chatRuns[1].sessionId, 'dsh-sess-1');
+  assert.equal(chatRuns[0].attempts.at(-1).outcome, 'succeeded');
+  assert.equal(chatRuns[0].attempts.at(-1).runner, 'dsh');
+  assert.equal(chatRuns[1].attempts.at(-1).outcome, 'succeeded');
+  assert.equal(chatRuns[1].attempts.at(-1).runner, 'http');
+  assert.equal(JSON.stringify(chatRuns).includes('hi http'), false);
+  assert.equal(JSON.stringify(chatRuns).includes('hi native'), false);
+});
+
+test('R1-P1-7: DSH adapter preserves requestId, wireApi, effort, httpStatus, ttfbMs, outputChars on 429 and mid-stream errors', async (t) => {
+  const service = await createTempService(t);
+  const prov = await service.store.addProvider({
+    name: 'DSH Meta Relay',
+    baseUrl: 'https://dsh-meta.example.com/v1',
+    wireApi: 'chat',
+    kind: 'payg',
+    enabled: true,
+    defaultModel: 'm-meta',
+    selectedModels: ['m-meta'],
+  });
+  await service.store.addKey(prov.id, { label: 'K1', secret: 'sk-dsh-meta-1111111' });
+  await service.store.updateRouting({
+    workflowEnabled: false,
+    direct: [{ providerId: prov.id, model: 'm-meta', enabled: true, effort: 'high' }],
+  });
+
+  let step = 0;
+  const fetchImpl = async () => {
+    step++;
+    if (step === 1) {
+      const midSse = [
+        'data: {"id":"c1","choices":[{"delta":{"content":"hello"}}]}\n\n',
+        'data: {"error":{"message":"mid-stream boom"}}\n\n',
+      ].join('');
+      return new Response(midSse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream', 'x-request-id': 'dsh-req-mid' },
+      });
+    }
+    return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'x-request-id': 'dsh-req-429' },
+    });
+  };
+  const adapter = createModelSchedulerLlmAdapter(service, () => null, { fetchImpl });
+
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'first' }],
+  })) { /* drain */ }
+
+  for await (const _c of adapter.stream({
+    provider: DIRECT_PROVIDER_ID,
+    model: AUTO_FAILOVER_MODEL_ID,
+    messages: [{ role: 'user', content: 'second' }],
+  })) { /* drain */ }
+
+  await new Promise((r) => setTimeout(r, 60));
+
+  const chatRuns = service.store.getRuns().filter((r) => r.stage === 'chat');
+  assert.equal(chatRuns.length, 2);
+  // newest-first: [0]=429, [1]=mid-stream error
+  const rateRun = chatRuns[0];
+  assert.equal(rateRun.attempts[0].httpStatus, 429);
+  assert.equal(rateRun.attempts[0].requestId, 'dsh-req-429');
+  assert.equal(rateRun.attempts[0].wireApi, 'chat');
+  assert.equal(rateRun.attempts[0].effort, 'high');
+
+  const midRun = chatRuns[1];
+  assert.equal(typeof midRun.ttfbMs, 'number');
+  assert.equal(midRun.outputChars, 5);
+  assert.equal(midRun.attempts[0].keySlot, 1);
+  assert.equal(midRun.attempts[0].wireApi, 'chat');
+  assert.equal(midRun.attempts[0].effort, 'high');
+  assert.equal(midRun.attempts[0].httpStatus, 200);
+  assert.equal(midRun.attempts[0].requestId, 'dsh-req-mid');
+  assert.equal(typeof midRun.attempts[0].ttfbMs, 'number');
 });

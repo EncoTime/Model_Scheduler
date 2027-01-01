@@ -1,6 +1,12 @@
+import { applyVisibleCliOrder, normalizeCliIdList, resolveCliDisplayOrder } from '#core/shared/quota-card-order.mjs';
+import { computeVerticalDropIndex } from '#core/shared/drag-reorder.mjs';
+
 export function createClisTab(ctx) {
   const {
+    GRIP_ICON_SVG,
     byId,
+    clearActivePointerDragCleanup,
+    createDragGhost,
     domId,
     idAttrs,
     qs,
@@ -11,6 +17,7 @@ export function createClisTab(ctx) {
     esc,
     escapeAttrSelectorValue,
     fetchColabQuota,
+    flushDeferredDragUpdates,
     formatCliJobStateI18n,
     isConfigLockedByActiveRun,
     panelRoot,
@@ -19,6 +26,7 @@ export function createClisTab(ctx) {
     renderInfoTip,
     renderRunningLockBanner,
     runMutation,
+    setActivePointerDragCleanup,
     showToast,
     syncColabTabVisibility,
     syncHeaderHealth,
@@ -31,34 +39,45 @@ export function createClisTab(ctx) {
 
   function renderClisTab() {
     const CLI_DISPLAY_ORDER = (typeof platformProfile !== 'undefined' && Array.isArray(platformProfile?.cliDisplayOrder)) ? platformProfile.cliDisplayOrder : ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh', 'pi'];
-    const clis = Object.values(uiState.data.clis || {}).filter((c) => c && typeof c === 'object').sort((a, b) => {
-      const ia = CLI_DISPLAY_ORDER.indexOf(a.id);
-      const ib = CLI_DISPLAY_ORDER.indexOf(b.id);
-      return (ia === -1 ? CLI_DISPLAY_ORDER.length : ia) - (ib === -1 ? CLI_DISPLAY_ORDER.length : ib);
-    });
+    const cliById = new Map(
+      Object.values(uiState.data.clis || {}).filter((c) => c && typeof c === 'object' && typeof c.id === 'string').map((c) => [c.id, c]),
+    );
+    const routingCfg = uiState.data.config?.routing || {};
+    const orderedIds = resolveCliDisplayOrder(routingCfg.cliOrder, CLI_DISPLAY_ORDER, [...cliById.keys()]);
+    const clis = orderedIds.map((id) => cliById.get(id)).filter(Boolean);
+    const hiddenIdSet = new Set((Array.isArray(routingCfg.hiddenClis) ? routingCfg.hiddenClis : []).filter((id) => cliById.has(id)));
+    const visibleClis = clis.filter((c) => !hiddenIdSet.has(c.id));
+    const hiddenClis = clis.filter((c) => hiddenIdSet.has(c.id));
     const showHomebrewToggle = Boolean(uiState.data.homebrewAvailable) || clis.some((c) => Boolean(c.homebrewAvailable));
     const preferHomebrew = uiState.data.config?.preferHomebrew !== false;
     const configLocked = isConfigLockedByActiveRun();
+    const cliDragHint = tr('dragHint');
+    const canReorderClis = visibleClis.length > 1;
 
-    const cards = clis
-      .map((c) => {
+    const renderCliStatusBadge = (c) => {
+      const job = c.installJob || { state: 'idle', action: 'install' };
+      const isRunning = job.state === 'running';
+      if (isRunning && job.action === 'uninstall') return `<span class="badge badge-warn">${esc(tr('cliUninstalling'))}</span>`;
+      if (isRunning) return `<span class="badge badge-info">${esc(tr('cliInstalling'))}</span>`;
+      if (!c.installed) {
+        return c.optional
+          ? `<span class="badge badge-muted">${esc(tr('colabOptionalNotInstalled'))}</span>`
+          : `<span class="badge badge-warn">${esc(tr('notInstalled'))}</span>`;
+      }
+      return c.updateAvailable
+        ? `<span class="badge badge-info">${esc(tr('cliUpgradable', { cur: c.version, latest: c.latestVersion }))}</span>`
+        : `<span class="badge badge-ok">${esc(tr('readyInstalled'))}${c.version ? ` v${esc(c.version)}` : ''}</span>`;
+    };
+
+    const cards = visibleClis
+      .map((c, cardIdx) => {
         const job = c.installJob || { state: 'idle', action: 'install' };
         const isRunning = job.state === 'running';
         const isUninstalling = isRunning && job.action === 'uninstall';
         const isInstalling = isRunning && !isUninstalling;
         const isConfirmingUninstall = !configLocked && uiState.confirmUninstallCliId === c.id && c.installed && !isRunning;
-        const isOptional = Boolean(c.optional);
-        const badge = isUninstalling
-          ? `<span class="badge badge-warn">${esc(tr('cliUninstalling'))}</span>`
-          : isInstalling
-            ? `<span class="badge badge-info">${esc(tr('cliInstalling'))}</span>`
-            : !c.installed
-              ? isOptional
-                ? `<span class="badge badge-muted">${esc(tr('colabOptionalNotInstalled'))}</span>`
-                : `<span class="badge badge-warn">${esc(tr('notInstalled'))}</span>`
-              : c.updateAvailable
-                ? `<span class="badge badge-info">${esc(tr('cliUpgradable', { cur: c.version, latest: c.latestVersion }))}</span>`
-                : `<span class="badge badge-ok">${esc(tr('readyInstalled'))}${c.version ? ` v${esc(c.version)}` : ''}</span>`;
+        const badge = renderCliStatusBadge(c);
+        const logDefaultOpen = isRunning || job.state === 'failed';
 
         const installBtnLabel = isInstalling
           ? tr('cliInstallRunning')
@@ -92,9 +111,14 @@ export function createClisTab(ctx) {
             : '';
 
         return `
-          <section class="card">
+          <section class="card cli-card" data-cli-card-id="${esc(c.id)}" data-cli-card-idx="${cardIdx}">
             <div class="card-header">
               <div class="card-title-row">
+                ${
+                  canReorderClis
+                    ? `<button type="button" class="drag-handle cli-drag-handle" data-cli-drag-idx="${cardIdx}" data-cli-drag-id="${esc(c.id)}" title="${esc(cliDragHint)}" aria-label="${esc(`${c.name} · ${cliDragHint}`)}"${configLocked ? ' disabled' : ''}>${GRIP_ICON_SVG}</button>`
+                    : ''
+                }
                 <h2 class="card-title">${esc(c.name)}</h2>
                 ${c.id === 'colab' ? renderInfoTip({ id: 'cli-colab-desc', title: c.name, text: tr('colabCliDesc') }) : ''}
               </div>
@@ -117,6 +141,7 @@ export function createClisTab(ctx) {
               }
               <button type="button" class="btn btn-sm" data-cli-detect="${esc(c.id)}" ${isRunning ? 'disabled' : ''}>${esc(tr('cliDetect'))}</button>
               ${uninstallControls}
+              <button type="button" class="btn btn-ghost btn-sm" data-cli-hide="${esc(c.id)}" title="${esc(tr('cliHide'))}"${configLocked ? ' disabled' : ''}>${esc(tr('cliHide'))}</button>
             </div>
 
             <details data-details-id="cli-path-${esc(c.id)}">
@@ -131,7 +156,7 @@ export function createClisTab(ctx) {
 
             ${
               job.log
-                ? `<details data-details-id="cli-log-${esc(c.id)}" data-default-open="${isRunning || job.state === 'failed' ? '1' : '0'}" ${isRunning || job.state === 'failed' ? 'open' : ''}>
+                ? `<details data-details-id="cli-log-${esc(c.id)}" data-default-open="${logDefaultOpen ? '1' : '0'}" data-collapse-on-settle="1" ${logDefaultOpen ? 'open' : ''}>
                     <summary>${esc(tr(logSummaryKey, { state: formatCliJobStateI18n(uiState.lang, job.state), code: job.errorCode ? ` · ${job.errorCode}` : '' }))}</summary>
                     <pre class="log-pre mt-2" data-log-pre-id="cli-log-${esc(c.id)}">${esc(job.log)}</pre>
                   </details>`
@@ -140,6 +165,43 @@ export function createClisTab(ctx) {
           </section>`;
       })
       .join('');
+
+    let hiddenTrayHtml = '';
+    if (hiddenClis.length > 0) {
+      const trayPopId = domId('tip-cli-hidden-tray');
+      const trayTitle = tr('cliHiddenTrayTitle');
+      const trayRows = hiddenClis
+        .map(
+          (c) => `<li class="cli-hidden-row">
+              <span class="cli-hidden-name" title="${esc(c.name)}">${esc(c.name)}</span>
+              ${renderCliStatusBadge(c)}
+              <button type="button" class="btn btn-sm" data-cli-unhide="${esc(c.id)}"${configLocked ? ' disabled' : ''}>${esc(tr('cliUnhide'))}</button>
+            </li>`,
+        )
+        .join('');
+      hiddenTrayHtml = `<span class="info-tip cli-hidden-tray">
+          <button
+            type="button"
+            class="btn btn-sm cli-hidden-tray-btn"
+            popovertarget="${esc(trayPopId)}"
+            data-info-tip-trigger="${esc(trayPopId)}"
+            aria-expanded="false"
+            aria-controls="${esc(trayPopId)}"
+          >${esc(tr('cliHiddenTrayBtn', { count: hiddenClis.length }))}</button>
+          <div id="${esc(trayPopId)}" class="info-tip-popover cli-hidden-popover" popover="auto" role="dialog" aria-label="${esc(trayTitle)}" data-info-tip-popover="${esc(trayPopId)}">
+            <div class="info-tip-popover-head">
+              <strong class="info-tip-popover-title">${esc(trayTitle)}</strong>
+              <button type="button" class="info-tip-close" popovertarget="${esc(trayPopId)}" popovertargetaction="hide" data-info-tip-close="${esc(trayPopId)}" aria-label="${esc(tr('infoTipClose'))}">×</button>
+            </div>
+            <ul class="cli-hidden-list" role="list">${trayRows}</ul>
+            ${
+              hiddenClis.length > 1
+                ? `<div class="cli-hidden-footer"><button type="button" class="btn btn-sm" data-cli-unhide-all="1"${configLocked ? ' disabled' : ''}>${esc(tr('cliShowAll'))}</button></div>`
+                : ''
+            }
+          </div>
+        </span>`;
+    }
 
     return `
       ${renderRunningLockBanner()}
@@ -159,9 +221,10 @@ export function createClisTab(ctx) {
           }
           <button type="button" class="btn btn-sm" ${idAttrs("btn-detect-all-clis")}>${esc(tr('detectAllClis'))}</button>
           <button type="button" class="btn btn-sm" ${idAttrs("btn-check-latest-clis")}>${esc(tr('checkCliUpdates'))}</button>
+          ${hiddenTrayHtml}
         </div>
       </div>
-      ${cards}`;
+      ${cards || `<section class="card"><div class="muted">${esc(tr('cliAllHiddenHint'))}</div></section>`}`;
   }
 
 
@@ -261,7 +324,7 @@ export function createClisTab(ctx) {
   };
 
   byId('btn-detect-all-clis')?.addEventListener('click', (ev) => {
-    void runCliDetectAction(ev.currentTarget, { checkLatest: false }, 'toastCliDetected');
+    void runCliDetectAction(ev.currentTarget, { checkLatest: false, includeHidden: true, forceRefresh: true }, 'toastCliDetected');
   });
 
   byId('btn-check-latest-clis')?.addEventListener('click', (ev) => {
@@ -366,6 +429,190 @@ export function createClisTab(ctx) {
         void fetchColabQuota({ forceRefresh: true, silent: true });
       }
     });
+  });
+
+  // ---- CLI card order & hidden CLI tray (persisted as routing.cliOrder / routing.hiddenClis) ----
+  const readFullCliOrder = () => {
+    const defaults = Array.isArray(platformProfile?.cliDisplayOrder)
+      ? platformProfile.cliDisplayOrder
+      : ['agy', 'colab', 'codex', 'claude', 'opencode', 'dsh', 'pi'];
+    return resolveCliDisplayOrder(
+      uiState.data?.config?.routing?.cliOrder,
+      defaults,
+      Object.keys(uiState.data?.clis || {}),
+    );
+  };
+  const readVisibleCliIds = () =>
+    [...panelRoot.querySelectorAll('[data-cli-card-id]')]
+      .map((el) => String(el.dataset.cliCardId || '').trim())
+      .filter(Boolean);
+
+  const saveCliDisplayPrefs = async (btn, routingPatch, toastText, afterSave) => {
+    if (isConfigLockedByActiveRun()) return false;
+    const startTab = uiState.tab;
+    let applied = false;
+    const ok = await runMutation(
+      btn,
+      async (epoch) => {
+        const res = await callTool('app_save_routing', { routing: routingPatch });
+        if (epoch !== uiState.stateEpoch) return;
+        if (res?.config) uiState.data.config = res.config;
+        applied = true;
+        showToast(toastText);
+        if (uiState.tab === startTab) render({ preserveView: true });
+        else deferOrRenderForTabs(['clis']);
+        afterSave?.();
+      },
+      { configLockedAction: true },
+    );
+    return ok && applied;
+  };
+
+  const saveVisibleCliOrder = (nextVisibleIds, afterSave) =>
+    saveCliDisplayPrefs(
+      null,
+      { cliOrder: applyVisibleCliOrder(readFullCliOrder(), nextVisibleIds) },
+      tr('toastCliOrderSaved'),
+      afterSave,
+    );
+
+  const focusCliHandle = (cliId) => {
+    panelRoot
+      .querySelector(`[data-cli-drag-id="${escapeAttrSelectorValue(cliId)}"]`)
+      ?.focus({ preventScroll: false });
+  };
+
+  panelRoot.querySelectorAll('[data-cli-drag-idx]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || uiState.dragging || isConfigLockedByActiveRun() || handle.disabled) return;
+      const rowEls = [...panelRoot.querySelectorAll('[data-cli-card-idx]')];
+      const fromIdx = Number(handle.dataset.cliDragIdx);
+      if (rowEls.length <= 1 || !Number.isInteger(fromIdx) || fromIdx < 0 || fromIdx >= rowEls.length) return;
+      ev.preventDefault();
+      let captured = false;
+      try {
+        handle.setPointerCapture(ev.pointerId);
+        captured = Boolean(handle.hasPointerCapture?.(ev.pointerId));
+      } catch {
+        // fall back to window listeners
+      }
+      const moveTarget = captured ? handle : window;
+      uiState.dragging = true;
+      const sourceRow = rowEls[fromIdx];
+      sourceRow?.classList.add('is-dragging');
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const ghost = createDragGhost(sourceRow, ev);
+      let insertIdx = fromIdx;
+      const clearMarkers = () => rowEls.forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+      const onMove = (moveEv) => {
+        if (moveEv.pointerId !== ev.pointerId) return;
+        clearMarkers();
+        const ghostRect = ghost.update(moveEv.clientX, moveEv.clientY);
+        const res = computeVerticalDropIndex(rowRects, fromIdx, ghostRect.top, ghostRect.height);
+        insertIdx = res.insertIdx;
+        if (res.indicatorIdx >= 0 && rowEls[res.indicatorIdx]) {
+          rowEls[res.indicatorIdx].classList.add(res.indicatorSide === 'after' ? 'drop-after' : 'drop-before');
+        }
+      };
+      let cleaned = false;
+      const cleanup = ({ flush = true } = {}) => {
+        if (cleaned) return;
+        cleaned = true;
+        clearActivePointerDragCleanup(abortDrag);
+        uiState.dragging = false;
+        clearMarkers();
+        ghost.destroy();
+        sourceRow?.classList.remove('is-dragging');
+        moveTarget.removeEventListener('pointermove', onMove);
+        moveTarget.removeEventListener('pointerup', onUp);
+        moveTarget.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onEscape);
+        if (captured) handle.removeEventListener('lostpointercapture', onCancel);
+        try {
+          if (captured && handle.hasPointerCapture?.(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        if (flush) flushDeferredDragUpdates();
+      };
+      const abortDrag = () => cleanup({ flush: false });
+      setActivePointerDragCleanup(abortDrag);
+      const onCancel = (cancelEv) => {
+        if (cancelEv?.pointerId !== undefined && cancelEv.pointerId !== ev.pointerId) return;
+        cleanup();
+      };
+      const onEscape = (keyEv) => {
+        if (keyEv.key === 'Escape') {
+          keyEv.preventDefault();
+          cleanup();
+        }
+      };
+      const onUp = async (upEv) => {
+        if (upEv?.pointerId !== undefined && upEv.pointerId !== ev.pointerId) return;
+        const visibleIds = readVisibleCliIds();
+        const didMove = insertIdx !== fromIdx && insertIdx >= 0 && insertIdx < visibleIds.length;
+        if (didMove) {
+          uiState.pendingToolResult = null;
+          uiState.pendingRenderAfterDrag = false;
+        }
+        cleanup({ flush: !didMove });
+        if (!didMove) return;
+        const nextVisibleIds = [...visibleIds];
+        const [moved] = nextVisibleIds.splice(fromIdx, 1);
+        nextVisibleIds.splice(insertIdx, 0, moved);
+        await saveVisibleCliOrder(nextVisibleIds);
+      };
+      moveTarget.addEventListener('pointermove', onMove);
+      moveTarget.addEventListener('pointerup', onUp);
+      moveTarget.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onEscape);
+      if (captured) handle.addEventListener('lostpointercapture', onCancel);
+    });
+
+    handle.addEventListener('keydown', async (ev) => {
+      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+      if (isConfigLockedByActiveRun() || uiState.dragging || handle.disabled) return;
+      const visibleIds = readVisibleCliIds();
+      const idx = Number(handle.dataset.cliDragIdx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= visibleIds.length) return;
+      const target = ev.key === 'ArrowUp' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= visibleIds.length) return;
+      ev.preventDefault();
+      const movedId = visibleIds[idx];
+      const nextVisibleIds = [...visibleIds];
+      [nextVisibleIds[idx], nextVisibleIds[target]] = [nextVisibleIds[target], nextVisibleIds[idx]];
+      await saveVisibleCliOrder(nextVisibleIds, () => queueMicrotask(() => focusCliHandle(movedId)));
+    });
+  });
+
+  const currentHiddenClis = () => normalizeCliIdList(uiState.data?.config?.routing?.hiddenClis);
+  const cliName = (cliId) => uiState.data?.clis?.[cliId]?.name || cliId;
+
+  panelRoot.querySelectorAll('[data-cli-hide]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cliId = btn.dataset.cliHide;
+      if (!cliId) return;
+      const nextHidden = normalizeCliIdList([...currentHiddenClis(), cliId]);
+      if (uiState.confirmUninstallCliId === cliId) uiState.confirmUninstallCliId = null;
+      void saveCliDisplayPrefs(btn, { hiddenClis: nextHidden }, tr('toastCliHidden', { name: cliName(cliId) }));
+    });
+  });
+
+  panelRoot.querySelectorAll('[data-cli-unhide]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cliId = btn.dataset.cliUnhide;
+      if (!cliId) return;
+      const nextHidden = currentHiddenClis().filter((id) => id !== cliId);
+      void saveCliDisplayPrefs(btn, { hiddenClis: nextHidden }, tr('toastCliShown', { name: cliName(cliId) }), () =>
+        queueMicrotask(() => {
+          panelRoot.querySelector(`[data-cli-card-id="${escapeAttrSelectorValue(cliId)}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }),
+      );
+    });
+  });
+
+  panelRoot.querySelector('[data-cli-unhide-all]')?.addEventListener('click', (ev) => {
+    void saveCliDisplayPrefs(ev.currentTarget, { hiddenClis: [] }, tr('toastCliShownAll'));
   });
   }
 

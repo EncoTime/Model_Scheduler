@@ -260,7 +260,7 @@ export async function syncHermesHostConfig({
       'Existing "providers" uses inline flow-style YAML ({ ... }). Convert it to block style before syncing.',
     );
   }
-  const providersHeaderRe = /^providers:[ \t]*(?:\{\s*\})?[ \t]*(?:#.*)?$/mu;
+  const providersHeaderRe = /^providers:[ \t]*(?:\{\s*\}|null|Null|NULL|~)?[ \t]*(?:#.*)?$/mu;
   const headerMatch = providersHeaderRe.exec(cleaned);
 
   let nextRaw;
@@ -277,7 +277,9 @@ export async function syncHermesHostConfig({
       entryIndent,
       stepIndent: entryIndent.includes('\t') ? '\t' : '  ',
     });
-    const replacedHeader = headerMatch[0].replace(/\{\s*\}/u, '').trimEnd();
+    const replacedHeader = headerMatch[0]
+      .replace(/^providers:[ \t]*(?:\{\s*\}|null|Null|NULL|~)/u, 'providers:')
+      .trimEnd();
     nextRaw = trimmedAfter
       ? `${before}${replacedHeader}\n${snippet}\n${trimmedAfter}\n`
       : `${before}${replacedHeader}\n${snippet}\n`;
@@ -288,7 +290,18 @@ export async function syncHermesHostConfig({
       models,
       nestedUnderProviders: false,
     });
-    nextRaw = cleaned ? `${cleaned}\n\n${snippet}\n` : `${snippet}\n`;
+    const docEndMatch = !cleaned
+      ? null
+      : /^\.\.\.[ \t]*(?:#.*)?$/u.exec(cleaned) || /\n(\.\.\.[ \t]*(?:#.*)?)\s*$/u.exec(cleaned);
+    if (docEndMatch) {
+      const marker = docEndMatch[1] || docEndMatch[0];
+      const bodyBeforeMarker = docEndMatch[1] ? cleaned.slice(0, docEndMatch.index).trimEnd() : '';
+      nextRaw = bodyBeforeMarker
+        ? `${bodyBeforeMarker}\n\n${snippet}\n${marker}\n`
+        : `${snippet}\n${marker}\n`;
+    } else {
+      nextRaw = cleaned ? `${cleaned}\n\n${snippet}\n` : `${snippet}\n`;
+    }
   }
 
   const eol = existingRaw.includes('\r\n') ? '\r\n' : '\n';

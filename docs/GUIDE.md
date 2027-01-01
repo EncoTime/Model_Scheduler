@@ -87,8 +87,8 @@ Each connected quota source renders its own card with an independent refresh but
 
 The **API Provider Balances** card unifies enabled API-key providers that support balance queries (such as DeepSeek, OpenRouter, Kimi, MiniMax Token Plan, and balance-capable multi-group relays—providers without balance APIs are hidden automatically) with a rule-driven adaptive layout—click the **`?`** icon beside the title to review layout rules anytime:
 
-- **Automatic columns & orphan balancing**: Computes columns from panel width, balances 2–3 row grids cleanly (e.g., `3 + 2` for 5 cards instead of a lone orphan), and switches to compact density automatically when many providers are configured.
-- **Compact `+N` group folding**: Multi-group relay cards show the first 2 group chips plus a `+N` popover button in compact view so every row stays aligned.
+- **Balance only, 4 per row**: Each card shows just the provider name and its current balance (e.g., `Remaining $86.70`). Usage bars, used/total amounts, and group chips are gone, so up to 4 cards fit on each row. The amount badge turns yellow or red when the balance runs low.
+- **Horizontal-first & responsive**: With fewer than 4 providers, cards line up in a single row that spans the full width; narrower panels automatically drop to 3 / 2 / 1 columns, and long lists switch to compact spacing.
 - **Minimalist filter & search**: When cards exceed the scroll height budget, an inline **All / Issues & Low** filter and live search input appear automatically.
 - **2D drag & keyboard reorder**: Drag any provider card (or use arrow keys) to customize display order. Unlimited tokens display clearly as **Unlimited**.
 
@@ -142,15 +142,16 @@ Switch modes anytime from the dropdown on each queue header (and pick concurrenc
 
 ![Annotated Scenario Presets Panel](./images/guide-scenario-presets-en.png)
 
-> Red callouts in the image: ① Copy AI Template ② Import JSON ③ New Preset ④ Per-preset AI Calibrate button ⑤ Folded Default General Prompts
+> Red callouts in the image: ① Copy AI Template ② Import JSON ③ New Preset ④ Per-preset Calibrate button ⑤ Folded Default General Prompts
 
-Directly below **Detail Planning** and **Implementation**, the **Scenario Presets & Stage Prompts** drawer starts collapsed and empty (zero overhead). It lets you maintain up to **12** task-specific presets that stay isolated from each other—only the single matched preset is loaded for a given task.
+Directly below **Detail Planning** and **Implementation**, the **Scenario Presets & Stage Prompts** drawer starts collapsed and empty (zero overhead) and remembers whether you left it open or collapsed across saves and reopens. It lets you maintain up to **12** task-specific presets that stay isolated from each other—only the single matched preset is loaded for a given task.
 
 - **Toolbar Buttons**
 
 | Button | What Happens When Clicked | Best Used For |
 | :--- | :--- | :--- |
 | **Info `!`** | Opens a concise card explaining matching order and automatic fallback. | Quick first-time check. |
+| **Calibrate All** | Automatically calibrates and saves every preset needing adaptation in one click while keeping the drawer open. | Best right after swapping models or editing your queue. |
 | **Copy AI Template** | Copies a prompt bundled with your live model queues and existing preset IDs/keywords. | Asking AI to generate conflict-free presets tailored to your setup (see [Section 4.2.1](#421-generate-custom-presets-with-copy-ai-template-paste-the-whole-reply)). |
 | **Export All** | Opens a JSON preview with **Copy** and **Download .json** buttons. | Backups or sharing presets (guaranteed secret-free). |
 | **Import JSON** | Opens the import drawer (file picker or paste box for JSON / full AI replies). | Importing the Section 3 examples in seconds (see [Section 4.1.1](#411-one-click-import-merge-vs-replace)). |
@@ -165,7 +166,7 @@ Directly below **Detail Planning** and **Implementation**, the **Scenario Preset
 | Stage pill | E.g. `S1·S2·S3` shows which stages have active custom instructions. |
 | **Compatibility badge** | • `Follows global` (green): Works with any queue.<br>• `Preferred ready` (green): All preferred models are active.<br>• `Calibrate advised` (blue + `!`): Active models changed since authoring, or Stage 2 uses a web-only/API-only slot.<br>• `Model mismatch · Fallback` (yellow + `!`): Preferred model isn't active or queue has fewer than 2 slots; **runs still succeed by falling back to your global queue**. |
 | **Enable switch** | Turns the preset on/off without deleting it. |
-| **AI Calibrate** | Copies a calibration prompt specifically for this preset with detected mismatches. |
+| **Calibrate** | Automatically repairs and saves missing preferred models, downgraded modes, HTTP-only Stage 2 file-tool warnings, and stale authored model snapshots against your live routing queue. To have AI revise prompt prose as well, click **Copy AI Calibrate Prompt** inside the preset editor footer. |
 | **Export / Edit / Remove** | Export a single preset JSON, edit fields, or delete it. |
 
 - **Editor Fields**
@@ -181,7 +182,7 @@ Directly below **Detail Planning** and **Implementation**, the **Scenario Preset
 | **Model & Routing Preferences (Optional)** | Override Stage 2/3 mode (default **Inherit global**), pick up to 4 preferred models from active slots (missing imported models appear with a removable `×` warning chip), and toggle the local file-read warning. | Unavailable preferred models automatically fall back to your global queue without blocking runs. |
 
 - **Folded Default General Prompts (Bottom Drawer)**
-  - All 3 switches default to OFF. Applies **only when no scenario preset matches**—matched presets never stack with default prompts, preventing conflicting instructions.
+  - All 3 switches default to OFF, and the drawer also remembers its open/collapsed state. Applies **only when no scenario preset matches**—matched presets never stack with default prompts, preventing conflicting instructions.
 
 ![Annotated Scenario Preset JSON Import Drawer](./images/guide-scenario-import-en.png)
 
@@ -263,7 +264,9 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 
 ![Annotated CLI Tools Tab](./images/guide-clis-en.png)
 
-> Red callouts in the image: ① Detect All button ② One-click Install / Upgrade button ③ Show Google Colab toggle
+> Red callouts in the image: ① Detect All button ② One-click Install / Upgrade button ③ Show Google Colab toggle ④ 6-dot drag handle to reorder CLIs ⑤ Hidden CLIs tray button
+
+- **Install logs collapse automatically**: Clicking Install / Upgrade expands a live install log under the card. Model Scheduler keeps tracking the job, and **once the install or update succeeds the log collapses on its own** so the card returns to its compact state (failed installs keep the log open so you can see why).
 
 #### 2.5.1 One-Click Detect, Install, Upgrade & Uninstall
 
@@ -271,7 +274,13 @@ Click **`+`** beside the provider pills to search and add from **33 ready-made p
 - **Install / Upgrade / Reinstall**: Runs the official installer in the background with expandable live logs.
 - **Detect / Uninstall**: Re-checks a single CLI or uninstalls it with a two-step confirmation button.
 
-#### 2.5.2 Homebrew Preference, Custom Paths & Colab Toggle
+#### 2.5.2 Reorder CLIs & Hide the Ones You Don't Use
+
+- **Drag to reorder**: Drag the 6-dot handle to the left of each CLI card title up or down, or focus the handle and press `↑` / `↓`. The order is saved automatically.
+- **Hide a CLI**: Click **Hide** at the end of a card's button row. The CLI leaves the list and is collected under the **Hidden CLIs · N** button at the top right.
+- **Show it again**: Open **Hidden CLIs · N** and click **Show** next to any CLI, or **Show all** when several are hidden. Hiding only affects this page—it never uninstalls the tool or changes routing.
+
+#### 2.5.3 Homebrew Preference, Custom Paths & Colab Toggle
 
 - **Manage via Homebrew** (macOS): Applies to newly installed or reinstalled CLIs; upgrades always preserve the original installation method.
 - **Custom Path**: Expand to enter a full executable path when a CLI lives outside your default path (leave blank to auto-detect).
@@ -385,12 +394,14 @@ Pick a `.json` file or paste backup JSON and click **Verify & Import**. API keys
 #### 2.10.1 Run History, Scenario Preset Badges, Files & Token Counts
 
 - Left sidebar groups runs by conversation (workspace name, stage dots, time, duration); click a conversation ID to copy it.
-- Right cards show stage, mode, **preset badge** (e.g. `Preset: Debug & Bugfix`), **`Fallback used`** badge when a preferred model wasn't available (hover for details), attempt trace chain, modified files, and token counts.
+- Right cards show stage (`plan`, `implement`, non-AGY `chat`, plus `colab` and `policy` traces when present), mode, **preset badge** (e.g. `Preset: Debug & Bugfix`), **`Fallback used`** badge when a preferred model wasn't available (hover for details), attempt trace chain, `TTFB`, `tok/s`, cache hit rate, reasoning share, wasted tokens, key slot index, cooldown duration, modified/out-of-scope files, and token counts.
+- Click **View Logs** on any run card to expand the logs drawer and filter directly to that run (with a clearable filter badge).
+- Below the workbench, a collapsible **Auto Diagnostics Insights** card highlights recurring failures, slow slots, truncations, preset fallbacks, wasted tokens, low cache hit rate, and high reasoning share locally with zero LLM cost.
 - Running tasks show **Abort Run** / **Abort All** buttons.
 
 #### 2.10.2 Logs & Redacted Diagnostics
 
-- **Diagnostics**: Copies a safe report with **zero API keys, zero prompt text, and zero local paths** for troubleshooting or bug reports.
+- **Diagnostics**: Copies a safe report with **zero API keys, zero prompt text, and zero local paths**, including up to 40 enriched recent traces, `token-stats` summary, aggregated `warn`/`error` log issues, and deterministic insights for troubleshooting and tuning.
 - **Logs**: Toggle logging, filter by level (`info`/`warn`/`error`) or category, adjust retention hours, or clear logs.
 
 #### 2.10.3 GitHub Update Source & Verified In-App Upgrades
@@ -480,12 +491,12 @@ Prefer a single lightweight fallback instead of multiple scenario presets? Copy 
 2. Paste the template into any web-enabled AI chat and describe your workflows (e.g., React UI components, Python data pipelines, docs audits). The template instructs the AI to check up-to-date official guidance for your current models and flag rules that don't belong in read-only planning.
 3. **Paste the AI's entire reply straight into Import JSON** — no need to strip surrounding prose! Model Scheduler extracts and validates the ````json` block automatically.
 
-#### 4.2.2 Refresh Old Presets With "AI Calibrate"
+#### 4.2.2 Refresh Old Presets With One-Click "Calibrate"
 
 Whenever you swap models or import someone else's preset, you may see **Calibrate advised** or **Model mismatch · Fallback**:
 
-1. Click **AI Calibrate** on that preset row.
-2. Send the copied prompt to AI, then paste the returned block into **Import JSON** using **Merge** mode to update the preset cleanly in place.
+1. Click **Calibrate** on that preset row to automatically remap or prune unavailable preferred models, reset incompatible multi-slot modes to inherit, clear HTTP-only Stage 2 file-tool warnings, sync the authored model snapshot, and save immediately.
+2. If you also want AI to rewrite the prompt prose for the new models, click **Edit**, use **Copy AI Calibrate Prompt** in the editor footer, and paste the returned block into **Import JSON** (**Merge** mode) to update the preset in place.
 
 ### 4.3 Quick Prompts to Test Your Setup Right Away
 

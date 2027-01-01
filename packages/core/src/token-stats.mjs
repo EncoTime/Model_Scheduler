@@ -557,6 +557,8 @@ export function appendTokenUsageEvent(store, rawEvent, nowMs = Date.now()) {
  */
 export function buildWorkflowTokenEvent(runRecord) {
   if (!runRecord || typeof runRecord !== 'object') return null;
+  const stage = String(runRecord.stage || '').trim().toLowerCase();
+  if (stage !== 'plan' && stage !== 'implement') return null;
   const completedMs = Date.parse(runRecord.completedAt || runRecord.startedAt || '');
   const ts = Number.isFinite(completedMs) && completedMs > 0 ? completedMs : Date.now();
   const usage = extractRunTokenUsage(runRecord);

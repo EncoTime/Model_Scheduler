@@ -1,3 +1,5 @@
+import { computeDiagnosticsInsights } from '#core/shared/diagnostics-insights.mjs';
+
 export function createRunsTab(ctx) {
   const {
     byId,
@@ -8,6 +10,7 @@ export function createRunsTab(ctx) {
     FALLBACK_VERSION,
     LOCKED_CONFIG_TABS,
     callTool,
+    bindCustomVScrollbars,
     copyConversationId,
     copyTextToClipboard,
     deferOrRenderForTabs,
@@ -34,6 +37,7 @@ export function createRunsTab(ctx) {
     providerDisplayName,
     refreshStateAfterUpdate,
     render,
+    invalidateRenderCache,
     renderAfterMutation,
     renderRefreshButtonMarkup,
     runMutation,
@@ -120,6 +124,14 @@ export function createRunsTab(ctx) {
       Array.isArray(r.changedFiles) && r.changedFiles.length > 0
         ? `<div class="muted mono">${esc(tr('runChangedFiles', { count: r.changedFiles.length, files: r.changedFiles.join(', ') }))}</div>`
         : '';
+    const outOfScopeNote =
+      Array.isArray(r.outOfScopeChangedFiles) && r.outOfScopeChangedFiles.length > 0
+        ? `<div class="muted text-warn mono">${esc(tr('runOutOfScopeFiles', { count: r.outOfScopeChangedFiles.length, files: r.outOfScopeChangedFiles.join(', ') }))}</div>`
+        : '';
+    const persistWarnNote =
+      Array.isArray(r.persistenceWarnings) && r.persistenceWarnings.length > 0
+        ? `<div class="muted text-warn">${esc(r.persistenceWarnings.join(' · '))}</div>`
+        : '';
 
     const usageParts = [];
     if (r.usage && typeof r.usage === 'object') {
@@ -130,7 +142,29 @@ export function createRunsTab(ctx) {
       if (safeIn !== null || safeOut !== null) {
         usageParts.push(tr('runTokensSummary', { input: safeIn ?? 0, output: safeOut ?? 0 }));
       }
+      const cacheRead = Number(r.usage.cache_read_input_tokens ?? r.usage.cacheReadTokens ?? r.usage.prompt_tokens_details?.cached_tokens ?? 0);
+      if (safeIn && safeIn > 0 && Number.isFinite(cacheRead) && cacheRead > 0) {
+        const hitPct = Math.min(100, Math.round((cacheRead / safeIn) * 100));
+        usageParts.push(tr('runTagCache', { pct: hitPct }));
+      }
+      const reasoning = Number(r.usage.reasoning_tokens ?? r.usage.reasoningTokens ?? r.usage.completion_tokens_details?.reasoning_tokens ?? 0);
+      if (safeOut && safeOut > 0 && Number.isFinite(reasoning) && reasoning > 0) {
+        const rPct = Math.min(100, Math.round((reasoning / safeOut) * 100));
+        usageParts.push(tr('runTagThink', { pct: rPct }));
+      }
     }
+    if (r.wastedUsage && Number(r.wastedUsage.total_tokens) > 0) {
+      usageParts.push(tr('runTagWasted', { count: Math.round(Number(r.wastedUsage.total_tokens)) }));
+    }
+    const perfParts = [];
+    if (Number.isFinite(Number(r.ttfbMs)) && Number(r.ttfbMs) >= 0) perfParts.push(`TTFB ${formatDuration(Number(r.ttfbMs))}`);
+    if (Number.isFinite(Number(r.tokensPerSec)) && Number(r.tokensPerSec) > 0) perfParts.push(`${Number(r.tokensPerSec)} tok/s`);
+    if (r.finishReason) perfParts.push(`finish=${r.finishReason}`);
+    if (Number.isInteger(Number(r.messageCount)) && Number(r.messageCount) > 0) {
+      perfParts.push(`${Number(r.messageCount)} msg${Number(r.toolCount) > 0 ? `/${Number(r.toolCount)} tools` : ''}`);
+    }
+    const summaryTail = [...perfParts, ...usageParts];
+
     const translateErr = (msg) => (typeof translateServerMessage === 'function' ? translateServerMessage(uiState.lang, msg) : msg);
     const attemptDetails = (Array.isArray(r.attempts) ? r.attempts : [])
       .filter((a) => a && typeof a === 'object')
@@ -145,8 +179,17 @@ export function createRunsTab(ctx) {
           `#${idx + 1} ${providerDisplayName(a.providerId)}`,
           a.model ? a.model : '',
           a.runner ? `[${typeof runnerDisplayName === 'function' ? runnerDisplayName(a.runner) : a.runner}]` : '',
+          a.wireApi ? `(${a.wireApi}${a.protocolFallback ? '↩' : ''})` : '',
+          a.effort ? `effort=${a.effort}` : '',
+          Number.isInteger(Number(a.keySlot)) && Number(a.keySlot) > 0 ? `Key #${Number(a.keySlot)}` : '',
           outcomeLabel,
+          Number.isInteger(Number(a.httpStatus)) && Number(a.httpStatus) >= 100 ? `HTTP ${Number(a.httpStatus)}` : '',
           a.exitCode !== null && a.exitCode !== undefined ? `exit=${a.exitCode}` : '',
+          a.finishReason ? `finish=${a.finishReason}` : '',
+          Number.isFinite(Number(a.ttfbMs)) && Number(a.ttfbMs) >= 0 ? `ttfb=${formatDuration(Number(a.ttfbMs))}` : '',
+          Number.isFinite(Number(a.tokensPerSec)) && Number(a.tokensPerSec) > 0 ? `${Number(a.tokensPerSec)} tok/s` : '',
+          Number.isFinite(Number(a.cooldownTriggeredSec)) && Number(a.cooldownTriggeredSec) > 0 ? `cooldown=${Math.round(Number(a.cooldownTriggeredSec))}s` : '',
+          a.requestId ? `req=${a.requestId}` : '',
           a.durationMs ? formatDuration(a.durationMs) : '',
           a.error ? `— ${translateErr(a.error)}` : '',
         ].filter(Boolean);
@@ -154,8 +197,42 @@ export function createRunsTab(ctx) {
       })
       .join('');
     const detailBox =
-      usageParts.length > 0 || attemptDetails
-        ? `<details class="mt-2" data-details-id="run-${esc(r.id || r.startedAt || '')}"><summary class="run-details-summary">${esc(tr('runDetailsSummary'))}${usageParts.length ? ` · ${esc(usageParts.join(' '))}` : ''}</summary><div class="run-details-body">${attemptDetails}</div></details>`
+      summaryTail.length > 0 || attemptDetails
+        ? `<details class="mt-2" data-details-id="run-${esc(r.id || r.startedAt || '')}"><summary class="run-details-summary">${esc(tr('runDetailsSummary'))}${summaryTail.length ? ` · ${esc(summaryTail.join(' · '))}` : ''}</summary><div class="run-details-body">${attemptDetails}</div></details>`
+        : '';
+
+    const stageBadgeCls =
+      r.stage === 'chat'
+        ? 'badge-muted'
+        : r.stage === 'policy'
+          ? 'badge-warn'
+          : 'badge-info';
+    const stageBadgeText =
+      r.stage === 'chat'
+        ? tr('statsStageChat')
+        : r.stage === 'colab'
+          ? tr('runsStageColabShort')
+          : r.stage === 'policy'
+            ? tr('runsStagePolicyShort')
+            : r.stage === 'plan'
+              ? tr('stagePlan')
+              : tr('stageImplement');
+    const colabNote =
+      r.stage === 'colab' && r.colabMeta && typeof r.colabMeta === 'object'
+        ? `<div class="muted mono">${esc(
+            [
+              r.colabMeta.action || '',
+              r.colabMeta.stepDownApplied && r.colabMeta.requestedAccelerator
+                ? `${r.colabMeta.requestedAccelerator} → ${r.colabMeta.effectiveAccelerator || ''}`
+                : r.colabMeta.effectiveAccelerator || r.colabMeta.requestedAccelerator || '',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          )}</div>`
+        : '';
+    const policyNote =
+      r.stage === 'policy' && r.policyReason
+        ? `<div class="muted mono">${esc(r.policyReason)}</div>`
         : '';
 
     return `
@@ -163,19 +240,25 @@ export function createRunsTab(ctx) {
                   <div class="slot-info w-full">
                     <div class="card-header">
                       <div class="slot-title">
-                        <span class="badge badge-info">${esc(r.stage === 'plan' ? tr('stagePlan') : tr('stageImplement'))}</span>
+                        <span class="badge ${stageBadgeCls}">${esc(stageBadgeText)}</span>
                         ${modeBadgeHtml}
                         ${r.presetName || r.presetId ? `<span class="badge badge-muted" title="${esc(r.presetId || '')}">${esc(tr('runPresetBadge', { name: r.presetName || r.presetId }))}</span>` : ''}
                         ${r.presetFallbackApplied ? `<span class="badge badge-warn" title="${esc(Array.isArray(r.presetFallbackReasons) ? r.presetFallbackReasons.join(' | ') : '')}">${esc(tr('runPresetFallbackBadge'))}</span>` : ''}
+                        ${r.outputTruncated ? `<span class="badge badge-warn">${esc(tr('runTagTruncated'))}</span>` : ''}
                         ${stBadge}
                         ${r.hostSurface && r.hostSurface !== 'app' ? `<span class="badge badge-muted">${esc(String(r.hostSurface).toUpperCase())}</span>` : ''}
                         ${runVer ? `<span class="badge badge-muted mono">v${esc(runVer)}</span>` : ''}
                         <span class="muted">${esc(formatLocalTimestamp(r.startedAt, r.completedAt))} · ${esc(tr('runTotalDur', { dur: formatDuration(r.durationMs) }))}</span>
                       </div>
+                      ${r.id ? `<div class="slot-actions"><button type="button" class="btn btn-sm" data-run-filter-log="${esc(r.id)}">${esc(tr('runViewLogsBtn'))}</button></div>` : ''}
                     </div>
                     ${showTaskTitle ? `<div class="muted runs-card-task" title="${esc(r.taskTitle)}">${esc(r.taskTitle)}</div>` : ''}
+                    ${colabNote}
+                    ${policyNote}
                     <div class="trace-chain mt-2">${chain || `<span class="muted">${esc(tr('runNoAttempts'))}</span>`}</div>
                     ${filesNote}
+                    ${outOfScopeNote}
+                    ${persistWarnNote}
                     ${r.error ? `<div class="muted text-err mt-1">${esc(translateErr(r.error))}</div>` : ''}
                     ${detailBox}
                   </div>
@@ -199,6 +282,14 @@ export function createRunsTab(ctx) {
     if (sessionTitle) return sessionTitle;
     const taskTitle = String(group?.taskTitle ?? '').trim();
     if (taskTitle) return taskTitle;
+    if (
+      Array.isArray(group?.chatRuns) &&
+      group.chatRuns.length > 0 &&
+      !group.planRuns?.length &&
+      !group.implementRuns?.length &&
+      !group.sampleFile
+    )
+      return tr('statsStageChat');
     return group.sampleFile
       ? tr('runsTaskFallbackWithFile', { num: group.index, file: group.sampleFile })
       : tr('runsTaskFallbackTitle', { num: group.index });
@@ -223,6 +314,27 @@ export function createRunsTab(ctx) {
       const cls = runStatusBadgeClass(String(group.latestImplementStatus || group.implementRuns[0]?.status || '').toLowerCase());
       stageBadges.push(
         `<span class="badge ${cls} runs-stage-mini">${esc(tr('runsStageImplShort'))}${count > 1 ? ` ×${count}` : ''}</span>`,
+      );
+    }
+    if (Array.isArray(group.chatRuns) && group.chatRuns.length > 0) {
+      const count = group.chatRuns.length;
+      const cls = runStatusBadgeClass(String(group.latestChatStatus || group.chatRuns[0]?.status || '').toLowerCase());
+      stageBadges.push(
+        `<span class="badge ${cls} runs-stage-mini">${esc(tr('runsStageChatShort'))}${count > 1 ? ` ×${count}` : ''}</span>`,
+      );
+    }
+    if (Array.isArray(group.colabRuns) && group.colabRuns.length > 0) {
+      const count = group.colabRuns.length;
+      const cls = runStatusBadgeClass(String(group.colabRuns[0]?.status || '').toLowerCase());
+      stageBadges.push(
+        `<span class="badge ${cls} runs-stage-mini">${esc(tr('runsStageColabShort'))}${count > 1 ? ` ×${count}` : ''}</span>`,
+      );
+    }
+    if (Array.isArray(group.policyRuns) && group.policyRuns.length > 0) {
+      const count = group.policyRuns.length;
+      const cls = runStatusBadgeClass(String(group.policyRuns[0]?.status || '').toLowerCase());
+      stageBadges.push(
+        `<span class="badge ${cls} runs-stage-mini">${esc(tr('runsStagePolicyShort'))}${count > 1 ? ` ×${count}` : ''}</span>`,
       );
     }
     const dotClass =
@@ -292,6 +404,27 @@ export function createRunsTab(ctx) {
             <div class="row-list">${task.planRuns.map((r) => renderRunCard(r, { blockTitle })).join('')}</div>
           </div>`
             : '';
+        const chatSection =
+          Array.isArray(task.chatRuns) && task.chatRuns.length > 0
+            ? `<div class="runs-stage-group">
+            <h3 class="runs-stage-heading">${esc(tr('statsStageChat'))}</h3>
+            <div class="row-list">${task.chatRuns.map((r) => renderRunCard(r, { blockTitle })).join('')}</div>
+          </div>`
+            : '';
+        const colabSection =
+          Array.isArray(task.colabRuns) && task.colabRuns.length > 0
+            ? `<div class="runs-stage-group">
+            <h3 class="runs-stage-heading">${esc(tr('runsStageColabShort'))}</h3>
+            <div class="row-list">${task.colabRuns.map((r) => renderRunCard(r, { blockTitle })).join('')}</div>
+          </div>`
+            : '';
+        const policySection =
+          Array.isArray(task.policyRuns) && task.policyRuns.length > 0
+            ? `<div class="runs-stage-group">
+            <h3 class="runs-stage-heading">${esc(tr('runsStagePolicyShort'))}</h3>
+            <div class="row-list">${task.policyRuns.map((r) => renderRunCard(r, { blockTitle })).join('')}</div>
+          </div>`
+            : '';
         return `<section class="runs-task-block" data-subtask-key="${esc(task.key || '')}">
           <div class="runs-task-block-head">
             <div class="runs-task-block-title">${esc(blockTitle)}</div>
@@ -303,6 +436,9 @@ export function createRunsTab(ctx) {
             </div>
           </div>
           <div class="runs-task-block-body">
+            ${policySection}
+            ${colabSection}
+            ${chatSection}
             ${implementSection}
             ${planSection}
           </div>
@@ -369,10 +505,48 @@ export function createRunsTab(ctx) {
       activeBanner = `<div class="active-runs-stack">${headerRow}${rowsHtml}</div>`;
     }
 
-    const groups = groupRunsIntoTasks(runs || []);
+    const allRuns = Array.isArray(runs) ? runs : [];
+    const supportsChatTraces = Boolean(extensions?.runs?.supportsChatTraces || extensions?.stats?.supportsSourceFilter);
+    const hasColabRuns = allRuns.some((r) => String(r?.stage || '').trim().toLowerCase() === 'colab');
+    const hasPolicyRuns = allRuns.some((r) => String(r?.stage || '').trim().toLowerCase() === 'policy');
+    const allowedStageFilters = [
+      ['all', 'statsSourceAll'],
+      ['plan', 'stagePlan'],
+      ['implement', 'stageImplement'],
+      ...(supportsChatTraces ? [['chat', 'statsStageChat']] : []),
+      ...(hasColabRuns ? [['colab', 'runsStageColabShort']] : []),
+      ...(hasPolicyRuns ? [['policy', 'runsStagePolicyShort']] : []),
+    ];
+    const allowedKeys = new Set(allowedStageFilters.map(([k]) => k));
+    const activeStageFilter = allowedKeys.has(uiState.runsStageFilter) ? uiState.runsStageFilter : 'all';
+    const filteredRuns =
+      activeStageFilter === 'all'
+        ? allRuns
+        : allRuns.filter((r) => {
+            const st = String(r?.stage || '').trim().toLowerCase();
+            if (activeStageFilter === 'plan') return st === 'plan';
+            if (activeStageFilter === 'chat') return st === 'chat';
+            if (activeStageFilter === 'colab') return st === 'colab';
+            if (activeStageFilter === 'policy') return st === 'policy';
+            return st !== 'plan' && st !== 'chat' && st !== 'colab' && st !== 'policy';
+          });
+    const groups = groupRunsIntoTasks(filteredRuns);
+    uiState._lastRunGroups = groups;
     const activeGroup =
       groups.find((g) => String(g.key) === String(uiState.selectedRunTaskKey)) || groups[0] || null;
     uiState.selectedRunTaskKey = activeGroup ? activeGroup.key : null;
+
+    const showStageFilterBar = (supportsChatTraces || hasColabRuns || hasPolicyRuns) && allRuns.length > 0;
+    const stageFilterHtml = showStageFilterBar
+      ? `<div class="runs-stage-filter" role="group" aria-label="${esc(tr('statsSourceFilterLabel'))}">
+            ${allowedStageFilters
+              .map(([key, labelKey]) => {
+                const active = activeStageFilter === key;
+                return `<button type="button" class="pill-btn ${active ? 'active' : ''}" aria-pressed="${active ? 'true' : 'false'}" data-runs-stage-filter="${key}">${esc(tr(labelKey))}</button>`;
+              })
+              .join('')}
+          </div>`
+      : '';
 
     const workbenchHtml =
       groups.length > 0 && activeGroup
@@ -390,19 +564,65 @@ export function createRunsTab(ctx) {
           </div>`
         : `<div class="row-list"><div class="muted">${esc(tr('noRuns'))}</div></div>`;
 
+    const insightsData =
+      typeof computeDiagnosticsInsights === 'function'
+        ? computeDiagnosticsInsights({ runs: allRuns, logIssues: uiState.data.logIssues || null })
+        : { summary: { totalFindings: 0, warnCount: 0, infoCount: 0 }, findings: [] };
+    const formatInsightText = (f) => {
+      const p = f.params || {};
+      if (f.code === 'high_failure_provider') return tr('insightHighFailure', { providerId: providerDisplayName(p.providerId), rate: p.rate ?? 0, failed: p.failed ?? 0, total: p.total ?? 0, cooldowns: p.cooldowns ?? 0 });
+      if (f.code === 'out_of_scope_edits') return tr('insightOutOfScope', { outOfScope: p.outOfScope ?? 0, persistWarn: p.persistWarn ?? 0 });
+      if (f.code === 'frequent_truncation') return tr('insightTruncation', { count: p.count ?? 0 });
+      if (f.code === 'preset_fallback_repeat') return tr('insightPresetFallback', { count: p.count ?? 0 });
+      if (f.code === 'slow_provider') return tr('insightSlowProvider', { providerId: providerDisplayName(p.providerId), ttfbMs: p.ttfbMs ?? 0, tokensPerSec: p.tokensPerSec ?? '-' });
+      if (f.code === 'high_wasted_tokens') return tr('insightHighWaste', { wasted: p.wasted ?? 0, pct: p.pct ?? 0 });
+      if (f.code === 'low_cache_hit_rate') return tr('insightLowCache', { count: p.count ?? 0, pct: p.pct ?? 0 });
+      if (f.code === 'high_reasoning_ratio') return tr('insightHighReasoning', { count: p.count ?? 0, pct: p.pct ?? 0 });
+      if (f.code === 'recurring_log_errors') return tr('insightLogErrors', { event: p.event || 'error', count: p.count ?? 0 });
+      return f.code;
+    };
+    const insightsCardHtml =
+      allRuns.length > 0 || insightsData.findings.length > 0
+        ? `<section class="card">
+            <details data-details-id="runs-insights">
+              <summary class="runs-insights-summary">
+                <span>${esc(tr('runsInsightsTitle'))}</span>
+                <span class="badge ${insightsData.summary.warnCount > 0 ? 'badge-warn' : insightsData.summary.totalFindings > 0 ? 'badge-info' : 'badge-ok'}">${esc(insightsData.summary.totalFindings > 0 ? tr('runsInsightsSummaryCount', { count: insightsData.summary.totalFindings }) : tr('runsInsightsHealthy'))}</span>
+              </summary>
+              ${
+                insightsData.findings.length === 0
+                  ? `<div class="muted mt-2">${esc(tr('runsInsightsHealthy'))}</div>`
+                  : `<div class="runs-insights-list mt-2">${insightsData.findings
+                      .map((f) => {
+                        const catKey = f.category === 'perf' ? 'insightCatPerf' : f.category === 'token' ? 'insightCatToken' : 'insightCatBug';
+                        const sevCls = f.severity === 'warn' ? 'badge-warn' : 'badge-info';
+                        return `<div class="runs-insight-row">
+                          <span class="badge ${sevCls}">${esc(tr(catKey))}</span>
+                          <span>${esc(formatInsightText(f))}</span>
+                        </div>`;
+                      })
+                      .join('')}</div>`
+              }
+            </details>
+          </section>`
+        : '';
+
     return `
       ${activeBanner}
 
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">${esc(tr('runsTitle', { count: groups.length > 0 ? tr('runsTaskCount', { tasks: groups.length, runs: (runs || []).length }) : 0 }))}</h2>
+          <h2 class="card-title">${esc(tr('runsTitle', { count: groups.length > 0 ? tr('runsTaskCount', { tasks: groups.length, runs: filteredRuns.length }) : 0 }))}</h2>
           <div class="slot-actions">
             <button type="button" class="btn btn-sm" ${idAttrs("btn-gen-diag")}>${esc(tr('genDiagnostics'))}</button>
             <button type="button" class="btn btn-sm btn-danger" ${idAttrs("btn-clear-runs")}>${esc(tr('clear'))}</button>
           </div>
         </div>
+        ${stageFilterHtml}
         ${workbenchHtml}
       </section>
+
+      ${insightsCardHtml}
 
       ${
         uiState.diagnosticsText
@@ -429,8 +649,16 @@ export function createRunsTab(ctx) {
 
         let viewerHtml = '';
         if (uiState.logsOpen) {
+          const runFilter = String(uiState.logFilterRunId || '').trim();
           const logEntries = Array.isArray(uiState.logEntries)
-            ? uiState.logEntries.filter((e) => e && typeof e === 'object')
+            ? uiState.logEntries.filter((e) => {
+                if (!e || typeof e !== 'object') return false;
+                if (!runFilter) return true;
+                return (
+                  String(e.meta?.runId || '') === runFilter ||
+                  String(e.msg || '').includes(runFilter)
+                );
+              })
             : [];
           const logRows = uiState.logsLoading
             ? `<div class="muted">${esc(tr('loadingState'))}</div>`
@@ -476,6 +704,11 @@ export function createRunsTab(ctx) {
                 <option value="error" ${uiState.logFilterLevel === 'error' ? 'selected' : ''}>ERROR</option>
               </select>
               ${renderRefreshButtonMarkup({ id: 'btn-refresh-logs', key: 'logs' })}
+              ${
+                uiState.logFilterRunId
+                  ? `<span class="badge badge-info mono">${esc(tr('loggingFilterRunId', { runId: uiState.logFilterRunId }))} <button type="button" class="btn-link-inline" ${idAttrs('btn-clear-log-run-filter')} aria-label="${esc(tr('loggingClearRunFilter'))}">×</button></span>`
+                  : ''
+              }
             </div>
             <div class="log-viewer" data-scroll-id="log-viewer">${logRows}</div>`;
         }
@@ -647,7 +880,22 @@ export function createRunsTab(ctx) {
         return;
       }
       uiState.selectedRunTaskKey = nextKey;
-      render({ preserveView: true });
+      const groups = Array.isArray(uiState._lastRunGroups) ? uiState._lastRunGroups : [];
+      const nextGroup = groups.find((g) => String(g.key) === String(nextKey)) || null;
+      const detailShell = panelRoot.querySelector('.runs-workbench .runs-detail-shell');
+      if (detailShell && nextGroup) {
+        panelRoot.querySelectorAll('.runs-task-tab').forEach((el) => {
+          const selected = el.dataset.taskKey === String(nextKey);
+          el.setAttribute('aria-selected', selected ? 'true' : 'false');
+          el.setAttribute('tabindex', selected ? '0' : '-1');
+        });
+        detailShell.innerHTML = `${renderRunTaskDetail(nextGroup)}<div class="vscroll-rail" data-vscroll-for="runs-task-detail" aria-hidden="true"><div class="vscroll-thumb"></div></div>`;
+        bindRunDetailEvents(detailShell);
+        if (typeof bindCustomVScrollbars === 'function') bindCustomVScrollbars(panelRoot);
+        invalidateRenderCache?.();
+      } else {
+        render({ preserveView: true });
+      }
       const detail = panelRoot.querySelector('[data-scroll-id="runs-task-detail"]');
       if (detail) {
         detail.scrollTop = 0;
@@ -700,6 +948,42 @@ export function createRunsTab(ctx) {
       void copyConversationId(btn.dataset.copyConvId || '');
     });
   });
+
+  panelRoot.querySelectorAll('[data-run-filter-log]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetRunId = String(btn.dataset.runFilterLog || '').trim();
+      if (!targetRunId) return;
+      uiState.logFilterRunId = targetRunId;
+      uiState.logsOpen = true;
+      uiState.logFilterCategory = 'all';
+      uiState.logFilterLevel = 'all';
+      void loadRecentLogs().then(() => {
+        panelRoot.querySelector('.log-viewer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    });
+  });
+
+  function bindRunDetailEvents(container) {
+    if (!container) return;
+    container.querySelectorAll('[data-copy-conv-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void copyConversationId(btn.dataset.copyConvId || '');
+      });
+    });
+    container.querySelectorAll('[data-run-filter-log]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetRunId = String(btn.dataset.runFilterLog || '').trim();
+        if (!targetRunId) return;
+        uiState.logFilterRunId = targetRunId;
+        uiState.logsOpen = true;
+        uiState.logFilterCategory = 'all';
+        uiState.logFilterLevel = 'all';
+        void loadRecentLogs().then(() => {
+          panelRoot.querySelector('.log-viewer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+    });
+  }
 
   byId('btn-gen-diag')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
@@ -757,12 +1041,15 @@ export function createRunsTab(ctx) {
       const res = await callTool('app_get_logs', {
         level: uiState.logFilterLevel,
         category: uiState.logFilterCategory,
-        limit: 120,
+        limit: uiState.logFilterRunId ? 300 : 120,
       });
       if (epoch !== uiState.stateEpoch || seq !== uiState.logsReqSeq) return;
       uiState.logEntries = Array.isArray(res?.entries)
         ? res.entries.filter((e) => e && typeof e === 'object')
         : [];
+      if (res && Object.hasOwn(res, 'logIssues')) {
+        uiState.data.logIssues = res.logIssues || null;
+      }
       uiState.data.loggingMeta = res.loggingMeta || {
         defaultDir: res.defaultDir,
         effectiveDir: res.effectiveDir,
@@ -813,6 +1100,7 @@ export function createRunsTab(ctx) {
       if (epoch !== uiState.stateEpoch) return;
       uiState.data.config = res.config;
       if (res.loggingMeta) uiState.data.loggingMeta = res.loggingMeta;
+      if (res && Object.hasOwn(res, 'logIssues')) uiState.data.logIssues = res.logIssues || null;
       showToast(tr('toastLoggingSaved'));
       if (uiState.logsOpen) {
         await loadRecentLogs();
@@ -850,12 +1138,28 @@ export function createRunsTab(ctx) {
     loadRecentLogs();
   });
 
+  byId('btn-clear-log-run-filter')?.addEventListener('click', () => {
+    uiState.logFilterRunId = '';
+    render({ preserveView: true });
+  });
+
+  panelRoot.querySelectorAll('[data-runs-stage-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = String(btn.dataset.runsStageFilter || 'all');
+      if (uiState.runsStageFilter === next) return;
+      uiState.runsStageFilter = next;
+      uiState.selectedRunTaskKey = null;
+      render({ preserveView: true });
+    });
+  });
+
   byId('btn-clear-logs')?.addEventListener('click', async (ev) => {
     const startTab = uiState.tab;
     await runMutation(ev.currentTarget, async (epoch) => {
       const res = await callTool('app_clear_logs', {});
       if (epoch !== uiState.stateEpoch) return;
       if (res.loggingMeta) uiState.data.loggingMeta = res.loggingMeta;
+      if (res && Object.hasOwn(res, 'logIssues')) uiState.data.logIssues = res.logIssues || null;
       uiState.logEntries = [];
       showToast(tr('toastLogsCleared'));
       if (uiState.logsOpen) {

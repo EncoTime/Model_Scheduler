@@ -23,6 +23,7 @@ export function createProvidersTab(ctx) {
     isPackyProviderUi,
     isPackyRestrictedGroupUi,
     isUnifiedPackyProviderUi,
+    invalidateRenderCache,
     openExternalUrl,
     panelRoot,
     platformProfile,
@@ -713,6 +714,7 @@ export function createProvidersTab(ctx) {
     const container = byId('picker-list-container');
     if (!container) return;
     container.innerHTML = renderProviderPickerItemsHtml();
+    invalidateRenderCache?.();
     container.querySelectorAll('[data-pick-template]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tpl = (Array.isArray(uiState.data.providerTemplates) ? uiState.data.providerTemplates : []).find((x) => x && x.id === btn.dataset.pickTemplate);
@@ -990,6 +992,7 @@ export function createProvidersTab(ctx) {
           })
           .join('')}
       </select>`;
+      invalidateRenderCache?.();
       bindPackyGroupSelectChange();
     }
   };
@@ -1325,6 +1328,7 @@ export function createProvidersTab(ctx) {
       clearBtn.textContent = tr(hasFilter ? 'clearFilteredModels' : 'clearSelectedModels');
       clearBtn.disabled = locked || (hasFilter ? selectedInTarget === 0 : selectedSet.size === 0);
     }
+    invalidateRenderCache?.();
   };
 
   const syncRenderedCheckboxes = (container, selectedSet) => {
@@ -1352,6 +1356,7 @@ export function createProvidersTab(ctx) {
       if (!container || !scope) return;
       const selectedSet = syncModelDraftFromContainer(pid, container);
       container.innerHTML = renderModelCheckboxesHtml(scope.filteredModels, selectedSet, { disabled: isConfigLockedByActiveRun() });
+      invalidateRenderCache?.();
       updateModelPickerStatsAndButtons(pid, selectedSet);
     });
 
@@ -1500,6 +1505,7 @@ export function createProvidersTab(ctx) {
             })
           : ''
       }`;
+    invalidateRenderCache?.();
     bindModelCatalogControls();
   };
 
