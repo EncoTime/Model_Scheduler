@@ -1,7 +1,7 @@
 /**
  * OpenAI Codex stdio MCP Server entrypoint (`codex-model-scheduler` -> `server/index.mjs`).
  * Exposes ONLY 5 model-facing workflow tools (ZERO `app_*` admin tools).
- * Launches the authenticated loopback 9-tab visual console lazily on `open_scheduler_console`.
+ * Launches the authenticated loopback 11-tab visual console lazily on `open_scheduler_console`.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -21,7 +21,7 @@ import { ModelSchedulerCodexService, PLUGIN_VERSION } from './service.mjs';
 const SERVER_INSTRUCTIONS = [
   'Model Scheduler orchestrates multi-model planning and implementation queues with automatic failover, quota tracking, and optional Google Colab presets.',
   'Workflow: (1) inspect the repo yourself, (2) call run_detail_plan for read-only detail planning (read-only analysis/review tasks end here without calling run_code_implement), (3) call run_code_implement for workspace edits (keep targetFiles disjoint when parallel), (4) independently review git diff and tests.',
-  'Never bypass Stage 2/3 with direct source-file edits in global mode. For long tasks returning status="running", call poll_scheduler_run until done. Call open_scheduler_console to launch the 9-tab visual console.',
+  'Never bypass Stage 2/3 with direct source-file edits in global mode. For long tasks returning status="running", call poll_scheduler_run until done. Call open_scheduler_console to launch the 11-tab visual console.',
 ].join(' ');
 
 const NESTED_SERVER_INSTRUCTIONS =
@@ -71,7 +71,7 @@ export async function startCodexMcpServer() {
     'open_scheduler_console',
     {
       description:
-        'Start (if needed) and return the authenticated local URL for the Model Scheduler 9-tab visual console.',
+        'Start (if needed) and return the authenticated local URL for the Model Scheduler 11-tab visual console.',
       inputSchema: {
         openBrowser: z
           .boolean()
@@ -134,6 +134,8 @@ export async function startCodexMcpServer() {
         sessionTitle: z.string().optional().describe('Optional short title for run history.'),
         detach: z.boolean().optional().describe('If true, return quickly with a runId for async polling.'),
         presetId: z.string().optional().describe('Optional matched scenario preset ID.'),
+        batchId: z.string().optional().describe('Optional batch identifier linking parallel Stage 2 shards.'),
+        scopedFiles: z.array(z.string()).optional().describe('Optional workspace-relative files scoped to this Stage 2 planning shard.'),
       },
       annotations: {
         readOnlyHint: true,
@@ -202,9 +204,10 @@ export async function startCodexMcpServer() {
     'poll_scheduler_run',
     {
       description:
-        'Continue waiting for an in-progress or recently completed Model Scheduler run started by run_detail_plan or run_code_implement.',
+        'Continue waiting for one active/completed Model Scheduler run (runId) or wait-for-any across parallel runs (runIds).',
       inputSchema: {
-        runId: z.string().min(1).describe('Run identifier returned by run_detail_plan or run_code_implement.'),
+        runId: z.string().min(1).optional().describe('Run identifier returned by run_detail_plan or run_code_implement.'),
+        runIds: z.array(z.string().min(1)).min(1).max(8).optional().describe('Optional batch of runIds to wait-for-any across parallel shards.'),
         waitSec: z.number().min(1).max(140).optional().describe('Seconds to wait (1-140, default 140).'),
       },
       annotations: {

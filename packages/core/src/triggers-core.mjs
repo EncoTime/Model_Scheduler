@@ -287,6 +287,31 @@ export function isStrippedRunResultFailureText(rawText) {
   const text = String(rawText ?? '').trim();
   if (!text) return false;
   const firstLine = text.split(/\r?\n/u, 1)[0].trim();
+  if (
+    /^\[Pending Runs\b/iu.test(firstLine) ||
+    /^\[Not Found Runs:/iu.test(firstLine) ||
+    /^\[Model Scheduler Batch Poll\b[^\n]*(?:\bstatus=(?!succeeded\b)[a-z0-9_-]+\b|\bok=false\b|\bpending=[1-9]\d*\b|\bmissing=[1-9]\d*\b)/iu.test(
+      firstLine,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^\[Model Scheduler Batch Poll\b/iu.test(firstLine) ||
+    /^\[Model Scheduler Stage 3 Implementation\b/iu.test(firstLine)
+  ) {
+    const sections = text.split(/\r?\n\r?\n---\r?\n\r?\n/u);
+    for (let i = 1; i < sections.length; i++) {
+      const secFirstLine = sections[i].trim().split(/\r?\n/u, 1)[0].trim();
+      if (
+        /^\[Pending Runs\b/iu.test(secFirstLine) ||
+        /^\[Not Found Runs:/iu.test(secFirstLine) ||
+        /^\[Model Scheduler[^\]]*\][^\n]*\bstatus=(?!succeeded\b)[a-z0-9_-]+\b/iu.test(secFirstLine)
+      ) {
+        return true;
+      }
+    }
+  }
   if (/^\[Model Scheduler\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)) {
     return false;
   }
@@ -302,6 +327,32 @@ export function isStrippedRunResultFailureText(rawText) {
 }
 
 /**
+ * Positive Stage 3 completion verifier for stripped tool results (when host strips meta/isError).
+ * Inspects strictly header lines (never arbitrary model prose) and supports batch poll envelopes.
+ */
+export function isStrippedStage3SuccessText(rawText, { isPoll = false } = {}) {
+  const text = String(rawText ?? '').trim();
+  if (!text || isStrippedRunResultFailureText(text)) return false;
+  const firstLine = text.split(/\r?\n/u, 1)[0].trim();
+  if (
+    /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
+    /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)
+  ) {
+    return true;
+  }
+  if (isPoll && /^\[Model Scheduler Batch Poll\b/iu.test(firstLine)) {
+    return (
+      /\bstatus=succeeded\b/iu.test(firstLine) &&
+      /\bstage=implement\b/iu.test(firstLine) &&
+      !/\bok=false\b/iu.test(firstLine) &&
+      !/\bpending=[1-9]\d*\b/iu.test(firstLine) &&
+      !/\bmissing=[1-9]\d*\b/iu.test(firstLine)
+    );
+  }
+  return false;
+}
+
+/**
  * Shared 4-stage workflow skill body used by DSH, OpenCode, and Codex adapters.
  */
 export function buildWorkflowSkillBody({
@@ -311,11 +362,11 @@ export function buildWorkflowSkillBody({
   summaryTool = 'get_routing_summary',
 } = {}) {
   return [
-    `0. **Optional Queue Check & Scenario Preset**: Call \`${summaryTool}\` first if you need to see active queues, modes (\`serial\` / \`parallel\` / \`race\` / \`ensemble\`), HTTP-only Stage 2 slots, or cached quotas. If a Scenario Presets Index matches (at most one preset; keyword beats intent), call \`${summaryTool}({ presetId })\` when \`s1=1\` or \`route=1\`, state the preset name briefly, and pass \`presetId\` to \`${planTool}\` / \`${implTool}\`.`,
+    `0. **Optional Queue Check & Scenario Preset**: Call \`${summaryTool}\` first if you need to see active queues, modes (\`serial\` / \`parallel\` / \`race\` / \`ensemble\`), HTTP-only Stage 2 slots, or cached quotas. If a Scenario Presets Index matches (at most one preset; keyword beats intent), call \`${summaryTool}({ presetId })\` when \`s1=1\`, \`route=1\`, or \`compat=1\`, state the preset name briefly, and pass \`presetId\` to \`${planTool}\` / \`${implTool}\`.`,
     `1. **Stage 1 (Overall Plan)**: Understand the task, inspect the codebase (and official docs online if needed), freeze cross-file contracts, and write concise key snippets into \`contextSummary\` if any Stage 2 slot is \`[http-only]\`.`,
     `2. **Stage 2 (Detail Plan — Read-Only)**: Call \`${planTool}\` once per plan. For \`race\` / \`ensemble\` modes, a SINGLE call dispatches all competing models automatically — compare \`ensemble\` candidates by verified facts (not length) and read-only analysis/review tasks STOP after Stage 2 without calling \`${implTool}\`.`,
     `3. **Stage 3 (Implementation)**: Call \`${implTool}\` with the verified Stage 2 spec. When \`implementMode="parallel"\`, pass non-empty strictly disjoint \`targetFiles\` for EVERY shard (including shard 1) and pass \`detach: true\` so all shards launch in parallel.`,
-    `4. **Polling & Recovery**: If a tool returns \`status="running"\` with a \`runId\`, poll with \`${pollTool}\` (recommended \`waitSec: 30-60\` for parallel runs). On \`busy\`, poll the active run first; on failed/partial edits, inspect \`git diff\` before retrying; always inspect \`outOfScopeChangedFiles\` if present.`,
+    `4. **Polling & Recovery**: If a tool returns \`status="running"\` with a \`runId\`, poll with \`${pollTool}\` (recommended \`waitSec: 30-60\`; for parallel shards use \`${pollTool}({ runIds: [...], waitSec: 30-60 })\`). On \`busy\`, poll the active run first; on failed/partial edits, inspect \`git diff\` before retrying; always inspect \`outOfScopeChangedFiles\` if present.`,
     '5. **Stage 4 (Independent Review)**: Independently inspect `git diff`, re-run targeted builds/tests, and verify every requirement before responding.',
   ].join('\n');
 }

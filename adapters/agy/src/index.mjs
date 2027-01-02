@@ -111,7 +111,7 @@ import {
 import { getActiveTriggerPhrases, hasCustomTriggers, syncSkillTriggers } from '#agy/triggers.mjs';
 import { parseGithubRepo, PluginUpdater } from '#agy/updater.mjs';
 
-export const PLUGIN_VERSION = '3.7.0';
+export const PLUGIN_VERSION = '3.7.1';
 export const APP_URI = 'ui://model-scheduler/app.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const CONFIG_LOCKED_WHILE_RUNNING_MSG =
@@ -986,14 +986,37 @@ export async function createSchedulerServer({
       .join(' -> ');
     const stageLabel = stage === 'plan' ? 'Stage 2 Detail Planning' : 'Stage 3 Implementation';
     const meta = compactRunMeta(result);
-
-    if (!result.ok) {
-      return errResult(`${stageLabel} failed (${result.status}): ${result.error}\nTrace: ${trace}`, meta);
+    if (result.finishReason) meta.finishReason = String(result.finishReason);
+    if (result.outputTruncated || result.finishReason === 'length') meta.outputTruncated = true;
+    if (result.fallbackFromMode) meta.fallbackFromMode = String(result.fallbackFromMode);
+    if (Array.isArray(result.git?.ambiguousSiblingChangedFiles) && result.git.ambiguousSiblingChangedFiles.length > 0) {
+      meta.ambiguousSiblingChangedFiles = result.git.ambiguousSiblingChangedFiles.slice(0, 50);
+    }
+    if (result.git?.truncated) meta.gitTruncated = true;
+    if (Array.isArray(result.persistenceWarnings) && result.persistenceWarnings.length > 0) {
+      meta.persistenceWarnings = result.persistenceWarnings.slice(0, 10);
     }
 
+    if (!result.ok) {
+      const partialFiles =
+        stage === 'implement' && Array.isArray(result.git?.newlyChangedFiles)
+          ? result.git.newlyChangedFiles
+          : [];
+      const partialLine =
+        partialFiles.length > 0
+          ? `\nPartial edits: ${partialFiles.slice(0, 10).join(', ')}${partialFiles.length > 10 ? ` ... (+${partialFiles.length - 10} more)` : ''}`
+          : '';
+      return errResult(`${stageLabel} failed (${result.status}): ${result.error}${partialLine}\nTrace: ${trace}`, meta);
+    }
+
+    const presetReasons =
+      result.preset?.fallbackApplied && Array.isArray(result.preset.fallbackReasons) && result.preset.fallbackReasons.length > 0
+        ? ` [${result.preset.fallbackReasons.join('; ')}]`
+        : '';
     const presetTag = result.preset
-      ? ` | preset=${result.preset.name || result.preset.id}${result.preset.fallbackApplied ? '(fallback)' : ''}`
+      ? ` | preset=${result.preset.name || result.preset.id}${result.preset.fallbackApplied ? '(fallback)' : ''}${presetReasons}`
       : '';
+    const truncatedTag = result.outputTruncated || result.finishReason === 'length' ? ' | [TRUNCATED]' : '';
 
     if (stage === 'implement') {
       const changedCount = result.git?.newlyChangedFiles?.length || 0;
@@ -1005,13 +1028,22 @@ export async function createSchedulerServer({
         outOfScopeCount > 0
           ? ` | outOfScope=${outOfScopeCount} (${outOfScopeList.slice(0, 10).join(', ')}${outOfScopeCount > 10 ? ', ...' : ''})`
           : '';
-      const header = `[Stage 3 Succeeded via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s | changed=${changedCount}${outOfScopeTag}${presetTag}]\n\n`;
+      const ambigList = Array.isArray(result.git?.ambiguousSiblingChangedFiles)
+        ? result.git.ambiguousSiblingChangedFiles
+        : [];
+      const ambigTag =
+        ambigList.length > 0
+          ? ` | ambiguousSibling=${ambigList.length} (${ambigList.slice(0, 10).join(', ')}${ambigList.length > 10 ? ', ...' : ''})`
+          : '';
+      const gitTruncTag = result.git?.truncated ? ' | gitTruncated=true' : '';
+      const header = `[Stage 3 Succeeded via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s | changed=${changedCount}${outOfScopeTag}${ambigTag}${gitTruncTag}${truncatedTag}${presetTag}]\n\n`;
       const capped = formatCappedOutput(header, result.output ?? '', meta);
       return okResult(capped.text, capped.meta);
     }
 
     if (result.mode === 'race') {
-      const header = `[Stage 2 Race Winner: ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${presetTag}]\n\n`;
+      const raceTitle = result.fallbackFromMode === 'race' ? 'Stage 2 Race Serial Fallback' : 'Stage 2 Race Winner';
+      const header = `[${raceTitle}: ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${truncatedTag}${presetTag}]\n\n`;
       const capped = formatCappedOutput(header, result.output ?? '', meta);
       return okResult(capped.text, capped.meta);
     }
@@ -1019,24 +1051,24 @@ export async function createSchedulerServer({
     if (result.mode === 'ensemble') {
       const candidates = Array.isArray(result.candidates) ? result.candidates : [];
       if (candidates.length >= 2) {
-        const names = candidates.map((c) => `${c.id}=${c.providerId}:${c.model}`).join(', ');
+        const names = candidates.map((c) => `${c.id}=${c.providerId}:${c.model}${c.truncated ? '[TRUNCATED]' : ''}`).join(', ');
         const candidateNames = candidates.map((c) => `Candidate ${c.id}`);
         const compareList =
           candidateNames.length === 2
             ? `${candidateNames[0]} and ${candidateNames[1]}`
             : `${candidateNames.slice(0, -1).join(', ')}, and ${candidateNames[candidateNames.length - 1]}`;
-        const header = `[Stage 2 Ensemble (Best-of-${candidates.length}) Succeeded: ${names} in ${(result.durationMs / 1000).toFixed(1)}s${presetTag}]\nCompare ${compareList} critically, verify any discrepancies against the workspace, and synthesize the strongest exact specification before proceeding (or before Stage 3 for implementation tasks).\n\n`;
+        const header = `[Stage 2 Ensemble (Best-of-${candidates.length}) Succeeded: ${names} in ${(result.durationMs / 1000).toFixed(1)}s${truncatedTag}${presetTag}]\nCompare ${compareList} critically, verify any discrepancies against the workspace, and synthesize the strongest exact specification before proceeding (or before Stage 3 for implementation tasks).\n\n`;
         const capped = formatCappedOutput(header, result.output ?? '', meta);
         return okResult(capped.text, capped.meta);
       }
       const totalAttempted =
         Number.isInteger(result.attemptedCount) && result.attemptedCount > 0 ? result.attemptedCount : 2;
-      const header = `[Stage 2 Ensemble (1/${totalAttempted} Succeeded) via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${presetTag}]\n\n`;
+      const header = `[Stage 2 Ensemble (1/${totalAttempted} Succeeded) via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${truncatedTag}${presetTag}]\n\n`;
       const capped = formatCappedOutput(header, result.output ?? '', meta);
       return okResult(capped.text, capped.meta);
     }
 
-    const header = `[Stage 2 Succeeded via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${presetTag}]\n\n`;
+    const header = `[Stage 2 Succeeded via ${result.winnerLabel} (${result.winnerProviderId}:${result.winnerModel}) in ${(result.durationMs / 1000).toFixed(1)}s${truncatedTag}${presetTag}]\n\n`;
     const capped = formatCappedOutput(header, result.output ?? '', meta);
     return okResult(capped.text, capped.meta);
   }
@@ -1053,7 +1085,7 @@ export async function createSchedulerServer({
         : `mode=${mode}`;
     const pollHint =
       mode === 'parallel'
-        ? `Call poll_scheduler_run({ runId: "${runId}", waitSec: 45 }) to continue waiting.`
+        ? `Call poll_scheduler_run({ runId: "${runId}", waitSec: 45 }) (or poll_scheduler_run({ runIds: [...], waitSec: 60 })) to continue waiting.`
         : `Call poll_scheduler_run({ runId: "${runId}" }) to continue waiting.`;
     return okResult(
       `[${stageLabel} running | runId=${runId} | ${modeSummary} | current=${cur} | elapsed=${elapsedSec}s]\n${pollHint}`,
@@ -1066,6 +1098,7 @@ export async function createSchedulerServer({
         providerId: summary?.providerId || null,
         model: summary?.model || null,
         elapsedMs: summary?.elapsedMs || 0,
+        ...(summary?.preset ? { preset: summary.preset } : {}),
         ...(branches.length > 0 ? { branches: summary.branches } : {}),
       },
     );
@@ -1176,20 +1209,28 @@ export async function createSchedulerServer({
           const compat = evaluateScenarioPresetCompatibility(matchedPreset, {
             planMode,
             implementMode,
-            planSlots: planEnabled.map((s) => ({
-              providerId: s.providerId,
-              model: s.model,
-              effectiveModel: s.model || cfg.providers?.[s.providerId]?.defaultModel || '',
-              tokenGroup: s.tokenGroup || '',
-              isHttpOnly: isPlanHttpOnly(s),
-            })),
-            implementSlots: implEnabled.map((s) => ({
-              providerId: s.providerId,
-              model: s.model,
-              effectiveModel: s.model || cfg.providers?.[s.providerId]?.defaultModel || '',
-              tokenGroup: s.tokenGroup || '',
-              isHttpOnly: false,
-            })),
+            planSlots: planEnabled.map((s) => {
+              const prov = cfg.providers?.[s.providerId];
+              return {
+                providerId: s.providerId,
+                kind: prov?.kind || '',
+                model: s.model,
+                effectiveModel: s.model || prov?.defaultModel || '',
+                tokenGroup: s.tokenGroup || prov?.tokenGroup || '',
+                isHttpOnly: isPlanHttpOnly(s),
+              };
+            }),
+            implementSlots: implEnabled.map((s) => {
+              const prov = cfg.providers?.[s.providerId];
+              return {
+                providerId: s.providerId,
+                kind: prov?.kind || '',
+                model: s.model,
+                effectiveModel: s.model || prov?.defaultModel || '',
+                tokenGroup: s.tokenGroup || prov?.tokenGroup || '',
+                isHttpOnly: isPlanHttpOnly(s),
+              };
+            }),
           });
           activeScenarioPreset = {
             id: matchedPreset.id,
@@ -1203,8 +1244,20 @@ export async function createSchedulerServer({
             planToolName: 'run_detail_plan',
             includeOrchestratorYield: true,
           });
+          const ro = matchedPreset.routingOverride || {};
+          const effPlanModeText = ro.planMode && ro.planMode !== 'inherit' ? ro.planMode : `${planMode} (inherit)`;
+          const effImplModeText = ro.implementMode && ro.implementMode !== 'inherit' ? ro.implementMode : `${implementMode} (inherit)`;
+          const prefPlanText =
+            Array.isArray(ro.preferredPlanModels) && ro.preferredPlanModels.length > 0
+              ? `, preferredPlan=[${ro.preferredPlanModels.map((m) => `${m.providerId || ''}:${m.model || ''}`).join(', ')}]`
+              : '';
+          const prefImplText =
+            Array.isArray(ro.preferredImplementModels) && ro.preferredImplementModels.length > 0
+              ? `, preferredImplement=[${ro.preferredImplementModels.map((m) => `${m.providerId || ''}:${m.model || ''}`).join(', ')}]`
+              : '';
           scenarioBlock = [
             `[Active Scenario Preset: ${matchedPreset.name} (${matchedPreset.id})]`,
+            `Effective Routing: planMode=${effPlanModeText}, implementMode=${effImplModeText}${prefPlanText}${prefImplText}`,
             compat.reasons.length > 0
               ? `Compatibility (${compat.status}): ${compat.reasons.join(' | ')}`
               : 'Compatibility (ok): ready.',
@@ -1338,6 +1391,14 @@ export async function createSchedulerServer({
           .string()
           .optional()
           .describe('Optional matched scenario preset ID to apply its Stage 2 prompt and soft routing preferences.'),
+        batchId: z
+          .string()
+          .optional()
+          .describe('Optional logical batch identifier linking parallel Stage 2 shards.'),
+        scopedFiles: z
+          .array(z.string())
+          .optional()
+          .describe('Optional workspace-relative files scoped to this Stage 2 planning shard.'),
       },
       annotations: {
         readOnlyHint: false,
@@ -1346,7 +1407,7 @@ export async function createSchedulerServer({
         openWorldHint: true,
       },
     },
-    async ({ task, workspacePath, contextSummary, preferredProvider, conversationId, sessionTitle, detach, presetId }, extra) => {
+    async ({ task, workspacePath, contextSummary, preferredProvider, conversationId, sessionTitle, detach, presetId, batchId, scopedFiles }, extra) => {
       await reloadAndSync();
       const trimmedTask = String(task ?? '').trim();
       if (!trimmedTask) {
@@ -1375,11 +1436,23 @@ export async function createSchedulerServer({
       const trimmedContext = String(contextSummary ?? '').trim();
       const cleanPresetId = String(presetId ?? '').trim();
       const resolvedPrompt = resolveStagePromptForRun(store.config, 'plan', cleanPresetId);
+      const presetImplOverride = resolvedPrompt.preset?.routingOverride?.implementMode;
+      const effImplModeForPlan =
+        !preferredProvider && presetImplOverride && presetImplOverride !== 'inherit'
+          ? presetImplOverride
+          : store.config?.routing?.implementMode || 'serial';
+      const effImplConcForPlan =
+        Number(store.config?.routing?.implementConcurrency || store.config?.routing?.maxParallel || 1) || 1;
+      const rawScopedFiles = Array.isArray(scopedFiles) ? scopedFiles : [];
+      const cleanBatchId = typeof batchId === 'string' ? batchId.trim() : '';
       const prompt = buildStage2DetailPlanPrompt({
         task: trimmedTask,
         contextSummary: trimmedContext,
         customPrompt: resolvedPrompt.text,
         nonce,
+        implementMode: effImplModeForPlan,
+        implementConcurrency: effImplConcForPlan,
+        scopedFiles: rawScopedFiles,
       });
 
       const started = router.startRun({
@@ -1387,6 +1460,8 @@ export async function createSchedulerServer({
         prompt,
         workspacePath: ws.path,
         preferredProvider: preferredProvider || '',
+        ...(cleanBatchId ? { batchId: cleanBatchId } : {}),
+        ...(rawScopedFiles.length > 0 ? { scopedFiles: rawScopedFiles } : {}),
         taskTitle: trimmedTask,
         conversationId: resolveEffectiveConversationId(conversationId, extra),
         sessionTitle: sessionTitle || '',
@@ -1399,9 +1474,7 @@ export async function createSchedulerServer({
       }
 
       const waitMs =
-        detach === true ||
-        (started.mode === 'parallel' &&
-          router.getActiveRunsSummary().filter((r) => r.stage === 'plan').length > 1)
+        detach === true || started.mode === 'parallel'
           ? PARALLEL_DETACH_WAIT_MS
           : DEFAULT_SYNC_WAIT_MS;
       const waited = await router.waitForRun(started.runId, {
@@ -1497,10 +1570,11 @@ export async function createSchedulerServer({
       const nonce = randomBytes(4).toString('hex');
       const cleanPresetId = String(presetId ?? '').trim();
       const resolvedPrompt = resolveStagePromptForRun(store.config, 'implement', cleanPresetId);
+      const presetImplOverride = resolvedPrompt.preset?.routingOverride?.implementMode;
       const effectiveImplMode =
-        !preferredProvider && resolvedPrompt.preset?.routingOverride?.implementMode === 'parallel'
-          ? 'parallel'
-          : store.config?.routing?.implementMode;
+        !preferredProvider && presetImplOverride && presetImplOverride !== 'inherit'
+          ? presetImplOverride
+          : store.config?.routing?.implementMode || 'serial';
       const prompt = buildStage3ImplementPrompt({
         task: trimmedTask,
         spec: trimmedSpec,
@@ -1529,9 +1603,7 @@ export async function createSchedulerServer({
       }
 
       const waitMs =
-        detach === true ||
-        (started.mode === 'parallel' &&
-          router.getActiveRunsSummary().filter((r) => r.stage === 'implement').length > 1)
+        detach === true || started.mode === 'parallel'
           ? PARALLEL_DETACH_WAIT_MS
           : DEFAULT_SYNC_WAIT_MS;
       const waited = await router.waitForRun(started.runId, {
@@ -1550,9 +1622,10 @@ export async function createSchedulerServer({
     'poll_scheduler_run',
     {
       title: 'Poll Running Scheduler Task',
-      description: 'Wait for an active Stage 2/3 run that returned status="running" with runId.',
+      description: 'Wait for one active Stage 2/3 run (runId) or wait-for-any across parallel runs (runIds).',
       inputSchema: {
-        runId: z.string().min(1).describe('The runId returned by run_detail_plan or run_code_implement.'),
+        runId: z.string().min(1).optional().describe('The runId returned by run_detail_plan or run_code_implement.'),
+        runIds: z.array(z.string().min(1)).min(1).max(8).optional().describe('Optional batch of runIds to wait-for-any across parallel shards (returns as soon as any shard finishes).'),
         waitSec: z.number().min(5).max(140).optional().describe('Max seconds to wait in this poll (5–140, default 140).'),
       },
       annotations: {
@@ -1562,16 +1635,64 @@ export async function createSchedulerServer({
         openWorldHint: false,
       },
     },
-    async ({ runId, waitSec }, extra) => {
+    async ({ runId, runIds, waitSec }, extra) => {
+      const cleanIds = Array.isArray(runIds)
+        ? [...new Set(runIds.map((id) => String(id ?? '').trim()).filter(Boolean))]
+        : [];
       const cleanRunId = String(runId ?? '').trim();
+      const waitMs = Math.min(DEFAULT_SYNC_WAIT_MS, Math.max(5_000, Math.round((waitSec ?? 140) * 1000)));
+      if (cleanIds.length > 0) {
+        const waitedAny = await router.waitForAnyRun(cleanIds, {
+          waitMs,
+          signal: extra?.signal || null,
+          onProgress: makeProgressCallback(extra),
+        });
+        const sections = [];
+        const completedMetas = [];
+        for (const item of waitedAny.completed || []) {
+          const resp = formatCompletedRunResponse(item.result?.stage || 'plan', item.result);
+          const txt = resp?.content?.[0]?.text || '';
+          sections.push(txt);
+          completedMetas.push(resp?.structuredContent || { runId: item.runId, ok: Boolean(item.result?.ok) });
+        }
+        const pendingRunIds = waitedAny.pendingRunIds || [];
+        const missingRunIds = waitedAny.missingRunIds || [];
+        if (pendingRunIds.length > 0) {
+          sections.push(
+            `[Pending Runs (${pendingRunIds.length}): ${pendingRunIds.join(', ')}]\nCall poll_scheduler_run({ runIds: ${JSON.stringify(pendingRunIds)}, waitSec: ${Math.min(60, Math.round(waitMs / 1000))} }) to continue waiting.`,
+          );
+        }
+        if (missingRunIds.length > 0) {
+          sections.push(`[Not Found Runs: ${missingRunIds.join(', ')}]`);
+        }
+        const allOk = completedMetas.every((m) => m?.ok !== false) && missingRunIds.length === 0;
+        const hasPending = pendingRunIds.length > 0;
+        const primaryStage =
+          (!hasPending && allOk && completedMetas.find((m) => m?.stage === 'implement' && m?.ok)?.stage) ||
+          completedMetas[0]?.stage ||
+          'plan';
+        const batchMeta = {
+          ok: !hasPending && allOk,
+          status: hasPending ? 'running' : allOk ? 'succeeded' : 'failed',
+          stage: primaryStage,
+          completed: completedMetas,
+          pendingRunIds,
+          missingRunIds,
+        };
+        const batchHeader = `[Model Scheduler Batch Poll | status=${batchMeta.status} | stage=${batchMeta.stage} | ok=${batchMeta.ok} | completed=${completedMetas.length} | pending=${pendingRunIds.length} | missing=${missingRunIds.length}]`;
+        const batchText = `${batchHeader}\n\n${sections.join('\n\n---\n\n')}`;
+        if (!hasPending && !allOk) {
+          return errResult(batchText, batchMeta);
+        }
+        return okResult(batchText, batchMeta);
+      }
       if (!cleanRunId) {
-        return errResult('runId must be a non-empty string.', {
+        return errResult('Provide either runId or non-empty runIds.', {
           ok: false,
           status: 'client_error',
-          error: 'runId must be a non-empty string.',
+          error: 'Provide either runId or non-empty runIds.',
         });
       }
-      const waitMs = Math.min(DEFAULT_SYNC_WAIT_MS, Math.max(5_000, Math.round((waitSec ?? 140) * 1000)));
       const waited = await router.waitForRun(cleanRunId, {
         waitMs,
         signal: extra?.signal || null,
@@ -1732,16 +1853,22 @@ export async function createSchedulerServer({
       const prevFetchedAt = agyQuotaCache.getCached()?.fetchedAt || '';
       const agyQuota = await agyQuotaCache.getQuota({ ttlSec, forceRefresh: forceRefresh !== false });
       const fetchedFresh = Boolean(agyQuota?.fetchedAt && agyQuota.fetchedAt !== prevFetchedAt);
+      const agySnapTs = Number(agyQuota?.fetchedAtMs) || (agyQuota?.fetchedAt ? Date.parse(agyQuota.fetchedAt) : NaN);
+      const agySnapAgeMs = Number.isFinite(agySnapTs) ? Date.now() - agySnapTs : Number.POSITIVE_INFINITY;
+      const shouldClearCooldowns =
+        forceRefresh !== false &&
+        !agyQuota?.lastError &&
+        (fetchedFresh || (agySnapAgeMs >= 0 && agySnapAgeMs < ttlSec * 1000));
       const shouldLog = forceRefresh !== false || fetchedFresh;
       if (agyQuota?.ok) {
         const isUnrestrictedAdc =
           agyQuota.authMode === 'adc' && (!Array.isArray(agyQuota.groups) || agyQuota.groups.length === 0);
-        if (forceRefresh !== false && fetchedFresh && (agyQuota.authMode === 'gemini_api_key' || isUnrestrictedAdc)) {
+        if (shouldClearCooldowns && (agyQuota.authMode === 'gemini_api_key' || isUnrestrictedAdc)) {
           for (const p of Object.values(store.config.providers || {})) {
             if (!p || p.cli !== 'agy') continue;
             store.clearProviderCooldown(p.id);
           }
-        } else if (forceRefresh !== false && fetchedFresh && Array.isArray(agyQuota.groups) && agyQuota.groups.length > 0) {
+        } else if (shouldClearCooldowns && Array.isArray(agyQuota.groups) && agyQuota.groups.length > 0) {
           const anyGroupAboveReserve = agyQuota.groups.some(
             (g) => typeof g?.minRemainingPercent === 'number' && g.minRemainingPercent > reservePercent,
           );
@@ -1823,8 +1950,15 @@ export async function createSchedulerServer({
       const opencodeQuota = await opencodeQuotaCache.getQuota({ ttlSec, forceRefresh: forceRefresh !== false });
       const fetchedFresh = Boolean(opencodeQuota?.fetchedAt && opencodeQuota.fetchedAt !== prevFetchedAt);
       const shouldLog = forceRefresh !== false || fetchedFresh;
+      const opencodeSnapTs =
+        Number(opencodeQuota?.fetchedAtMs) || (opencodeQuota?.fetchedAt ? Date.parse(opencodeQuota.fetchedAt) : NaN);
+      const opencodeSnapAgeMs = Number.isFinite(opencodeSnapTs) ? Date.now() - opencodeSnapTs : Number.POSITIVE_INFINITY;
+      const shouldClearOpencodeCooldowns =
+        forceRefresh !== false &&
+        !opencodeQuota?.lastError &&
+        (fetchedFresh || (opencodeSnapAgeMs >= 0 && opencodeSnapAgeMs < ttlSec * 1000));
       if (opencodeQuota?.ok) {
-        if (forceRefresh !== false && fetchedFresh) {
+        if (shouldClearOpencodeCooldowns) {
           const windows = Array.isArray(opencodeQuota.windows) ? opencodeQuota.windows : [];
           const anyExhausted = windows.some(
             (w) =>

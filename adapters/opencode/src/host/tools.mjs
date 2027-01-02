@@ -69,6 +69,12 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
           sessionTitle: { type: 'string', description: 'Optional short human-readable topic title (<= 72 chars) for the trace console.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
           presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
+          batchId: { type: 'string', description: 'Optional batch identifier linking parallel Stage 2 shards.' },
+          scopedFiles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional workspace-relative files scoped to this Stage 2 planning shard.',
+          },
         },
         required: ['task', 'workspacePath'],
         additionalProperties: false,
@@ -131,14 +137,18 @@ export function createOpencodeTools(service, { ensureConsoleUrl = null } = {}) {
     {
       name: 'poll_scheduler_run',
       description:
-        'Continue waiting for an in-progress or recently completed Model Scheduler run started by model_scheduler_run_detail_plan or model_scheduler_run_code_implement.',
+        'Continue waiting for one active/completed Model Scheduler run (runId) or wait-for-any across parallel runs (runIds).',
       input: {
         type: 'object',
         properties: {
           runId: { type: 'string', description: 'Run identifier returned by model_scheduler_run_detail_plan or model_scheduler_run_code_implement.' },
+          runIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional batch of runIds to wait-for-any across parallel shards.',
+          },
           waitSec: { type: 'number', description: 'Seconds to wait (1-140, default 140).' },
         },
-        required: ['runId'],
         additionalProperties: false,
       },
       options: { namespace: 'model_scheduler', codemode: true },

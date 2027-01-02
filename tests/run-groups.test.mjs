@@ -2120,7 +2120,7 @@ test('groupRunsIntoTasks, renderRunCard, and renderRunsTab support stage: chat t
           activeRuns: [],
         },
       },
-      () => [], () => [], () => '', (id) => id, (ms) => `${ms}ms`, (b) => `${b}B`, '3.7.0',
+      () => [], () => [], () => '', (id) => id, (ms) => `${ms}ms`, (b) => `${b}B`, '3.7.1',
       (arr) => arr.map((r) => ({ key: r.id, index: 1 })), () => '', () => '', (k) => k, (v) => String(v ?? ''),
       () => null, (n) => n, (n) => `id="${n}"`, () => null, () => [], extensions,
       async () => ({}), async () => {}, () => {}, () => {}, () => {}, () => false, () => false, () => '', () => {},

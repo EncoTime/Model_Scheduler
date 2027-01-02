@@ -15,7 +15,7 @@ export const DIAGNOSTICS_FORMAT = 'model-scheduler-diagnostics/1';
 export { redactLocalPaths };
 
 export function buildDiagnosticsReport({
-  pluginVersion = '3.7.0',
+  pluginVersion = '3.7.1',
   config,
   publicKeys,
   cliStates,

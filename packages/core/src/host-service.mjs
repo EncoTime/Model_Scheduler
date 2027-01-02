@@ -154,8 +154,21 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     : Array.isArray(res?.outOfScopeChangedFiles)
       ? res.outOfScopeChangedFiles
       : [];
+  const ambiguousSibling = Array.isArray(res?.git?.ambiguousSiblingChangedFiles)
+    ? res.git.ambiguousSiblingChangedFiles
+    : [];
+  const gitTruncated = Boolean(res?.git?.truncated);
+  const preExistingFileCount = Array.isArray(res?.git?.preExistingFiles)
+    ? res.git.preExistingFiles.length
+    : 0;
+  const persistenceWarnings = Array.isArray(res?.persistenceWarnings)
+    ? res.persistenceWarnings
+    : [];
+  const modelTruncated = Boolean(res?.outputTruncated || res?.finishReason === 'length');
+  const fallbackFromMode = String(res?.fallbackFromMode || '');
   const candidates = Array.isArray(res?.candidates)
-    ? res.candidates.map((c) => ({
+    ? res.candidates.map((c, idx) => ({
+        id: String(c?.id || String.fromCharCode(65 + idx)),
         label: String(c?.label || ''),
         providerId: String(c?.providerId || ''),
         model: String(c?.model || ''),
@@ -186,6 +199,11 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
       outOfScope.length > 0
         ? `outOfScope=${outOfScope.length} (${outOfScope.slice(0, 10).join(', ')}${outOfScope.length > 10 ? ', ...' : ''})`
         : '',
+      ambiguousSibling.length > 0
+        ? `ambiguousSibling=${ambiguousSibling.length} (${ambiguousSibling.slice(0, 10).join(', ')}${ambiguousSibling.length > 10 ? ', ...' : ''})`
+        : '',
+      gitTruncated ? 'gitTruncated=true' : '',
+      modelTruncated ? '[TRUNCATED]' : '',
     ]
       .filter(Boolean)
       .join(' | ');
@@ -196,14 +214,25 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     );
   }
   if (ok && stage === 'plan' && mode === 'ensemble' && candidates.length >= 2) {
+    const cNames = candidates.map((c) => `Candidate ${c.id}`);
+    const comparePhrase =
+      cNames.length === 2
+        ? `${cNames[0]} and ${cNames[1]}`
+        : `${cNames.slice(0, -1).join(', ')}, and ${cNames[cNames.length - 1]}`;
     headerLines.push(
-      `[Stage 2 Ensemble (Best-of-N) Succeeded: ${candidates.map((c) => `${c.label}=${c.providerId}/${c.model}`).join(', ')}] Compare Candidate A and Candidate B critically, verify any discrepancies against the workspace, and synthesize the strongest exact specification before proceeding to Stage 3.`,
+      `[Stage 2 Ensemble (Best-of-${candidates.length}) Succeeded: ${candidates.map((c) => `${c.id}=${c.providerId}/${c.model}${c.truncated ? '[TRUNCATED]' : ''}`).join(', ')}] Compare ${comparePhrase} critically, verify any discrepancies against the workspace, and synthesize the strongest exact specification before proceeding to Stage 3.`,
     );
   } else if (ok && stage === 'plan' && mode === 'race' && res?.winnerLabel) {
-    headerLines.push(`[Stage 2 Race Winner: ${res.winnerLabel}${res.winnerModel ? ` (${res.winnerModel})` : ''}]`);
+    const raceTitle = fallbackFromMode === 'race' ? 'Stage 2 Race Serial Fallback' : 'Stage 2 Race Winner';
+    headerLines.push(`[${raceTitle}: ${res.winnerLabel}${res.winnerModel ? ` (${res.winnerModel})` : ''}]`);
   }
   if (!ok) {
     headerLines.push(errText || 'Task failed.');
+    if (stage === 'implement' && newlyChanged.length > 0) {
+      headerLines.push(
+        `Partial edits: ${newlyChanged.slice(0, 10).join(', ')}${newlyChanged.length > 10 ? ` ... (+${newlyChanged.length - 10} more)` : ''}`,
+      );
+    }
     if (attemptTrace) headerLines.push(`Trace: ${attemptTrace}`);
   }
   const prefix = headerLines.length > 0 ? `${headerLines.join('\n')}\n\n` : '';
@@ -226,9 +255,15 @@ export function formatCompletedRunResult(res, { includeHeader = false } = {}) {
     changedFiles: newlyChanged.slice(0, 50),
     outOfScopeChangedFiles: outOfScope.slice(0, 50),
     outOfScopeCount: outOfScope.length,
+    ...(ambiguousSibling.length > 0 ? { ambiguousSiblingChangedFiles: ambiguousSibling.slice(0, 50) } : {}),
+    ...(gitTruncated ? { gitTruncated: true } : {}),
+    ...(preExistingFileCount > 0 ? { preExistingFileCount } : {}),
+    ...(persistenceWarnings.length > 0 ? { persistenceWarnings: persistenceWarnings.slice(0, 10) } : {}),
     ...(candidates.length > 0 ? { candidates } : {}),
     ...(presetInfo ? { preset: presetInfo } : {}),
-    outputTruncated: truncated,
+    ...(res?.finishReason ? { finishReason: String(res.finishReason) } : {}),
+    ...(fallbackFromMode ? { fallbackFromMode } : {}),
+    outputTruncated: Boolean(truncated || modelTruncated),
     error: errText,
     usage: res?.usage || null,
   };
@@ -837,10 +872,9 @@ export class ModelSchedulerHostService {
         const isProvEnabled = prov ? prov.enabled !== false : false;
         const effRunner = s.runner || 'auto';
         const httpOnly =
-          stage === 'plan' &&
-          (effRunner === 'http' ||
-            (prov && prov.kind !== 'subscription' && prov.wireApi === 'gemini' && effRunner === 'auto') ||
-            (prov && isUnifiedPackyProvider(prov) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '')) && effRunner === 'auto'));
+          effRunner === 'http' ||
+          (prov && prov.kind !== 'subscription' && prov.wireApi === 'gemini' && effRunner !== 'pi' && effRunner === 'auto') ||
+          (prov && isUnifiedPackyProvider(prov) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '')) && effRunner === 'auto');
         return {
           order: idx + 1,
           providerId: s.providerId,
@@ -858,22 +892,30 @@ export class ModelSchedulerHostService {
     const extras = this._getRoutingSummaryExtras(config, mapSlots) || {};
     const activePlanSlotsCompat = mapSlots('plan')
       .filter((s) => s.enabled)
-      .map((s) => ({
-        providerId: s.providerId,
-        model: s.model,
-        effectiveModel: s.model,
-        tokenGroup: (config.routing?.plan?.[s.order - 1]?.tokenGroup) || '',
-        isHttpOnly: Boolean(s.httpOnly),
-      }));
+      .map((s) => {
+        const prov = config.providers?.[s.providerId];
+        return {
+          providerId: s.providerId,
+          kind: prov?.kind || '',
+          model: s.model,
+          effectiveModel: s.model,
+          tokenGroup: config.routing?.plan?.[s.order - 1]?.tokenGroup || prov?.tokenGroup || '',
+          isHttpOnly: Boolean(s.httpOnly),
+        };
+      });
     const activeImplSlotsCompat = mapSlots('implement')
       .filter((s) => s.enabled)
-      .map((s) => ({
-        providerId: s.providerId,
-        model: s.model,
-        effectiveModel: s.model,
-        tokenGroup: (config.routing?.implement?.[s.order - 1]?.tokenGroup) || '',
-        isHttpOnly: false,
-      }));
+      .map((s) => {
+        const prov = config.providers?.[s.providerId];
+        return {
+          providerId: s.providerId,
+          kind: prov?.kind || '',
+          model: s.model,
+          effectiveModel: s.model,
+          tokenGroup: config.routing?.implement?.[s.order - 1]?.tokenGroup || prov?.tokenGroup || '',
+          isHttpOnly: Boolean(s.httpOnly),
+        };
+      });
     const summary = {
       ok: true,
       pluginVersion: this.pluginVersion,
@@ -938,8 +980,20 @@ export class ModelSchedulerHostService {
             planToolName,
           });
         }
+        const ro = matchedPreset.routingOverride || {};
+        const effPlanModeText = ro.planMode && ro.planMode !== 'inherit' ? ro.planMode : `${config.routing.planMode} (inherit)`;
+        const effImplModeText = ro.implementMode && ro.implementMode !== 'inherit' ? ro.implementMode : `${config.routing.implementMode} (inherit)`;
+        const prefPlanText =
+          Array.isArray(ro.preferredPlanModels) && ro.preferredPlanModels.length > 0
+            ? `, preferredPlan=[${ro.preferredPlanModels.map((m) => `${m.providerId || ''}:${m.model || ''}`).join(', ')}]`
+            : '';
+        const prefImplText =
+          Array.isArray(ro.preferredImplementModels) && ro.preferredImplementModels.length > 0
+            ? `, preferredImplement=[${ro.preferredImplementModels.map((m) => `${m.providerId || ''}:${m.model || ''}`).join(', ')}]`
+            : '';
         const compatLines = [
           `[Active Scenario Preset: ${matchedPreset.name} (${matchedPreset.id})]`,
+          `Effective Routing: planMode=${effPlanModeText}, implementMode=${effImplModeText}${prefPlanText}${prefImplText}`,
           compat.reasons.length > 0
             ? `Compatibility (${compat.status}): ${compat.reasons.join(' | ')}`
             : `Compatibility (ok): ready.`,
@@ -1065,11 +1119,16 @@ export class ModelSchedulerHostService {
     const presetId = String(args.presetId ?? '').trim();
     const resolvedPrompt = resolveStagePromptForRun(this.store.config, stage, presetId);
     const rawTargetFiles = Array.isArray(args.targetFiles) ? args.targetFiles : [];
+    const rawScopedFiles = Array.isArray(args.scopedFiles) ? args.scopedFiles : [];
+    const cleanBatchId = typeof args.batchId === 'string' ? args.batchId.trim() : '';
     const preferredProvider = String(args.preferredProvider ?? '').trim();
+    const presetImplOverride = resolvedPrompt.preset?.routingOverride?.implementMode;
     const effectiveImplMode =
-      !preferredProvider && resolvedPrompt.preset?.routingOverride?.implementMode === 'parallel'
-        ? 'parallel'
-        : this.store.config?.routing?.implementMode;
+      !preferredProvider && presetImplOverride && presetImplOverride !== 'inherit'
+        ? presetImplOverride
+        : this.store.config?.routing?.implementMode || 'serial';
+    const effImplConcurrency =
+      Number(this.store.config?.routing?.implementConcurrency || this.store.config?.routing?.maxParallel || 1) || 1;
     const prompt =
       stage === 'plan'
         ? buildStage2DetailPlanPrompt({
@@ -1077,6 +1136,9 @@ export class ModelSchedulerHostService {
             contextSummary,
             customPrompt: resolvedPrompt.text,
             nonce,
+            implementMode: effectiveImplMode,
+            implementConcurrency: effImplConcurrency,
+            scopedFiles: rawScopedFiles,
           })
         : buildStage3ImplementPrompt({
             task,
@@ -1094,6 +1156,8 @@ export class ModelSchedulerHostService {
       workspacePath,
       preferredProvider,
       targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : [],
+      ...(stage === 'plan' && cleanBatchId ? { batchId: cleanBatchId } : {}),
+      ...(stage === 'plan' && rawScopedFiles.length > 0 ? { scopedFiles: rawScopedFiles } : {}),
       taskTitle: task,
       sessionTitle: String(args.sessionTitle ?? '').trim(),
       conversationId: sessionId,
@@ -1103,23 +1167,33 @@ export class ModelSchedulerHostService {
     });
 
     if (!startRes.ok) {
+      const activeRunIds = Array.isArray(startRes.activeRunIds) ? startRes.activeRunIds : [];
+      const busyHint =
+        startRes.status === 'busy' && activeRunIds.length > 0
+          ? ` Active runs: ${activeRunIds.join(', ')}.`
+          : '';
       return {
         isError: true,
-        text: startRes.error || `Failed to start ${stage} run.`,
-        meta: { ok: false, status: startRes.status || 'failed', error: startRes.error || '' },
+        text: `${startRes.error || `Failed to start ${stage} run.`}${busyHint}`,
+        meta: {
+          ok: false,
+          status: startRes.status || 'failed',
+          ...(startRes.runId ? { runId: startRes.runId } : {}),
+          ...(activeRunIds.length > 0 ? { activeRunIds } : {}),
+          error: startRes.error || '',
+        },
       };
     }
 
-    const activeSameStage = this.router.getActiveRunsSummary().filter((r) => r.stage === stage).length;
     const mode = startRes.mode || (stage === 'plan' ? this.store.config.routing.planMode : this.store.config.routing.implementMode);
-    const shouldDetach = Boolean(args.detach) || (mode === 'parallel' && activeSameStage > 1);
+    const shouldDetach = Boolean(args.detach) || mode === 'parallel';
     const waitMs = shouldDetach ? 1500 : 140_000;
 
     const waited = await this.router.waitForRun(startRes.runId, { waitMs, signal });
     if (!waited.done) {
       const pollHint =
-        shouldDetach || activeSameStage > 1
-          ? `Call \`${this._pollToolName}({ runId: "${startRes.runId}", waitSec: 45 })\` to cycle fairly across parallel runs.`
+        shouldDetach
+          ? `Call \`${this._pollToolName}({ runId: "${startRes.runId}", waitSec: 45 })\` (or \`runIds: [...]\`) to cycle fairly across parallel runs.`
           : `Call \`${this._pollToolName}({ runId: "${startRes.runId}" })\` to continue waiting.`;
       return {
         isError: false,
@@ -1130,8 +1204,13 @@ export class ModelSchedulerHostService {
           runId: startRes.runId,
           stage,
           mode,
+          providerId: waited.summary?.providerId || null,
+          model: waited.summary?.model || null,
+          ...(Array.isArray(waited.summary?.branches) ? { branches: waited.summary.branches } : {}),
+          ...(waited.summary?.preset ? { preset: waited.summary.preset } : {}),
           elapsedMs: waited.summary?.elapsedMs || 0,
           detached: shouldDetach,
+          timedOutSyncWait: !shouldDetach,
         },
       };
     }
@@ -1144,11 +1223,61 @@ export class ModelSchedulerHostService {
     };
   }
 
-  async pollSchedulerRun({ runId, waitSec = 140 }, signal) {
+  async pollSchedulerRun({ runId, runIds, waitSec = 140, onProgress = null }, signal) {
+    const parsedWaitSec = Number(waitSec);
+    const effectiveWaitSec =
+      waitSec === undefined || waitSec === null || !Number.isFinite(parsedWaitSec)
+        ? 140
+        : Math.min(140, Math.max(1, parsedWaitSec));
+    const waitMs = Math.round(effectiveWaitSec * 1000);
+    const cleanIds = Array.isArray(runIds)
+      ? [...new Set(runIds.map((item) => String(item ?? '').trim()).filter(Boolean))]
+      : [];
+    if (cleanIds.length > 0) {
+      const waitedAny = await this.router.waitForAnyRun(cleanIds, { waitMs, signal, onProgress });
+      const sections = [];
+      const completedMetas = [];
+      for (const item of waitedAny.completed || []) {
+        const formatted = formatCompletedRunResult(item.result, { includeHeader: this._includeStageHeader });
+        sections.push(formatted.text);
+        completedMetas.push(formatted.meta);
+      }
+      const pendingRunIds = waitedAny.pendingRunIds || [];
+      const missingRunIds = waitedAny.missingRunIds || [];
+      if (pendingRunIds.length > 0) {
+        sections.push(
+          `[Pending Runs (${pendingRunIds.length}): ${pendingRunIds.join(', ')}] Call \`${this._pollToolName}({ runIds: ${JSON.stringify(pendingRunIds)}, waitSec: ${Math.min(60, Math.round(waitMs / 1000))} })\` to continue waiting.`,
+        );
+      }
+      if (missingRunIds.length > 0) {
+        sections.push(`[Not Found Runs: ${missingRunIds.join(', ')}]`);
+      }
+      const allOk = completedMetas.every((m) => m?.ok !== false) && missingRunIds.length === 0;
+      const hasPending = pendingRunIds.length > 0;
+      const primaryStage =
+        (!hasPending && allOk && completedMetas.find((m) => m?.stage === 'implement' && m?.ok)?.stage) ||
+        completedMetas[0]?.stage ||
+        'plan';
+      const status = hasPending ? 'running' : allOk ? 'succeeded' : 'failed';
+      const batchOk = !hasPending && allOk;
+      const batchHeader = `[Model Scheduler Batch Poll] | status=${status} stage=${primaryStage} ok=${batchOk} completed=${completedMetas.length} pending=${pendingRunIds.length} missing=${missingRunIds.length}`;
+      return {
+        isError: !hasPending && !allOk,
+        text: `${batchHeader}\n\n${sections.join('\n\n---\n\n')}`,
+        meta: {
+          ok: batchOk,
+          status,
+          stage: primaryStage,
+          completed: completedMetas,
+          pendingRunIds,
+          missingRunIds,
+        },
+      };
+    }
+
     const id = String(runId ?? '').trim();
-    if (!id) throw new Error('`runId` must be a non-empty string.');
-    const waitMs = Math.min(140, Math.max(1, Number(waitSec) || 140)) * 1000;
-    const waited = await this.router.waitForRun(id, { waitMs, signal });
+    if (!id) throw new Error('`runId` or non-empty `runIds` must be provided.');
+    const waited = await this.router.waitForRun(id, { waitMs, signal, onProgress });
     if (waited.notFound) {
       return {
         isError: true,
@@ -1325,7 +1454,13 @@ export class ModelSchedulerHostService {
           allowStaleWhileRevalidate: args.forceRefresh === false,
         });
         const fetchedFresh = Boolean(snap?.fetchedAt && snap.fetchedAt !== prevFetchedAt);
-        if (snap?.ok && args.forceRefresh !== false && fetchedFresh) {
+        const snapTs = Number(snap?.fetchedAtMs) || (snap?.fetchedAt ? Date.parse(snap.fetchedAt) : NaN);
+        const snapAgeMs = Number.isFinite(snapTs) ? Date.now() - snapTs : Number.POSITIVE_INFINITY;
+        const shouldClearCooldowns =
+          args.forceRefresh !== false &&
+          !snap?.lastError &&
+          (fetchedFresh || (snapAgeMs >= 0 && snapAgeMs < ttlSec * 1000));
+        if (snap?.ok && shouldClearCooldowns) {
           const isUnrestrictedAdc =
             snap.authMode === 'adc' && (!Array.isArray(snap.groups) || snap.groups.length === 0);
           if (snap.authMode === 'gemini_api_key' || isUnrestrictedAdc) {
@@ -1389,7 +1524,13 @@ export class ModelSchedulerHostService {
           forceRefresh: args.forceRefresh !== false,
         });
         const fetchedFresh = Boolean(snap?.fetchedAt && snap.fetchedAt !== prevFetchedAt);
-        if (snap?.ok && args.forceRefresh !== false && fetchedFresh) {
+        const snapTs = Number(snap?.fetchedAtMs) || (snap?.fetchedAt ? Date.parse(snap.fetchedAt) : NaN);
+        const snapAgeMs = Number.isFinite(snapTs) ? Date.now() - snapTs : Number.POSITIVE_INFINITY;
+        const shouldClearCooldowns =
+          args.forceRefresh !== false &&
+          !snap?.lastError &&
+          (fetchedFresh || (snapAgeMs >= 0 && snapAgeMs < ttlSec * 1000));
+        if (snap?.ok && shouldClearCooldowns) {
           const windows = Array.isArray(snap.windows) ? snap.windows : [];
           const anyExhausted = windows.some(
             (w) =>

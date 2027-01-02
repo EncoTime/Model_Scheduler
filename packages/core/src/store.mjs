@@ -96,6 +96,7 @@ import {
   normalizeTokenStatsStore,
   pruneTokenStats,
   queryTokenStats,
+  upsertTokenUsageEvent,
 } from './token-stats.mjs';
 
 import {
@@ -3277,15 +3278,21 @@ class SchedulerStore {
     });
   }
 
-  getProviderCooldown(slotOrProviderKey, now = Date.now()) {
+  getProviderCooldownState(slotOrProviderKey, now = Date.now()) {
+    if (!this.providerCooldowns.has(slotOrProviderKey)) {
+      return { active: null, expired: false };
+    }
     const entry = this.providerCooldowns.get(slotOrProviderKey);
-    if (!entry) return null;
-    const untilMs = entry.until ? Date.parse(entry.until) : NaN;
+    const untilMs = entry?.until ? Date.parse(entry.until) : NaN;
     if (!Number.isFinite(untilMs) || untilMs <= now) {
       this.providerCooldowns.delete(slotOrProviderKey);
-      return null;
+      return { active: null, expired: true };
     }
-    return entry;
+    return { active: entry, expired: false };
+  }
+
+  getProviderCooldown(slotOrProviderKey, now = Date.now()) {
+    return this.getProviderCooldownState(slotOrProviderKey, now).active;
   }
 
   clearProviderCooldown(providerId, modelKey) {
@@ -3363,6 +3370,57 @@ class SchedulerStore {
           // Token stats persistence must never fail or abort run history writes.
         }
       }
+    });
+  }
+
+  async patchRunAttempt(runId, slotId, patch = {}, { recomputeWastedUsage = null } = {}) {
+    if (!runId || !slotId || !patch || typeof patch !== 'object') return false;
+    return this._enqueue(async () => {
+      let diskRes;
+      try {
+        diskRes = await readJsonDetailed(this.runsPath);
+      } catch {
+        return false;
+      }
+      if (diskRes?.status !== 'ok' || !Array.isArray(diskRes.data)) return false;
+      const diskRuns = diskRes.data;
+      const idx = diskRuns.findIndex((r) => r && r.id === runId);
+      if (idx < 0) return false;
+      const rec = { ...diskRuns[idx] };
+      if (!Array.isArray(rec.attempts)) return false;
+      let updated = false;
+      let updatedAttempt = null;
+      let hadUsageBefore = false;
+      rec.attempts = rec.attempts.map((a) => {
+        if (!updated && a && a.slotId === slotId && a.outcome === 'cancelled_by_race' && !(Number(a.durationMs) > 0)) {
+          updated = true;
+          hadUsageBefore = Boolean(a.usage && typeof a.usage === 'object' && Object.keys(a.usage).length > 0);
+          updatedAttempt = { ...a, ...patch };
+          return updatedAttempt;
+        }
+        return a;
+      });
+      if (!updated) return false;
+      if (typeof recomputeWastedUsage === 'function') {
+        const nextWasted = recomputeWastedUsage(rec.attempts);
+        if (nextWasted) rec.wastedUsage = nextWasted;
+      }
+      const nextRuns = diskRuns.slice();
+      nextRuns[idx] = rec;
+      await writeJsonAtomic(this.runsPath, nextRuns, 0o644);
+      this.runs = nextRuns;
+      this._runsFp = await this._statFingerprint(this.runsPath);
+      if (!hadUsageBefore && updatedAttempt?.usage && typeof updatedAttempt.usage === 'object') {
+        try {
+          const refreshedEvent = buildWorkflowTokenEvent(rec);
+          if (refreshedEvent && refreshedEvent.hu) {
+            await this._upsertTokenStatsEventUnlocked(refreshedEvent);
+          }
+        } catch {
+          // Token stats in-place update must never break attempt patching.
+        }
+      }
+      return true;
     });
   }
 
@@ -3452,7 +3510,7 @@ class SchedulerStore {
       const nowMs = Date.now();
       pruneTokenStats(next, nowMs);
       if (this._tokenStatsDirty && this._tokenStatsPendingEvents.length > 0) {
-        const merged = mergeTokenStatsStores(next, this._tokenStatsPendingEvents, nowMs);
+        const merged = mergeTokenStatsStores(next, this._tokenStatsPendingEvents, nowMs, { upsert: true });
         next = merged.store;
       }
       this.tokenStats = next;
@@ -3481,17 +3539,17 @@ class SchedulerStore {
           ? normalizeTokenStatsStore(diskRes.data)
           : createEmptyTokenStats();
       pruneTokenStats(diskBase, nowMs);
-      nextStats = mergeTokenStatsStores(diskBase, this._tokenStatsPendingEvents, nowMs).store;
+      nextStats = mergeTokenStatsStores(diskBase, this._tokenStatsPendingEvents, nowMs, { upsert: true }).store;
     } else if (fp === 'missing' && wasPreviouslyPresent) {
       // External deletion is authoritative: rebuild strictly from buffered unsaved events
       nextStats = createEmptyTokenStats();
       if (this._tokenStatsPendingEvents.length > 0) {
-        nextStats = mergeTokenStatsStores(nextStats, this._tokenStatsPendingEvents, nowMs).store;
+        nextStats = mergeTokenStatsStores(nextStats, this._tokenStatsPendingEvents, nowMs, { upsert: true }).store;
       }
     } else if (!this._tokenStatsLoaded) {
       nextStats = createEmptyTokenStats();
       if (this._tokenStatsPendingEvents.length > 0) {
-        nextStats = mergeTokenStatsStores(nextStats, this._tokenStatsPendingEvents, nowMs).store;
+        nextStats = mergeTokenStatsStores(nextStats, this._tokenStatsPendingEvents, nowMs, { upsert: true }).store;
       }
     }
     await writeJsonAtomic(this.tokenStatsPath, nextStats, 0o644);
@@ -3509,6 +3567,46 @@ class SchedulerStore {
 
   async flushTokenStats() {
     return this._enqueue(async () => this._flushTokenStatsUnlocked());
+  }
+
+  async _upsertTokenStatsEventUnlocked(rawEvent) {
+    if (!rawEvent || typeof rawEvent !== 'object') return { added: false, updated: false };
+    const nowMs = Date.now();
+    const base = await this._loadTokenStatsUnlocked({ backfill: true });
+    const { added, updated } = upsertTokenUsageEvent(base, rawEvent, nowMs);
+    this.tokenStats = base;
+    this._tokenStatsLoaded = true;
+    const shouldPersist = added || updated || this._tokenStatsFp === 'missing';
+    if (!shouldPersist) {
+      return { added: false, updated: false };
+    }
+    const evId = rawEvent.id;
+    const pendingIdx = evId ? this._tokenStatsPendingEvents.findIndex((e) => e?.id === evId) : -1;
+    if (pendingIdx >= 0) {
+      this._tokenStatsPendingEvents[pendingIdx] = rawEvent;
+    } else {
+      this._tokenStatsPendingEvents.push(rawEvent);
+      if (this._tokenStatsPendingEvents.length > 5000) {
+        this._tokenStatsPendingEvents = this._tokenStatsPendingEvents.slice(-5000);
+      }
+    }
+    this._tokenStatsDirty = true;
+    const elapsedMs = nowMs - this._tokenStatsLastFlushMs;
+    const needLeadingFlush =
+      this._tokenStatsFp === 'missing' ||
+      this._tokenStatsFlushDelayMs === 0 ||
+      this._tokenStatsLastFlushMs === 0 ||
+      elapsedMs >= this._tokenStatsFlushDelayMs;
+    if (needLeadingFlush) {
+      try {
+        await this._flushTokenStatsUnlocked();
+      } catch {
+        this._scheduleTokenStatsFlush(Math.max(250, this._tokenStatsFlushDelayMs));
+      }
+    } else {
+      this._scheduleTokenStatsFlush(this._tokenStatsFlushDelayMs - elapsedMs);
+    }
+    return { added, updated };
   }
 
   async _appendTokenStatsEventUnlocked(rawEvent) {

@@ -264,9 +264,10 @@ test('R1 Prompt P1-2: buildStage3ImplementPrompt places Allowed Target Files abo
   const goalIdx = prompt.indexOf('## Goal');
   const specIdx = prompt.indexOf('## Specification');
   assert.ok(rulesIdx >= 0);
-  assert.ok(boundaryIdx > rulesIdx);
-  assert.ok(customIdx > boundaryIdx);
-  assert.ok(goalIdx > customIdx);
+  // Shared Stage 3 custom prompt precedes per-shard Allowed Target Files so parallel shards share KV prefix cache.
+  assert.ok(customIdx > rulesIdx);
+  assert.ok(boundaryIdx > customIdx);
+  assert.ok(goalIdx > boundaryIdx);
   assert.ok(specIdx > goalIdx);
 });
 

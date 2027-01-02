@@ -171,8 +171,12 @@ export function createHookController(ctx, service) {
     const state = turnStates.get(key);
     if (!state) return;
     const isError = Boolean(result?.isError);
+    const explicitlyNotOk = result?.value?.ok === false || result?.meta?.ok === false;
+    const hasPending =
+      (Array.isArray(result?.value?.pendingRunIds) && result.value.pendingRunIds.length > 0) ||
+      (Array.isArray(result?.meta?.pendingRunIds) && result.meta.pendingRunIds.length > 0);
     const status = result?.value?.status || result?.meta?.status || '';
-    if (!isError && status === 'succeeded') {
+    if (!isError && !explicitlyNotOk && !hasPending && status === 'succeeded') {
       state.implementedInTurn = true;
     }
   }

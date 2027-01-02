@@ -18,7 +18,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isSameEntryPath } from '#core/runners/base.mjs';
-import { detectUserOptOut, isProseDocPath, isStrippedRunResultFailureText } from '#core/triggers-core.mjs';
+import {
+  detectUserOptOut,
+  isProseDocPath,
+  isStrippedRunResultFailureText,
+  isStrippedStage3SuccessText,
+} from '#core/triggers-core.mjs';
 import { countEligibleStageModels, resolveHostDataSurface } from '#codex/store.mjs';
 import { buildSessionHookContext } from '#codex/triggers.mjs';
 
@@ -193,14 +198,7 @@ export function isToolResponseSuccess(resp, { isPoll = false } = {}) {
       // plain text containing braces is not a structured envelope
     }
   }
-  if (isStrippedRunResultFailureText(text)) {
-    return false;
-  }
-  const firstLine = text.split(/\r?\n/u, 1)[0] || '';
-  return (
-    /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
-    /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)
-  );
+  return isStrippedStage3SuccessText(text, { isPoll });
 }
 
 export async function handleCodexHookEvent(payload, { env = process.env } = {}) {

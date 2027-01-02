@@ -28,7 +28,7 @@ import { buildDirectModelCatalog } from '#direct-gateway/direct-catalog.mjs';
 import { DirectGatewayServer, loadOrCreateGatewayToken } from '#direct-gateway/loopback-gateway.mjs';
 import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
 
-export const PLUGIN_VERSION = '3.7.0';
+export const PLUGIN_VERSION = '3.7.1';
 export const CODEX_DIRECT_GATEWAY_PORT = 18721;
 export { CONFIG_LOCKED_WHILE_RUNNING_MSG, MAX_TOOL_OUTPUT_BYTES };
 export const CONFIG_WRITE_LOCKED_ENDPOINTS = new Set(BASE_CONFIG_WRITE_LOCKED_ENDPOINTS);

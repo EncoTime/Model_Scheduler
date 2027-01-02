@@ -163,6 +163,10 @@ export function findEscapingTargetFiles(targetFiles, workspacePath = '') {
     for (const item of targetFiles) {
       const raw = String(item ?? '').trim();
       if (!raw) continue;
+      if (/[\x00-\x1f\x7f]/u.test(raw)) {
+        escaping.push(raw);
+        continue;
+      }
       const slashRaw = raw.replace(/\\/gu, '/');
       if (
         slashRaw === '..' ||
@@ -180,6 +184,10 @@ export function findEscapingTargetFiles(targetFiles, workspacePath = '') {
   for (const item of targetFiles) {
     const raw = String(item ?? '').trim();
     if (!raw) continue;
+    if (/[\x00-\x1f\x7f]/u.test(raw)) {
+      escaping.push(raw);
+      continue;
+    }
     const slashRaw = raw.replace(/\\/gu, '/');
     if (process.platform !== 'win32' && /^[A-Za-z]:/u.test(slashRaw)) {
       escaping.push(raw);
@@ -327,6 +335,32 @@ export function filterGitChangesByTargetFiles(gitChanges, targetFiles, { workspa
       );
     }
   }
+  if (typeof gitChanges.diffExcerpt === 'string' && gitChanges.diffExcerpt.trim()) {
+    const sections = gitChanges.diffExcerpt.split(/^(?=diff --git )/mu);
+    const keptSections = [];
+    let sawDiffHeader = false;
+    for (const sec of sections) {
+      if (!sec.startsWith('diff --git ')) {
+        if (!sawDiffHeader) continue;
+        continue;
+      }
+      sawDiffHeader = true;
+      const firstLine = sec.split(/\r?\n/u, 1)[0] || '';
+      const unquoted = /^diff --git a\/(.+?) b\/(.+?)$/u.exec(firstLine);
+      const quoted = /^diff --git "a\/([^"]+)" "b\/([^"]+)"$/u.exec(firstLine);
+      const candPaths = quoted
+        ? [quoted[1], quoted[2]]
+        : unquoted
+          ? [unquoted[1], unquoted[2]]
+          : [];
+      if (candPaths.some((p) => matches(p))) {
+        keptSections.push(sec.trimEnd());
+      }
+    }
+    if (sawDiffHeader) {
+      out.diffExcerpt = keptSections.join('\n').slice(0, 2_000);
+    }
+  }
   return out;
 }
 
@@ -379,6 +413,53 @@ export function mergeUsage(...usages) {
     if (output !== undefined && output !== null) copy.output_tokens = output;
     else delete copy.output_tokens;
     delete copy.completion_tokens;
+
+    const cacheReadKeys = ['cache_read_input_tokens', 'cache_read_tokens', 'cached_input_tokens', 'cached_tokens'];
+    let cacheReadVal = cacheReadKeys.map((k) => item[k]).find((v) => v !== undefined && v !== null);
+    if (cacheReadVal === undefined) {
+      const nestedCacheRead =
+        item.prompt_tokens_details?.cached_tokens ??
+        item.input_tokens_details?.cached_tokens;
+      if (typeof nestedCacheRead === 'number' && Number.isFinite(nestedCacheRead)) {
+        cacheReadVal = nestedCacheRead;
+      }
+    }
+    if (cacheReadVal !== undefined) {
+      copy.cache_read_input_tokens = cacheReadVal;
+      for (const k of cacheReadKeys.slice(1)) delete copy[k];
+    }
+
+    const cacheCreateKeys = ['cache_creation_input_tokens', 'cache_write_input_tokens'];
+    let cacheCreateVal = cacheCreateKeys.map((k) => item[k]).find((v) => v !== undefined && v !== null);
+    if (cacheCreateVal === undefined) {
+      const nestedCacheCreate =
+        item.prompt_tokens_details?.cache_creation_tokens ??
+        item.input_tokens_details?.cache_creation_tokens;
+      if (typeof nestedCacheCreate === 'number' && Number.isFinite(nestedCacheCreate)) {
+        cacheCreateVal = nestedCacheCreate;
+      }
+    }
+    if (cacheCreateVal !== undefined) {
+      copy.cache_creation_input_tokens = cacheCreateVal;
+      delete copy.cache_write_input_tokens;
+    }
+
+    const reasoningKeys = ['reasoning_tokens', 'thinking_tokens', 'reasoning_output_tokens'];
+    let reasoningVal = reasoningKeys.map((k) => item[k]).find((v) => v !== undefined && v !== null);
+    if (reasoningVal === undefined) {
+      const nestedReasoning =
+        item.completion_tokens_details?.reasoning_tokens ??
+        item.output_tokens_details?.reasoning_tokens;
+      if (typeof nestedReasoning === 'number' && Number.isFinite(nestedReasoning)) {
+        reasoningVal = nestedReasoning;
+      }
+    }
+    if (reasoningVal !== undefined) {
+      copy.reasoning_tokens = reasoningVal;
+      delete copy.thinking_tokens;
+      delete copy.reasoning_output_tokens;
+    }
+
     return copy;
   };
   const items = usages.flat().filter(isObj).map(normalizeUsageItem);

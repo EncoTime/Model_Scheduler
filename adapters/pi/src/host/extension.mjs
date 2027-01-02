@@ -13,7 +13,12 @@ import { fileURLToPath } from 'node:url';
 
 import { openLoopbackUrlInBrowser } from '#core/loopback-console-server.mjs';
 import { countEligibleStageModels } from '#core/store.mjs';
-import { detectUserOptOut, isProseDocPath, isStrippedRunResultFailureText } from '#core/triggers-core.mjs';
+import {
+  detectUserOptOut,
+  isProseDocPath,
+  isStrippedRunResultFailureText,
+  isStrippedStage3SuccessText,
+} from '#core/triggers-core.mjs';
 import { buildDirectModelCatalog, DIRECT_PROVIDER_ID } from '#direct-gateway/direct-catalog.mjs';
 import { DirectGatewayServer } from '#direct-gateway/loopback-gateway.mjs';
 import { isDirectModelActive } from '#direct-gateway/routing-extension.mjs';
@@ -244,6 +249,12 @@ export function createPiExtension({
           workspacePath: { type: 'string', description: 'Workspace directory path.' },
           preferredProvider: { type: 'string', description: 'Optional one-time provider override.' },
           presetId: { type: 'string', description: 'Optional active scenario preset ID.' },
+          batchId: { type: 'string', description: 'Optional batch identifier linking parallel Stage 2 shards.' },
+          scopedFiles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional workspace-relative files scoped to this Stage 2 planning shard.',
+          },
           sessionTitle: { type: 'string', description: 'Optional short session title for console run grouping.' },
           detach: { type: 'boolean', description: 'Return immediately with runId for polling.' },
         },
@@ -325,14 +336,18 @@ export function createPiExtension({
     pi.registerTool({
       name: 'poll_scheduler_run',
       label: 'Poll Model Scheduler Run',
-      description: 'Poll an asynchronous Model Scheduler run by runId until completion.',
+      description: 'Poll one asynchronous Model Scheduler run (runId) or wait-for-any across parallel runs (runIds).',
       parameters: {
         type: 'object',
         properties: {
           runId: { type: 'string', description: 'Run ID returned by run_detail_plan or run_code_implement.' },
+          runIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional batch of runIds to wait-for-any across parallel shards.',
+          },
           waitSec: { type: 'number', description: 'Seconds to wait before returning current state.' },
         },
-        required: ['runId'],
         additionalProperties: false,
       },
       async execute(_toolCallId, params, signal) {
@@ -473,10 +488,9 @@ export function createPiExtension({
         if (status && status !== 'succeeded') return;
         const text = extractEventText(event?.content ?? event?.result?.content ?? event?.output);
         if (text && isStrippedRunResultFailureText(text)) return;
-        const firstLine = (text || '').trim().split(/\r?\n/u, 1)[0] || '';
-        const hasStage3Header =
-          /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
-          /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine);
+        const hasStage3Header = isStrippedStage3SuccessText(text, {
+          isPoll: toolName === 'poll_scheduler_run',
+        });
         const hasStructuredSuccess =
           status === 'succeeded' &&
           (toolName !== 'poll_scheduler_run' || String(details?.stage || '').trim().toLowerCase() === 'implement');

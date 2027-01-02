@@ -17,8 +17,8 @@ import * as agyI18n from '#agy/ui/i18n.js';
 import { createAgyExtensions } from '#agy/ui/agy-extensions.js';
 import { mountConsole } from '#ui/controller.js';
 
-const FALLBACK_VERSION = '3.7.0';
-const app = new App({ name: 'Model_Scheduler', version: '3.7.0' }, {});
+const FALLBACK_VERSION = '3.7.1';
+const app = new App({ name: 'Model_Scheduler', version: '3.7.1' }, {});
 
 function syncPinnedScrollMode(ctx) {
   const maxH = ctx?.containerDimensions?.maxHeight;

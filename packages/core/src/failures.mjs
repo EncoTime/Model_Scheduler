@@ -85,7 +85,7 @@ function hasResetContext(prefix) {
   return RESET_CONTEXT_BOUNDARY_RE.test(prefix) || RESET_CONTEXT_CAMEL_RE.test(prefix);
 }
 
-export function parseResetTimeIso(text = '', now = Date.now()) {
+export function parseResetTimeIso(text = '', now = Date.now(), { requireResetContext = false } = {}) {
   const safeNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   const src = String(text ?? '');
   let firstFuture = null;
@@ -102,7 +102,7 @@ export function parseResetTimeIso(text = '', now = Date.now()) {
       firstFuture = iso;
     }
   }
-  return firstFuture;
+  return requireResetContext ? null : firstFuture;
 }
 
 function clampCooldownSec(val, fallback) {
@@ -178,6 +178,7 @@ export function classifyFailure(input = {}, options = {}) {
       penalizeKey: false,
       keyStatus: null,
       cooldownMs: 0,
+      slotCooldownMs: Math.min(safeNetworkSec * 1000, 60_000),
       resetAt: null,
       summary: summary || 'Process timed out',
     };
@@ -266,22 +267,48 @@ export function classifyFailure(input = {}, options = {}) {
   const modelUnavailableClientErrRe =
     /invalid_request_error|context_length_exceeded|maximum context length|model_not_found|model_unavailable|invalid model selection|unsupported parameter|\bmodel\b[^\n]{0,80}does not exist|the model\b.*does not exist|\bmodels?(?:\/[^\s:]+)?\b[^\n]{0,80}\bnot\s+found\b|\bmodel\b[^\n]{0,80}\b(?:not\s+available|unavailable|not\s+enabled|not\s+permitted|not\s+allowed)\s+(?:for\s+your\s+(?:account|license|plan|tier|organization|project)|on\s+your\s+(?:account|license|plan|tier)|in\s+your\s+region)\b|\bunavailable\s+for\s+your\s+(?:account|license|plan|tier|organization|project)\b|\brequires\s+a\s+paid\s+billing\s+account\b|\borganization\s+policy\s+(?:blocks|disallows|prohibits|prevents)[^\n]{0,60}\bmodel\b|\bmodel\b[^\n]{0,80}\bblocked\s+by\s+(?:your\s+)?(?:google\s+cloud\s+)?organization\s+policy\b|\bHTTP[\s_]+(?:400|404|422)\b|\bINVALID_REQUEST\b/iu;
 
-  const makeClientError = () => ({
-    kind: FAILURE_KINDS.CLIENT_ERROR,
-    retryable: false,
-    globalFatal: false,
-    skipSlotOnly: true,
-    providerOutage: false,
-    penalizeKey: false,
-    keyStatus: null,
-    cooldownMs: 0,
-    resetAt: null,
-    summary,
-  });
+  const isContextLimitErr = /context_length_exceeded|maximum context length/iu.test(scanText);
+  const isPermanentModelErr =
+    !isContextLimitErr &&
+    (isModelUnavailableReason ||
+      /model_not_found|model_unavailable|invalid model selection|\bmodel\b[^\n]{0,80}does not exist|the model\b.*does not exist|\bmodels?(?:\/[^\s:]+)?\b[^\n]{0,80}\bnot\s+found\b|\bmodel\b[^\n]{0,80}\b(?:not\s+available|unavailable|not\s+enabled|not\s+permitted|not\s+allowed)\s+(?:for\s+your\s+(?:account|license|plan|tier|organization|project)|on\s+your\s+(?:account|license|plan|tier)|in\s+your\s+region)\b/iu.test(
+        scanText,
+      ));
+
+  const makeClientError = ({ permanentModel = false } = {}) => {
+    const slotCooldownMs = permanentModel ? Math.min(Math.max(safeQuotaSec, 60) * 1000, 600_000) : 0;
+    return {
+      kind: FAILURE_KINDS.CLIENT_ERROR,
+      retryable: false,
+      globalFatal: false,
+      skipSlotOnly: true,
+      providerOutage: false,
+      penalizeKey: false,
+      keyStatus: null,
+      cooldownMs: 0,
+      ...(slotCooldownMs > 0 ? { slotCooldownMs } : {}),
+      resetAt: null,
+      summary,
+    };
+  };
 
   const makeRateLimited = () => {
     const parsedRetryMs = parseRetryAfterMs(headers, scanText, safeNow);
-    const retryMs = parsedRetryMs !== null && parsedRetryMs > 0 ? parsedRetryMs : safeRateLimitSec * 1000;
+    let retryMs = parsedRetryMs !== null && parsedRetryMs > 0 ? parsedRetryMs : 0;
+    let resetAt = null;
+    if (retryMs <= 0) {
+      const resetIso = parseResetTimeIso(scanText, safeNow, { requireResetContext: true });
+      if (resetIso) {
+        const delta = Date.parse(resetIso) - safeNow;
+        if (Number.isFinite(delta) && delta >= 10_000) {
+          retryMs = Math.min(delta, 30 * 86400 * 1000);
+          resetAt = resetIso;
+        }
+      }
+    }
+    if (retryMs <= 0) {
+      retryMs = safeRateLimitSec * 1000;
+    }
     return {
       kind: FAILURE_KINDS.RATE_LIMITED,
       retryable: true,
@@ -289,7 +316,7 @@ export function classifyFailure(input = {}, options = {}) {
       penalizeKey: true,
       keyStatus: 'cooldown',
       cooldownMs: retryMs,
-      resetAt: new Date(safeNow + retryMs).toISOString(),
+      resetAt: resetAt || new Date(safeNow + retryMs).toISOString(),
       summary,
     };
   };
@@ -316,7 +343,7 @@ export function classifyFailure(input = {}, options = {}) {
         return makeQuotaExhausted();
       }
       if (isModelUnavailableReason || modelUnavailableClientErrRe.test(scanText)) {
-        return makeClientError();
+        return makeClientError({ permanentModel: isPermanentModelErr });
       }
     }
     if (effectiveStatus === 401 || effectiveStatus === 403) {
@@ -332,11 +359,13 @@ export function classifyFailure(input = {}, options = {}) {
       };
     }
     if (effectiveStatus === 400 || effectiveStatus === 404 || effectiveStatus === 422) {
-      return makeClientError();
+      return makeClientError({ permanentModel: effectiveStatus === 404 || isPermanentModelErr });
     }
     if (effectiveStatus === 429) {
-      const definitiveBilling429Re = /insufficient_quota|quota[_\s-]*exceeded|billing_hard_limit_reached/iu;
-      if (definitiveBilling429Re.test(scanText)) {
+      const hardBilling429Re = /insufficient_quota|quota[_\s-]*exceeded|billing_hard_limit(?:_reached)?/iu;
+      const parsedShortRetry = parseRetryAfterMs(headers, scanText, safeNow);
+      const hasShortRetryAfter = parsedShortRetry !== null && parsedShortRetry > 0 && parsedShortRetry <= 300_000;
+      if (hardBilling429Re.test(scanText) || (!hasShortRetryAfter && billingQuotaRe.test(scanText))) {
         return makeQuotaExhausted();
       }
       return makeRateLimited();
@@ -443,11 +472,18 @@ export function classifyFailure(input = {}, options = {}) {
   }
 
   if (billingQuotaRe.test(scanText)) {
+    const hardBillingRe =
+      /insufficient_quota|quota[_\s-]*exceeded|billing_hard_limit(?:_reached)?|credit balance is too low|out of credits|insufficient balance/iu;
+    const parsedShortRetry = parseRetryAfterMs(headers, scanText, safeNow);
+    const hasShortRetryAfter = parsedShortRetry !== null && parsedShortRetry > 0 && parsedShortRetry <= 300_000;
+    if (hasShortRetryAfter && !hardBillingRe.test(scanText)) {
+      return makeRateLimited();
+    }
     return makeQuotaExhausted();
   }
 
   if (isModelUnavailableReason || modelUnavailableClientErrRe.test(scanText)) {
-    return makeClientError();
+    return makeClientError({ permanentModel: isPermanentModelErr });
   }
 
   if (
@@ -494,10 +530,12 @@ export function classifyFailure(input = {}, options = {}) {
   return {
     kind: FAILURE_KINDS.UNKNOWN,
     retryable: true,
+    skipSlotOnly: true,
     providerOutage: false,
     penalizeKey: false,
     keyStatus: null,
     cooldownMs: safeNetworkSec * 1000,
+    slotCooldownMs: Math.min(safeNetworkSec * 1000, 60_000),
     resetAt: new Date(safeNow + safeNetworkSec * 1000).toISOString(),
     summary: summary || 'Unknown execution error',
   };

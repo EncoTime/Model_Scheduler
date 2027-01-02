@@ -28,6 +28,7 @@ import {
   detectUserOptOut,
   isProseDocPath,
   isStrippedRunResultFailureText,
+  isStrippedStage3SuccessText,
 } from '#core/triggers-core.mjs';
 import { HermesConsoleServer } from '#hermes/host/console-server.mjs';
 import { ModelSchedulerHermesService } from '#hermes/host/service.mjs';
@@ -658,12 +659,9 @@ export function createHermesBridgeHandler({
           return { unlocked: false };
         }
         const text = extractResultText(params.result).trim();
-        if (!text || isStrippedRunResultFailureText(text)) return { unlocked: false };
-
-        const firstLine = text.split(/\r?\n/u, 1)[0] || '';
-        const isStage3Succeeded =
-          /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine);
-        if (!isStage3Succeeded) return { unlocked: false };
+        if (!text || !isStrippedStage3SuccessText(text, { isPoll: toolName === 'poll_scheduler_run' })) {
+          return { unlocked: false };
+        }
 
         const { dataDir } = await getProfileEntry(rawDataDir);
         const st = getSessionState(dataDir, params.sessionId);

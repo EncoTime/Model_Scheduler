@@ -460,6 +460,7 @@ export function validateStrictScenarioPresetInput(raw, { requireId = false } = {
         validateStrictObjectKeys(entry);
         const providerId =
           entry.providerId === undefined ? '' : sanitizeSingleLineStrict(entry.providerId, 64);
+        if (FORBIDDEN_KEYS.has(providerId)) throw new Error('配置参数错误');
         const model = entry.model === undefined ? '' : sanitizeSingleLineStrict(entry.model, 120);
         const tokenGroup =
           entry.tokenGroup === undefined ? '' : sanitizeSingleLineStrict(entry.tokenGroup, 40).toLowerCase();
@@ -644,11 +645,44 @@ export function formatPreferredModelLabel(pref) {
   return `${model || pid}${groupSuffix}`;
 }
 
+function countEligibleConcurrentSlots(slots, { stage = 'plan' } = {}) {
+  const list = Array.isArray(slots) ? slots : [];
+  const seenPairs = new Set();
+  const seenSubProviders = new Set();
+  let count = 0;
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue;
+    if (stage === 'implement' && s.isHttpOnly) continue;
+    const pid = String(s.providerId ?? '').trim();
+    const model = String(s.effectiveModel ?? s.model ?? '').trim().toLowerCase();
+    const group = String(s.tokenGroup ?? '').trim().toLowerCase();
+    const isSubCap1 =
+      s.kind === 'subscription' ||
+      s.providerKind === 'subscription' ||
+      s.concurrencyCap === 1;
+    if (isSubCap1 && pid) {
+      if (seenSubProviders.has(pid)) continue;
+      seenSubProviders.add(pid);
+      count++;
+      continue;
+    }
+    const pairKey = `${pid}|${model}|${group}`;
+    if (pid && model && seenPairs.has(pairKey)) continue;
+    if (pid && model) seenPairs.add(pairKey);
+    count++;
+  }
+  return count;
+}
+
+const MULTI_MODEL_INTENT_RE = /(?:多模型|竞优|交叉去重|交叉验证|multi[- ]model|ensemble|cross[- ]verify|cross[- ]dedup)/iu;
+
 export function evaluateScenarioPresetCompatibility(preset, routingContext = null) {
   const norm = normalizeScenarioPreset(preset);
   const rc = isPlainObject(routingContext) ? routingContext : {};
   const planSlots = Array.isArray(rc.planSlots) ? rc.planSlots : [];
   const implSlots = Array.isArray(rc.implementSlots) ? rc.implementSlots : [];
+  const globalPlanMode = PLAN_MODE_SET.has(rc.planMode) && rc.planMode !== 'inherit' ? rc.planMode : 'serial';
+  const globalImplMode = IMPL_MODE_SET.has(rc.implementMode) && rc.implementMode !== 'inherit' ? rc.implementMode : 'serial';
   const hasRoutingOverride = norm ? hasScenarioRoutingOverride(norm) : false;
 
   const currentModels = [];
@@ -667,6 +701,14 @@ export function evaluateScenarioPresetCompatibility(preset, routingContext = nul
   const modeDowngrades = [];
   const reasons = [];
 
+  const reqPlanMode = norm ? norm.routingOverride.planMode : 'inherit';
+  const reqImplMode = norm ? norm.routingOverride.implementMode : 'inherit';
+  const effectivePlanMode = reqPlanMode !== 'inherit' ? reqPlanMode : globalPlanMode;
+  const effectiveImplMode = reqImplMode !== 'inherit' ? reqImplMode : globalImplMode;
+
+  const eligiblePlanCount = countEligibleConcurrentSlots(planSlots, { stage: 'plan' });
+  const eligibleImplCount = countEligibleConcurrentSlots(implSlots, { stage: 'implement' });
+
   if (norm) {
     for (const pref of norm.routingOverride.preferredPlanModels) {
       if (!planSlots.some((s) => doesSlotMatchPreferredModel(s, pref))) {
@@ -683,15 +725,13 @@ export function evaluateScenarioPresetCompatibility(preset, routingContext = nul
       }
     }
 
-    const reqPlanMode = norm.routingOverride.planMode;
-    if (reqPlanMode !== 'inherit' && reqPlanMode !== 'serial' && planSlots.length < 2) {
-      modeDowngrades.push({ stage: 'plan', requested: reqPlanMode, effective: 'serial' });
-      reasons.push(`Stage 2 mode "${reqPlanMode}" needs >=2 active slots; will fall back to serial.`);
+    if (effectivePlanMode !== 'serial' && eligiblePlanCount < 2) {
+      modeDowngrades.push({ stage: 'plan', requested: effectivePlanMode, effective: 'serial' });
+      reasons.push(`Stage 2 mode "${effectivePlanMode}" needs >=2 eligible active slots; will fall back to serial.`);
     }
-    const reqImplMode = norm.routingOverride.implementMode;
-    if (reqImplMode === 'parallel' && implSlots.length < 2) {
-      modeDowngrades.push({ stage: 'implement', requested: reqImplMode, effective: 'serial' });
-      reasons.push('Stage 3 mode "parallel" needs >=2 active slots; will fall back to serial.');
+    if (effectiveImplMode === 'parallel' && eligibleImplCount < 2) {
+      modeDowngrades.push({ stage: 'implement', requested: effectiveImplMode, effective: 'serial' });
+      reasons.push('Stage 3 mode "parallel" needs >=2 eligible non-HTTP active slots; will fall back to serial.');
     }
   }
 
@@ -700,6 +740,19 @@ export function evaluateScenarioPresetCompatibility(preset, routingContext = nul
   );
   if (httpOnlyPlanWarning) {
     reasons.push('Preset assumes Stage 2 can read local files, but an active Stage 2 slot is HTTP-only.');
+  }
+
+  let raceContractInfo = false;
+  if (norm && effectivePlanMode === 'race') {
+    const promptBlob = [
+      norm.whenToUse || '',
+      norm.stagePrompts?.overall?.text || '',
+      norm.stagePrompts?.plan?.text || '',
+    ].join('\n');
+    if (MULTI_MODEL_INTENT_RE.test(promptBlob)) {
+      raceContractInfo = true;
+      reasons.push('Preset expects multi-model synthesis/cross-dedup, but effective Stage 2 mode is "race" (single winner only).');
+    }
   }
 
   const authoredModels = norm?.compatibility?.authoredModels || [];
@@ -713,16 +766,24 @@ export function evaluateScenarioPresetCompatibility(preset, routingContext = nul
     }
   }
 
-  const hasWarn = missingPlanModels.length > 0 || missingImplementModels.length > 0 || modeDowngrades.length > 0;
-  const hasInfo = httpOnlyPlanWarning || modelDrift;
+  const httpWarnIsSeverityWarn = httpOnlyPlanWarning && effectivePlanMode !== 'serial';
+  const hasWarn =
+    missingPlanModels.length > 0 ||
+    missingImplementModels.length > 0 ||
+    modeDowngrades.length > 0 ||
+    httpWarnIsSeverityWarn;
+  const hasInfo = httpOnlyPlanWarning || modelDrift || raceContractInfo;
 
   return {
     status: hasWarn ? 'warn' : hasInfo ? 'info' : 'ok',
     hasRoutingOverride,
+    effectivePlanMode,
+    effectiveImplMode,
     missingPlanModels,
     missingImplementModels,
     modeDowngrades,
     httpOnlyPlanWarning,
+    raceContractInfo,
     modelDrift,
     authoredModels,
     currentModels,
@@ -799,16 +860,18 @@ export function calibrateScenarioPreset(preset, routingContext = null) {
   const planSlots = Array.isArray(rc.planSlots) ? rc.planSlots : [];
   const implSlots = Array.isArray(rc.implementSlots) ? rc.implementSlots : [];
 
+  const eligiblePlanCount = countEligibleConcurrentSlots(planSlots, { stage: 'plan' });
+  const eligibleImplCount = countEligibleConcurrentSlots(implSlots, { stage: 'implement' });
   const nextRoutingOverride = {
     planMode:
       norm.routingOverride.planMode !== 'inherit' &&
       norm.routingOverride.planMode !== 'serial' &&
-      planSlots.length < 2
-        ? 'inherit'
+      eligiblePlanCount < 2
+        ? 'serial'
         : norm.routingOverride.planMode,
     implementMode:
-      norm.routingOverride.implementMode === 'parallel' && implSlots.length < 2
-        ? 'inherit'
+      norm.routingOverride.implementMode === 'parallel' && eligibleImplCount < 2
+        ? 'serial'
         : norm.routingOverride.implementMode,
     preferredPlanModels: calibratePreferredModelsList(norm.routingOverride.preferredPlanModels, planSlots),
     preferredImplementModels: calibratePreferredModelsList(norm.routingOverride.preferredImplementModels, implSlots),
@@ -826,10 +889,9 @@ export function calibrateScenarioPreset(preset, routingContext = null) {
           : []
       : [];
 
+  // Preserve requiresPlanFileTools truthfully instead of silently clearing it to hide warnings.
   const nextCompatibility = {
-    requiresPlanFileTools: compatBefore.httpOnlyPlanWarning
-      ? false
-      : Boolean(norm.compatibility.requiresPlanFileTools),
+    requiresPlanFileTools: Boolean(norm.compatibility.requiresPlanFileTools),
     authoredModels: nextAuthoredModels,
   };
 

@@ -59,11 +59,45 @@ import { runOpencodeTask } from './runners/opencode-runner.mjs';
 import { runPiTask } from './runners/pi-runner.mjs';
 
 const COMPLETED_RUN_TTL_MS = 30 * 60 * 1000;
-const MAX_COMPLETED_RUNS = 10;
+const MAX_COMPLETED_RUNS = 32;
 const MAX_RECENT_PARALLEL_SCOPES = 32;
 const RACE_TEARDOWN_GRACE_MS = 250;
+const PARALLEL_SLOT_WAIT_MS = 5_000;
+const DRAINING_WAIT_BUDGET_MS = 3_000;
 export const DEFAULT_ENSEMBLE_QUORUM_GRACE_MS = 90_000;
 const ENSEMBLE_MAX_CANDIDATE_CHARS = 12_000;
+const VERIFICATION_SECTION_RE = /(?:^|\n)(#{1,4}\s*(?:verification(?:\s+commands?)?|test(?:\s+commands?)?|验证(?:命令|步骤)?)(?=\s|$|:|：)[\s\S]*)$/iu;
+
+function truncateEnsembleCandidateBody(rawBody, maxChars = ENSEMBLE_MAX_CANDIDATE_CHARS) {
+  const body = String(rawBody ?? '');
+  if (body.length <= maxChars) return { body, truncated: false };
+  const safeSlice = (str, limit) => {
+    let cut = Math.max(0, limit);
+    if (cut > 0 && cut < str.length) {
+      const code = str.charCodeAt(cut - 1);
+      if (code >= 0xd800 && code <= 0xdbff) cut--;
+    }
+    return str.slice(0, cut);
+  };
+  const vMatch = VERIFICATION_SECTION_RE.exec(body);
+  if (vMatch && vMatch.index > Math.floor(maxChars * 0.4)) {
+    const verificationBlock = vMatch[1].trimEnd();
+    const maxVerLen = Math.min(verificationBlock.length, Math.floor(maxChars * 0.3));
+    const keptVer = safeSlice(verificationBlock, maxVerLen);
+    const marker = '\n\n[truncated for context budget]\n\n';
+    const headBudget = maxChars - marker.length - keptVer.length;
+    if (headBudget >= 200) {
+      return {
+        body: `${safeSlice(body, headBudget).trimEnd()}${marker}${keptVer}`,
+        truncated: true,
+      };
+    }
+  }
+  return {
+    body: `${safeSlice(body, maxChars)}\n\n[truncated for context budget]`,
+    truncated: true,
+  };
+}
 
 import {
   normalizeWorkspaceKey,
@@ -108,6 +142,7 @@ export class ModelRouter {
     customRunners = null,
     transientRetryBaseMs = 350,
     ensembleQuorumGraceMs = DEFAULT_ENSEMBLE_QUORUM_GRACE_MS,
+    raceHedgeDelayMs = 0,
     pluginVersion = '',
     pollToolName = 'poll_scheduler_run',
   }) {
@@ -123,6 +158,10 @@ export class ModelRouter {
       Number.isFinite(ensembleQuorumGraceMs) && ensembleQuorumGraceMs > 0
         ? ensembleQuorumGraceMs
         : DEFAULT_ENSEMBLE_QUORUM_GRACE_MS;
+    this.raceHedgeDelayMs =
+      Number.isFinite(Number(raceHedgeDelayMs)) && Number(raceHedgeDelayMs) > 0
+        ? Math.min(Number(raceHedgeDelayMs), 120_000)
+        : 0;
     this.runners = customRunners || {
       agy: runAgyTask,
       codex: runCodexTask,
@@ -135,8 +174,11 @@ export class ModelRouter {
     this.activeRuns = new Map(); // runId -> { id, stage, mode, workspaceKey, targetFiles, providerId, model, startedAt, startedAtMs, controller, promise }
     this.providerInFlight = new Map(); // providerId -> count
     this.drainingProviderSlots = new Map(); // providerId -> Set<Promise> (aborted race/ensemble branches still terminating)
-    this.completedRuns = new Map(); // runId -> full result (LRU capped at 10 for async polling)
-    this.recentParallelScopes = []; // bounded recent Stage 3 parallel target scopes for sibling out-of-scope exclusion
+    this.slotWaiters = new Map(); // providerId -> Set<() => void>
+    this.halfOpenProbes = new Map(); // cooldownKey -> runId (single-probe lock after cooldown expiry)
+    this.consecutiveTimeouts = new Map(); // cooldownKey -> count
+    this.completedRuns = new Map(); // runId -> { result, completedAt, consumed }
+    this.recentParallelScopes = []; // bounded recent Stage 3 parallel target scopes for sibling out-of-scope tracking
   }
 
   _registerDrainingBranch(providerId, branchPromise) {
@@ -184,14 +226,57 @@ export class ModelRouter {
     }
   }
 
-  async _waitForDrainingTimed(providerId, signal = null, active = null, maxWaitMs = 3000) {
+  async _waitForDrainingTimed(providerId, signal = null, active = null, maxWaitMs = DRAINING_WAIT_BUDGET_MS) {
+    let budget = maxWaitMs;
+    if (active) {
+      if (!active.drainingWaitSpentMs) active.drainingWaitSpentMs = new Map();
+      const spent = active.drainingWaitSpentMs.get(providerId) || 0;
+      budget = Math.max(0, DRAINING_WAIT_BUDGET_MS - spent);
+      if (budget <= 0) return { settled: false, waitedMs: 0 };
+      budget = Math.min(budget, maxWaitMs);
+    }
     const start = Date.now();
-    const settled = await this._waitForDrainingProvider(providerId, signal, maxWaitMs);
+    const settled = await this._waitForDrainingProvider(providerId, signal, budget);
     const waitedMs = Math.max(0, Date.now() - start);
     if (active && waitedMs > 0) {
       active.queueWaitMs = (Number(active.queueWaitMs) || 0) + waitedMs;
+      active.drainingWaitSpentMs.set(providerId, (active.drainingWaitSpentMs.get(providerId) || 0) + waitedMs);
     }
     return { settled, waitedMs };
+  }
+
+  _waitForProviderSlotRelease(providerId, signal = null, maxWaitMs = PARALLEL_SLOT_WAIT_MS) {
+    if (!providerId || signal?.aborted || !(maxWaitMs > 0)) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      let onAbort = null;
+      const finish = (released) => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        const set = this.slotWaiters.get(providerId);
+        if (set) {
+          set.delete(onRelease);
+          if (set.size === 0) this.slotWaiters.delete(providerId);
+        }
+        resolve(released);
+      };
+      const onRelease = () => finish(true);
+      let set = this.slotWaiters.get(providerId);
+      if (!set) {
+        set = new Set();
+        this.slotWaiters.set(providerId, set);
+      }
+      set.add(onRelease);
+      timer = setTimeout(() => finish(false), maxWaitMs);
+      timer.unref?.();
+      if (signal) {
+        onAbort = () => finish(false);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
   }
 
   _getProviderConcurrencyCap(provider) {
@@ -242,6 +327,13 @@ export class ModelRouter {
     } else {
       this.providerInFlight.set(providerId, cur - 1);
     }
+    const waiters = this.slotWaiters.get(providerId);
+    if (waiters && waiters.size > 0) {
+      const next = [...waiters];
+      waiters.clear();
+      this.slotWaiters.delete(providerId);
+      for (const fn of next) fn();
+    }
   }
 
   _reorderQueueForConcurrency(queue, { preferredCount = 0 } = {}) {
@@ -274,9 +366,21 @@ export class ModelRouter {
       .filter((entry) => entry.atCap)
       .sort((a, b) => a.index - b.index);
     if (prefLimit > 0) {
-      const preferredBelowCap = belowCap.filter((entry) => entry.preferred).sort(compareBelowCap);
+      // Keep explicitly preferred slots ahead ONLY while draining (e.g. immediately after a race);
+      // otherwise sort preferred idle/below-cap ahead of other idle/below-cap and at-cap behind.
+      const isDraining = (slot) => (this.drainingProviderSlots.get(slot.providerId)?.size || 0) > 0;
+      const preferredSlots = entries
+        .filter((entry) => entry.preferred && (!entry.atCap || isDraining(entry.slot)))
+        .sort((a, b) => {
+          const aDrain = isDraining(a.slot);
+          const bDrain = isDraining(b.slot);
+          if (aDrain !== bDrain) return aDrain ? -1 : 1;
+          if (aDrain && bDrain) return a.index - b.index;
+          return compareBelowCap(a, b);
+        });
       const otherBelowCap = belowCap.filter((entry) => !entry.preferred).sort(compareBelowCap);
-      return [...preferredBelowCap, ...otherBelowCap, ...atCap].map((entry) => entry.slot);
+      const deferredAtCap = atCap.filter((entry) => !entry.preferred || !isDraining(entry.slot));
+      return [...preferredSlots, ...otherBelowCap, ...deferredAtCap].map((entry) => entry.slot);
     }
     belowCap.sort(compareBelowCap);
     return [...belowCap, ...atCap].map((entry) => entry.slot);
@@ -370,8 +474,18 @@ export class ModelRouter {
       }
     }
     while (this.completedRuns.size > MAX_COMPLETED_RUNS) {
-      const oldestKey = this.completedRuns.keys().next().value;
-      this.completedRuns.delete(oldestKey);
+      // Evict consumed results before unconsumed results so burst parallel runs never lose unread specs.
+      let evictKey = null;
+      for (const [runId, entry] of this.completedRuns.entries()) {
+        if (entry?.consumed) {
+          evictKey = runId;
+          break;
+        }
+      }
+      if (!evictKey) {
+        evictKey = this.completedRuns.keys().next().value;
+      }
+      this.completedRuns.delete(evictKey);
     }
   }
 
@@ -418,7 +532,7 @@ export class ModelRouter {
   _rememberCompletedRun(runId, result) {
     const now = Date.now();
     this._pruneCompletedRuns(now);
-    this.completedRuns.set(runId, { result, completedAt: now });
+    this.completedRuns.set(runId, { result, completedAt: now, consumed: false });
     this._pruneCompletedRuns(now);
   }
 
@@ -455,7 +569,7 @@ export class ModelRouter {
             providerId: slot.providerId,
             model: slot.model || '',
             effectiveModel: slot.model || prov?.defaultModel || '',
-            tokenGroup: slot.tokenGroup || '',
+            tokenGroup: slot.tokenGroup || prov?.tokenGroup || '',
           };
           if (doesSlotMatchPreferredModel(candidateView, prefEntry)) {
             matched.push(slot);
@@ -471,7 +585,7 @@ export class ModelRouter {
                 providerId: slot.providerId,
                 model: slot.model || '',
                 effectiveModel: slot.model || prov?.defaultModel || '',
-                tokenGroup: slot.tokenGroup || '',
+                tokenGroup: slot.tokenGroup || prov?.tokenGroup || '',
               },
               prefEntry,
             );
@@ -573,6 +687,8 @@ export class ModelRouter {
     presetId = '',
     stagePromptChars = 0,
     contextSummaryChars = 0,
+    batchId = '',
+    scopedFiles = [],
   }) {
     const depth = Number(process.env.MODEL_SCHEDULER_DEPTH || 0);
     if (depth >= 1) {
@@ -671,12 +787,31 @@ export class ModelRouter {
           attempts: [],
         };
       }
+      // Block Stage 2 serial+parallel coexistence (symmetric admission guard).
+      const hasNonParallelActive = activeStageRuns.some((r) => r.mode !== 'parallel');
+      if (activeStageRuns.length > 0 && (planMode !== 'parallel' || hasNonParallelActive)) {
+        const firstActive = activeStageRuns[0];
+        return {
+          ok: false,
+          status: 'busy',
+          runId: firstActive.id,
+          activeRunIds,
+          error: `Another Stage 2 run (${firstActive.id}, mode=${firstActive.mode}) is already active; cannot mix serial/multi-model and parallel Stage 2 runs simultaneously.`,
+          attempts: [],
+        };
+      }
     } else {
       const eligibleImplCount = countEligibleStageModels(routingCfg.implement, this.store.config.providers, {
         mode: 'parallel',
         preferCliOnly: true,
       });
-      if (!pref && activePreset && implementMode === 'parallel' && (eligibleImplCount < 2 || normalizedTargetFiles.length === 0)) {
+      const presetExplicitImplMode = Boolean(
+        !pref &&
+          activePreset &&
+          activePreset.routingOverride?.implementMode &&
+          activePreset.routingOverride.implementMode !== 'inherit',
+      );
+      if (presetExplicitImplMode && implementMode === 'parallel' && (eligibleImplCount < 2 || normalizedTargetFiles.length === 0)) {
         presetFallbackApplied = true;
         presetFallbackReasons.push(
           eligibleImplCount < 2
@@ -828,6 +963,7 @@ export class ModelRouter {
           fallbackReasons: presetFallbackReasons,
           matchedSlotIds: matchedPresetSlotIds,
           hadPreferredModels: presetPreferredModels.length > 0,
+          requiresPlanFileTools: Boolean(activePreset.compatibility?.requiresPlanFileTools),
         }
       : rawPresetId
         ? {
@@ -844,12 +980,50 @@ export class ModelRouter {
     let reservedProviderId = '';
     if (effectiveMode === 'parallel') {
       queue = this._reorderQueueForConcurrency(queue, { preferredCount });
+      // For parallel planning with a workspace and no explicit preferredProvider, keep CLI slots ahead of HTTP-only slots.
+      if (stage === 'plan' && !pref && preferredCount === 0 && String(effectiveWorkspacePath || '').trim()) {
+        const providersMap = this.store.config.providers || {};
+        const isLikelyHttpOnly = (slot) => {
+          const prov = Object.hasOwn(providersMap, slot.providerId) ? providersMap[slot.providerId] : null;
+          if (!prov) return false;
+          if (slot.runner === 'http') return true;
+          if (prov.kind !== 'subscription' && prov.wireApi === 'gemini' && slot.runner !== 'pi') return true;
+          return false;
+        };
+        const cliFirst = queue.filter((s) => !isLikelyHttpOnly(s));
+        const httpAfter = queue.filter((s) => isLikelyHttpOnly(s));
+        if (cliFirst.length > 0 && httpAfter.length > 0) {
+          queue = [...cliFirst, ...httpAfter];
+        }
+      }
       const firstProviderId = queue[0]?.providerId;
       if (firstProviderId && this._acquireProviderSlot(firstProviderId)) {
         reservedProviderId = firstProviderId;
       }
     }
 
+    const cleanBatchId = typeof batchId === 'string' ? batchId.trim().slice(0, 64) : '';
+    const normScopedFiles = normalizeTargetFiles(scopedFiles, effectiveWorkspacePath);
+    const overlappingScopedFiles = [];
+    if (stage === 'plan' && effectiveMode === 'parallel' && normScopedFiles.length > 0) {
+      for (const other of activeStageRuns) {
+        if (!other || other.mode !== 'parallel' || !Array.isArray(other.scopedFiles) || other.scopedFiles.length === 0) {
+          continue;
+        }
+        if (!workspacesOverlap(other.workspaceKey || '', workspaceKey)) continue;
+        if (hasTargetFilesOverlap(other.scopedFiles, normScopedFiles)) {
+          overlappingScopedFiles.push({ runId: other.id, files: other.scopedFiles.slice(0, 10) });
+        }
+      }
+      if (overlappingScopedFiles.length > 0) {
+        this.logger?.warn(
+          'model',
+          'run.scoped_files_overlap',
+          `Stage 2 parallel run overlaps scopedFiles with ${overlappingScopedFiles.length} active shard(s)`,
+          { stage, mode: effectiveMode, overlappingScopedFiles },
+        );
+      }
+    }
     const runId = `run-${randomUUID().slice(0, 8)}`;
     const startedAtMs = Date.now();
     const startedAt = new Date(startedAtMs).toISOString();
@@ -864,6 +1038,9 @@ export class ModelRouter {
       repoRootKey: '',
       targetFiles: normalizedTargetFiles,
       repoRelativeTargetFiles: [...normalizedTargetFiles],
+      ...(cleanBatchId ? { batchId: cleanBatchId } : {}),
+      ...(normScopedFiles.length > 0 ? { scopedFiles: normScopedFiles } : {}),
+      ...(overlappingScopedFiles.length > 0 ? { overlappingScopedFiles } : {}),
       providerId: queue[0].providerId,
       model: queue[0].model,
       startedAt,
@@ -879,6 +1056,7 @@ export class ModelRouter {
         ? Math.round(Number(contextSummaryChars))
         : 0,
       queueWaitMs: 0,
+      drainingWaitSpentMs: new Map(),
     };
     this.activeRuns.set(runId, active);
 
@@ -936,6 +1114,7 @@ export class ModelRouter {
         return fallback;
       })
       .finally(() => {
+        this._releaseAllHalfOpenProbesForRun(runId);
         this.activeRuns.delete(runId);
         if (
           stage === 'implement' &&
@@ -989,6 +1168,9 @@ export class ModelRouter {
     this._pruneCompletedRuns();
     const completedEntry = this.completedRuns.get(runId);
     if (completedEntry) {
+      if (completedEntry && typeof completedEntry === 'object' && Object.hasOwn(completedEntry, 'result')) {
+        completedEntry.consumed = true;
+      }
       const completed =
         completedEntry && typeof completedEntry === 'object' && Object.hasOwn(completedEntry, 'result') && !('stage' in completedEntry)
           ? completedEntry.result
@@ -1053,6 +1235,12 @@ export class ModelRouter {
     }
 
     let waitTimer = null;
+    const markCompletedConsumed = () => {
+      const completedEntry = this.completedRuns.get(runId);
+      if (completedEntry && typeof completedEntry === 'object' && Object.hasOwn(completedEntry, 'result')) {
+        completedEntry.consumed = true;
+      }
+    };
     try {
       if (resumable) {
         const raced = await Promise.race([
@@ -1069,9 +1257,11 @@ export class ModelRouter {
             waitTimer.unref?.();
           }),
         ]);
+        if (raced?.done) markCompletedConsumed();
         return raced;
       }
       const result = await active.promise;
+      markCompletedConsumed();
       return { done: true, result };
     } finally {
       resolveDetach = null;
@@ -1079,6 +1269,111 @@ export class ModelRouter {
       if (progressTimer) clearInterval(progressTimer);
       if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
+  }
+
+  async waitForAnyRun(runIds, { waitMs = 60_000, signal = null, onProgress = null } = {}) {
+    this._pruneCompletedRuns();
+    const ids = [...new Set((Array.isArray(runIds) ? runIds : []).map((id) => String(id ?? '').trim()).filter(Boolean))];
+    if (ids.length === 0) {
+      return { done: true, notFound: true, completed: [], pendingRunIds: [], missingRunIds: [] };
+    }
+
+    const collectCompleted = () => {
+      const completed = [];
+      const pendingRunIds = [];
+      const missingRunIds = [];
+      for (const id of ids) {
+        const entry = this.completedRuns.get(id);
+        if (entry) {
+          if (entry && typeof entry === 'object' && Object.hasOwn(entry, 'result')) entry.consumed = true;
+          const res =
+            entry && typeof entry === 'object' && Object.hasOwn(entry, 'result') && !('stage' in entry)
+              ? entry.result
+              : entry;
+          completed.push({ runId: id, result: res });
+        } else if (this.activeRuns.has(id)) {
+          pendingRunIds.push(id);
+        } else {
+          missingRunIds.push(id);
+        }
+      }
+      return { completed, pendingRunIds, missingRunIds };
+    };
+
+    const initial = collectCompleted();
+    if (initial.completed.length > 0 || initial.pendingRunIds.length === 0) {
+      return {
+        done: initial.pendingRunIds.length === 0,
+        ...initial,
+        summaries: initial.pendingRunIds.map((id) => this._summarizeActiveRun(this.activeRuns.get(id))).filter(Boolean),
+      };
+    }
+
+    const effectiveWaitMs = Number.isFinite(Number(waitMs)) && Number(waitMs) > 0 ? Number(waitMs) : 60_000;
+    let resolveDetach = null;
+    const onExternalAbort = () => {
+      resolveDetach?.('signal');
+    };
+    if (signal) {
+      if (signal.aborted) {
+        return {
+          done: false,
+          detachedBySignal: true,
+          ...initial,
+          summaries: initial.pendingRunIds.map((id) => this._summarizeActiveRun(this.activeRuns.get(id))).filter(Boolean),
+        };
+      }
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    let progressTimer = null;
+    if (typeof onProgress === 'function') {
+      let tick = 0;
+      progressTimer = setInterval(() => {
+        tick++;
+        const pending = ids.map((id) => this.activeRuns.get(id)).filter(Boolean);
+        try {
+          Promise.resolve(
+            onProgress({
+              progress: tick,
+              message: `Waiting on ${pending.length} active run(s): ${pending.map((r) => r.id).join(', ')}`,
+            }),
+          ).catch(() => {});
+        } catch {
+          // ignore
+        }
+      }, 15_000);
+      progressTimer.unref?.();
+    }
+
+    let waitTimer = null;
+    let reason = 'settled';
+    try {
+      const activePromises = initial.pendingRunIds
+        .map((id) => this.activeRuns.get(id)?.promise)
+        .filter(Boolean);
+      reason = await Promise.race([
+        ...activePromises.map((p) => p.then(() => 'completed', () => 'completed')),
+        new Promise((resolveWait) => {
+          resolveDetach = resolveWait;
+          waitTimer = setTimeout(() => resolveWait('timeout'), effectiveWaitMs);
+          waitTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      resolveDetach = null;
+      if (waitTimer) clearTimeout(waitTimer);
+      if (progressTimer) clearInterval(progressTimer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
+
+    const after = collectCompleted();
+    return {
+      done: after.pendingRunIds.length === 0,
+      ...(reason === 'signal' ? { detachedBySignal: true } : {}),
+      ...after,
+      summaries: after.pendingRunIds.map((id) => this._summarizeActiveRun(this.activeRuns.get(id))).filter(Boolean),
+    };
   }
 
   get activeRunPromises() {
@@ -1141,6 +1436,11 @@ export class ModelRouter {
     conversationId = '',
     sessionTitle = '',
     targetFiles = [],
+    presetId = '',
+    stagePromptChars = 0,
+    contextSummaryChars = 0,
+    batchId = '',
+    scopedFiles = [],
     signal = null,
     onProgress = null,
   }) {
@@ -1162,6 +1462,11 @@ export class ModelRouter {
       conversationId,
       sessionTitle,
       targetFiles,
+      presetId,
+      stagePromptChars,
+      contextSummaryChars,
+      batchId,
+      scopedFiles,
     });
     if (!started.ok) return started;
     const waited = await this.waitForRun(started.runId, { waitMs: 0, signal, onProgress });
@@ -1200,7 +1505,10 @@ export class ModelRouter {
 
     const cooldownModelKey = resolveSlotCooldownModelKey(slot, provider);
     const cooldownKey = `${slot.providerId}:${cooldownModelKey}`;
-    const activeCooldown = this.store.getProviderCooldown(cooldownKey);
+    const { active: activeCooldown, expired: hadExpiredCooldown } =
+      typeof this.store.getProviderCooldownState === 'function'
+        ? this.store.getProviderCooldownState(cooldownKey)
+        : { active: this.store.getProviderCooldown(cooldownKey), expired: false };
     if (activeCooldown) {
       this.logger?.warn('model', 'run.slot.skip', `Skip ${slot.providerId} (${slot.model}): cooling down`, {
         runId,
@@ -1222,69 +1530,145 @@ export class ModelRouter {
         },
       };
     }
-
-    // Dynamically resolve execution engine at runtime (Auto / Direct HTTP / Official CLI)
-    const opencodeHasKey =
-      provider.cli === 'opencode' &&
-      this.store.selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false }).length > 0;
-    const resolved = await resolveRuntimeRunner({
-      provider,
-      slot,
-      stage,
-      cliManager: this.cliManager,
-      hasApiKey: provider.kind === 'payg' || opencodeHasKey,
-    });
-    if (!resolved.ok) {
-      this.logger?.warn('model', 'run.slot.skip', `Skip ${slot.providerId}: ${resolved.error}`, {
-        runId,
-        providerId: slot.providerId,
-        model: slot.model,
-        runner: resolved.runnerId,
-      });
-      return {
-        ok: false,
-        skipAttempt: {
-          slotId: slot.id,
-          providerId: slot.providerId,
-          label: slot.label,
-          model: slot.model,
-          runner: resolved.runnerId,
-          outcome: 'skipped',
-          failureKind: FAILURE_KINDS.CLI_MISSING,
-          durationMs: 0,
-          error: resolved.error,
-        },
-      };
+    // Half-Open single-probe lock: after cooldown expiry, allow only one probe run while others defer.
+    if (this.halfOpenProbes.has(cooldownKey)) {
+      const holderRunId = this.halfOpenProbes.get(cooldownKey);
+      if (holderRunId && holderRunId !== runId && this.activeRuns.has(holderRunId)) {
+        return {
+          ok: false,
+          skipAttempt: {
+            slotId: slot.id,
+            providerId: slot.providerId,
+            label: slot.label,
+            model: slot.model,
+            outcome: 'skipped',
+            failureKind: 'half_open_probe',
+            durationMs: 0,
+            error: `Half-open recovery probe in progress by ${holderRunId}.`,
+          },
+        };
+      }
+      this.halfOpenProbes.delete(cooldownKey);
+    }
+    if (hadExpiredCooldown) {
+      this.halfOpenProbes.set(cooldownKey, runId);
     }
 
-    // Pre-flight Antigravity quota gate (`agy usage --json`)
-    if (resolved.runnerId === 'agy') {
-      const snapshot = await this.agyQuotaCache.getQuota({
-        ttlSec: failover.agyUsageCacheSec,
-        forceRefresh: false,
-        allowStaleWhileRevalidate: true,
+    const releaseHalfOpenProbe = () => {
+      if (hadExpiredCooldown && this.halfOpenProbes.get(cooldownKey) === runId) {
+        this.halfOpenProbes.delete(cooldownKey);
+      }
+    };
+
+    try {
+      // Dynamically resolve execution engine at runtime (Auto / Direct HTTP / Official CLI)
+      const opencodeHasKey =
+        provider.cli === 'opencode' &&
+        this.store.selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false }).length > 0;
+      const resolved = await resolveRuntimeRunner({
+        provider,
+        slot,
+        stage,
+        cliManager: this.cliManager,
+        hasApiKey: provider.kind === 'payg' || opencodeHasKey,
       });
-      const gateModel = slot.model || provider.defaultModel || '';
-      const gate = evaluateAgyQuotaGate(
-        snapshot,
-        gateModel,
-        failover.agyReservePercent,
-        slot.quotaGroup || provider.quotaGroupOverride,
-        { allowCreditOverages: Boolean(provider.agyAllowCreditOverages) },
-      );
-      if (!gate.allowed) {
-        this.logger?.warn('model', 'run.slot.skip', `Skip ${slot.providerId}: quota gate blocked`, {
+      if (!resolved.ok) {
+        releaseHalfOpenProbe();
+        this.logger?.warn('model', 'run.slot.skip', `Skip ${slot.providerId}: ${resolved.error}`, {
           runId,
           providerId: slot.providerId,
-          model: gateModel,
-          reason: gate.reason,
-          resetAt: gate.resetAt || null,
+          model: slot.model,
+          runner: resolved.runnerId,
         });
-        this.store.setProviderCooldown(cooldownKey, {
-          status: 'exhausted',
-          resetAt: gate.resetAt,
-          cooldownMs: failover.quotaExhaustedCooldownSec * 1000,
-          reason: gate.reason,
+        return {
+          ok: false,
+          skipAttempt: {
+            slotId: slot.id,
+            providerId: slot.providerId,
+            label: slot.label,
+            model: slot.model,
+            runner: resolved.runnerId,
+            outcome: 'skipped',
+            failureKind: FAILURE_KINDS.CLI_MISSING,
+            durationMs: 0,
+            error: resolved.error,
+          },
+        };
+      }
+
+      // Pre-flight Antigravity quota gate (`agy usage --json`)
+      if (resolved.runnerId === 'agy') {
+        const snapshot = await this.agyQuotaCache.getQuota({
+          ttlSec: failover.agyUsageCacheSec,
+          forceRefresh: false,
+          allowStaleWhileRevalidate: true,
+        });
+        const gateModel = slot.model || provider.defaultModel || '';
+        const gate = evaluateAgyQuotaGate(
+          snapshot,
+          gateModel,
+          failover.agyReservePercent,
+          slot.quotaGroup || provider.quotaGroupOverride,
+          { allowCreditOverages: Boolean(provider.agyAllowCreditOverages) },
+        );
+        if (!gate.allowed) {
+          releaseHalfOpenProbe();
+          this.logger?.warn('model', 'run.slot.skip', `Skip ${slot.providerId}: quota gate blocked`, {
+            runId,
+            providerId: slot.providerId,
+            model: gateModel,
+            reason: gate.reason,
+            resetAt: gate.resetAt || null,
+          });
+          this.store.setProviderCooldown(cooldownKey, {
+            status: 'exhausted',
+            resetAt: gate.resetAt,
+            cooldownMs: failover.quotaExhaustedCooldownSec * 1000,
+            reason: gate.reason,
+          });
+          return {
+            ok: false,
+            skipAttempt: {
+              slotId: slot.id,
+              providerId: slot.providerId,
+              label: slot.label,
+              model: slot.model,
+              outcome: 'skipped',
+              failureKind: FAILURE_KINDS.QUOTA_EXHAUSTED,
+              durationMs: 0,
+              error: gate.reason,
+            },
+          };
+        }
+      }
+
+      // Build candidate key list
+      const slotTokenGroup = String(slot?.tokenGroup || '').trim().toLowerCase();
+      const opencodeConfiguredCount =
+        provider.cli === 'opencode'
+          ? (Object.hasOwn(this.store.secrets.keys, slot.providerId) ? this.store.secrets.keys[slot.providerId] || [] : []).length
+          : 0;
+      const opencodeKeys =
+        provider.cli === 'opencode'
+          ? this.store.selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false }).slice(0, 1)
+          : [];
+      const candidateKeys =
+        provider.kind === 'payg'
+          ? this.store
+              .selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false, tokenGroup: slotTokenGroup })
+              .slice(0, failover.maxKeyRetriesPerProvider)
+          : provider.cli === 'opencode'
+            ? opencodeConfiguredCount > 0
+              ? opencodeKeys
+              : [null]
+            : [null];
+
+      if ((provider.kind === 'payg' || (provider.cli === 'opencode' && opencodeConfiguredCount > 0)) && candidateKeys.length === 0) {
+        releaseHalfOpenProbe();
+        this.logger?.warn('model', 'run.slot.skip', `Skip ${provider.name}: no healthy API keys`, {
+          runId,
+          providerId: slot.providerId,
+          model: slot.model,
         });
         return {
           ok: false,
@@ -1294,57 +1678,18 @@ export class ModelRouter {
             label: slot.label,
             model: slot.model,
             outcome: 'skipped',
-            failureKind: FAILURE_KINDS.QUOTA_EXHAUSTED,
+            failureKind: FAILURE_KINDS.AUTH_INVALID,
             durationMs: 0,
-            error: gate.reason,
+            error: `No healthy API key available for ${provider.name} (cooling down or disabled).`,
           },
         };
       }
+
+      return { ok: true, slot, provider, resolved, candidateKeys, cooldownKey, cooldownModelKey, releaseHalfOpenProbe };
+    } catch (err) {
+      releaseHalfOpenProbe();
+      throw err;
     }
-
-    // Build candidate key list
-    const slotTokenGroup = String(slot?.tokenGroup || '').trim().toLowerCase();
-    const opencodeConfiguredCount =
-      provider.cli === 'opencode'
-        ? (Object.hasOwn(this.store.secrets.keys, slot.providerId) ? this.store.secrets.keys[slot.providerId] || [] : []).length
-        : 0;
-    const opencodeKeys =
-      provider.cli === 'opencode'
-        ? this.store.selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false }).slice(0, 1)
-        : [];
-    const candidateKeys =
-      provider.kind === 'payg'
-        ? this.store
-            .selectCandidateKeys(slot.providerId, Date.now(), { advanceCursor: false, tokenGroup: slotTokenGroup })
-            .slice(0, failover.maxKeyRetriesPerProvider)
-        : provider.cli === 'opencode'
-          ? opencodeConfiguredCount > 0
-            ? opencodeKeys
-            : [null]
-          : [null];
-
-    if ((provider.kind === 'payg' || (provider.cli === 'opencode' && opencodeConfiguredCount > 0)) && candidateKeys.length === 0) {
-      this.logger?.warn('model', 'run.slot.skip', `Skip ${provider.name}: no healthy API keys`, {
-        runId,
-        providerId: slot.providerId,
-        model: slot.model,
-      });
-      return {
-        ok: false,
-        skipAttempt: {
-          slotId: slot.id,
-          providerId: slot.providerId,
-          label: slot.label,
-          model: slot.model,
-          outcome: 'skipped',
-          failureKind: FAILURE_KINDS.AUTH_INVALID,
-          durationMs: 0,
-          error: `No healthy API key available for ${provider.name} (cooling down or disabled).`,
-        },
-      };
-    }
-
-    return { ok: true, slot, provider, resolved, candidateKeys, cooldownKey, cooldownModelKey };
   }
 
   async _executeSingleSlot({
@@ -1385,6 +1730,9 @@ export class ModelRouter {
     if (!ownsProviderSlot) {
       ownsProviderSlot = this._acquireProviderSlot(provider);
       if (!ownsProviderSlot) {
+        if (this.halfOpenProbes.get(cooldownKey) === runId) {
+          this.halfOpenProbes.delete(cooldownKey);
+        }
         const capacityError = `Provider ${provider.name} is at concurrency capacity.`;
         return {
           ok: false,
@@ -1464,7 +1812,7 @@ export class ModelRouter {
           ...slotAttempts.filter((attempt) => attempt.outcome === 'failed'),
         ];
         if (stage === 'implement' && failedAttemptsForHandoff.length > 0) {
-          let diffSnap = await computeGitChangesSinceBaseline(workspacePath, gitBaseline, { signal });
+          let diffSnap = await computeGitChangesSinceBaseline(workspacePath, gitBaseline, { signal, secrets });
           if (mode === 'parallel' && Array.isArray(targetFiles) && targetFiles.length > 0) {
             diffSnap = filterGitChangesByTargetFiles(diffSnap, targetFiles, {
               workspacePath,
@@ -1632,11 +1980,44 @@ export class ModelRouter {
         let res;
         let failure = null;
         let attemptUsage = null;
+        let endpointFailoverCount = 0;
+        let cumulativeAttemptDurationMs = 0;
         while (true) {
           failure = null;
           if (signal.aborted) {
             res = { ok: false, aborted: true, error: 'Task aborted by user.', durationMs: 0, stdout: '', stderr: '' };
             break;
+          }
+          // Refresh Stage 3 incremental Git handoff inside retry loop so retries/endpoint failovers see mid-task edits.
+          const failedAttemptsNow = [
+            ...priorFailedAttempts,
+            ...slotAttempts.filter((attempt) => attempt.outcome === 'failed'),
+          ];
+          if (stage === 'implement' && (failedAttemptsNow.length > 0 || endpointFailoverCount > 0 || sameKeyPoolRetries > 0 || transientJitterRetried)) {
+            const handoffSources =
+              failedAttemptsNow.length > 0
+                ? failedAttemptsNow
+                : [{ providerId: slot.providerId, model: effModel, failureKind: 'transient_network', outcome: 'failed' }];
+            let diffSnap = await computeGitChangesSinceBaseline(workspacePath, gitBaseline, { signal, secrets });
+            if (mode === 'parallel' && Array.isArray(targetFiles) && targetFiles.length > 0) {
+              diffSnap = filterGitChangesByTargetFiles(diffSnap, targetFiles, {
+                workspacePath,
+                repoRoot: gitBaseline?.repoRoot || diffSnap?.repoRoot || '',
+              });
+            }
+            const handoffText = buildHandoffPromptSection(handoffSources, diffSnap);
+            const basePrompt = prompt;
+            effectivePrompt = basePrompt + handoffText;
+            if (canonicalTargetFiles.length > 0 && !effectivePrompt.includes('## Allowed Target Files')) {
+              effectivePrompt += [
+                '',
+                '',
+                '## Allowed Target Files (Stage 3 parallel boundary)',
+                'Only create or modify files inside these workspace-relative target paths:',
+                ...canonicalTargetFiles.map((file) => `- ${String(file).replace(/[\r\n]+/gu, ' ')}`),
+                'Do not edit or create files outside this boundary.',
+              ].join('\n');
+            }
           }
           this.logger?.info('model', 'run.attempt.start', `Invoke ${provider.name} / ${effModel || '(default)'} via ${resolved.runnerId}`, {
             runId,
@@ -1717,8 +2098,11 @@ export class ModelRouter {
             if (res.usage && typeof res.usage === 'object') {
               attemptUsage = mergeUsage(attemptUsage, res.usage);
             }
+            cumulativeAttemptDurationMs += Math.max(0, Number(res.durationMs) || 0);
           } catch (err) {
             const aborted = signal.aborted || err?.name === 'AbortError';
+            const errDur = Date.now() - attemptStartedAt;
+            cumulativeAttemptDurationMs += Math.max(0, errDur);
             res = {
               ok: false,
               output: '',
@@ -1726,7 +2110,7 @@ export class ModelRouter {
               code: err?.code || err?.cause?.code || '',
               stderr: '',
               stdout: '',
-              durationMs: Date.now() - attemptStartedAt,
+              durationMs: errDur,
               exitCode: 1,
               aborted,
             };
@@ -1787,6 +2171,7 @@ export class ModelRouter {
           }
 
           // PackyCode dual official endpoint failover (`cf.api.fan` <-> `slb-v1.api.fan`) on transient network errors
+          // Real HTTP wall/idle/hard_cap hangs carry `res.timeoutReason` and skip endpoint failover so timeout never doubles.
           if (
             !triedAlternateEndpoint &&
             !res.timeoutReason &&
@@ -1799,6 +2184,7 @@ export class ModelRouter {
             const altUrl = getAlternatePackyEndpoint(activeBaseUrl);
             if (altUrl && altUrl !== activeBaseUrl) {
               triedAlternateEndpoint = true;
+              endpointFailoverCount++;
               activeBaseUrl = altUrl;
               this.logger?.warn(
                 'model',
@@ -1887,7 +2273,11 @@ export class ModelRouter {
         }
 
         if (res.ok) {
-          durationMs = res.durationMs || 0;
+          this.consecutiveTimeouts.delete(cooldownKey);
+          if (this.halfOpenProbes.get(cooldownKey) === runId) {
+            this.halfOpenProbes.delete(cooldownKey);
+          }
+          durationMs = cumulativeAttemptDurationMs > 0 ? cumulativeAttemptDurationMs : (res.durationMs || 0);
           this.logger?.info('model', 'run.attempt.succeeded', `Succeeded ${provider.name} / ${effModel || '(default)'} in ${res.durationMs}ms`, {
             runId,
             stage,
@@ -1991,12 +2381,47 @@ export class ModelRouter {
 
         let persistenceWarning = '';
         let cooldownTriggeredSec = 0;
+        if (this.halfOpenProbes.get(cooldownKey) === runId) {
+          this.halfOpenProbes.delete(cooldownKey);
+        }
+        if (failure.kind === FAILURE_KINDS.QUOTA_EXHAUSTED && resolved.runnerId === 'agy') {
+          this.agyQuotaCache?.clear?.();
+        }
         if (failure.providerOutage) {
           if (Number(failure.cooldownMs) > 0) cooldownTriggeredSec = Math.round(Number(failure.cooldownMs) / 1000);
           this.store.setProviderCooldown(cooldownKey, {
             status: 'cooldown',
             resetAt: failure.resetAt,
             cooldownMs: failure.cooldownMs,
+            reason: failure.summary,
+          });
+        } else if (
+          (failure.kind === FAILURE_KINDS.TIMEOUT || failure.kind === FAILURE_KINDS.UNKNOWN) &&
+          Number(failure.slotCooldownMs) > 0
+        ) {
+          const isHardTimeout =
+            failure.kind === FAILURE_KINDS.TIMEOUT &&
+            (res.timeoutReason === 'hard_cap' || res.timeoutReason === 'wall');
+          const prevCount = this.consecutiveTimeouts.get(cooldownKey) || 0;
+          const nextCount = prevCount + 1;
+          this.consecutiveTimeouts.set(cooldownKey, nextCount);
+          if (isHardTimeout || nextCount >= 2) {
+            const ms = Number(failure.slotCooldownMs);
+            cooldownTriggeredSec = Math.round(ms / 1000);
+            this.store.setProviderCooldown(cooldownKey, {
+              status: 'cooldown',
+              resetAt: new Date(Date.now() + ms).toISOString(),
+              cooldownMs: ms,
+              reason: failure.summary,
+            });
+          }
+        } else if (Number(failure.slotCooldownMs) > 0 && failure.skipSlotOnly) {
+          const ms = Number(failure.slotCooldownMs);
+          cooldownTriggeredSec = Math.round(ms / 1000);
+          this.store.setProviderCooldown(cooldownKey, {
+            status: 'cooldown',
+            resetAt: new Date(Date.now() + ms).toISOString(),
+            cooldownMs: ms,
             reason: failure.summary,
           });
         } else if (keyEntry && failure.penalizeKey) {
@@ -2030,7 +2455,10 @@ export class ModelRouter {
               isRateLimited ? failover.rateLimitCooldownSec : failover.networkCooldownSec,
             );
             const fallbackSec = isRateLimited ? 60 : 120;
-            const cooldownSec = Number.isFinite(configuredSec) && configuredSec > 0 ? configuredSec : fallbackSec;
+            let cooldownSec = Number.isFinite(configuredSec) && configuredSec > 0 ? configuredSec : fallbackSec;
+            if (failure.kind === FAILURE_KINDS.AUTH_INVALID) {
+              cooldownSec = Math.max(300, Number(failover.rateLimitCooldownSec) || 60);
+            }
             cooldownMs = Math.max(1000, Math.round(cooldownSec * 1000));
             resetAt = new Date(Date.now() + cooldownMs).toISOString();
           }
@@ -2043,7 +2471,7 @@ export class ModelRouter {
           });
         }
 
-        durationMs = res.durationMs || 0;
+        durationMs = cumulativeAttemptDurationMs > 0 ? cumulativeAttemptDurationMs : (res.durationMs || 0);
         const failUsage = normalizeTraceUsage(attemptUsage);
         const failTps = computeTokensPerSec({
           outputTokens: failUsage?.output_tokens,
@@ -2051,7 +2479,7 @@ export class ModelRouter {
           ttfbMs: res.ttfbMs,
         });
         const failReqId = sanitizeRequestId(res.requestId);
-        const failRetries = sameKeyPoolRetries + (transientJitterRetried ? 1 : 0);
+        const failRetries = sameKeyPoolRetries + (transientJitterRetried ? 1 : 0) + endpointFailoverCount;
         const failAbortReason = res.timeoutReason ? 'timeout' : res.aborted ? 'aborted' : '';
         slotAttempts.push({
           slotId: slot.id,
@@ -2075,7 +2503,7 @@ export class ModelRouter {
           ...(failAbortReason ? { abortReason: failAbortReason } : {}),
           outcome: 'failed',
           failureKind: failure.kind,
-          durationMs: res.durationMs,
+          durationMs,
           exitCode: res.exitCode ?? null,
           ...(attemptUsage ? { usage: attemptUsage } : {}),
           error: safeShortMessage(failure.summary, secrets, 160),
@@ -2125,6 +2553,9 @@ export class ModelRouter {
         finalStatus = 'failed';
       }
     } finally {
+      if (this.halfOpenProbes.get(cooldownKey) === runId) {
+        this.halfOpenProbes.delete(cooldownKey);
+      }
       if (ownsProviderSlot) this._releaseProviderSlot(provider.id);
     }
 
@@ -2164,6 +2595,7 @@ export class ModelRouter {
     attempts,
     candidates = null,
     attemptedCount = null,
+    fallbackFromMode = '',
     secrets,
     syncSecrets,
   }) {
@@ -2189,7 +2621,7 @@ export class ModelRouter {
 
     let gitChanges =
       stage === 'implement' && workspacePath
-        ? await computeGitChangesSinceBaseline(workspacePath, gitBaseline)
+        ? await computeGitChangesSinceBaseline(workspacePath, gitBaseline, { secrets })
         : null;
     let outOfScopeChangedFiles = [];
     if (
@@ -2234,22 +2666,28 @@ export class ModelRouter {
         }
       }
       const newlyChanged = Array.isArray(gitChanges.newlyChangedFiles) ? gitChanges.newlyChangedFiles : [];
-      outOfScopeChangedFiles = newlyChanged.filter((file) => {
+      outOfScopeChangedFiles = [];
+      const ambiguousSiblingChangedFiles = [];
+      for (const file of newlyChanged) {
         const relPath = normalizeTargetFiles([file])[0] || '';
-        if (!relPath) return false;
-        if (isPathWithinTargetFiles(relPath, targets)) return false;
-        if (siblingTargets.length > 0 && isPathWithinTargetFiles(relPath, siblingTargets)) return false;
-        return true;
-      });
+        if (!relPath) continue;
+        if (isPathWithinTargetFiles(relPath, targets)) continue;
+        if (siblingTargets.length > 0 && isPathWithinTargetFiles(relPath, siblingTargets)) {
+          ambiguousSiblingChangedFiles.push(file);
+          continue;
+        }
+        outOfScopeChangedFiles.push(file);
+      }
       gitChanges = {
         ...filterGitChangesByTargetFiles(gitChanges, targetFiles, { workspacePath, repoRoot }),
         outOfScopeChangedFiles,
+        ...(ambiguousSiblingChangedFiles.length > 0 ? { ambiguousSiblingChangedFiles } : {}),
       };
-      if (outOfScopeChangedFiles.length > 0) {
+      if (outOfScopeChangedFiles.length > 0 || ambiguousSiblingChangedFiles.length > 0) {
         this.logger?.warn(
           'model',
           'run.out_of_scope_change',
-          `Stage 3 parallel run changed ${outOfScopeChangedFiles.length} file(s) outside targetFiles`,
+          `Stage 3 parallel run changed ${outOfScopeChangedFiles.length} file(s) outside targetFiles${ambiguousSiblingChangedFiles.length > 0 ? ` (${ambiguousSiblingChangedFiles.length} overlapping sibling target(s))` : ''}`,
           {
             runId,
             stage,
@@ -2257,6 +2695,9 @@ export class ModelRouter {
             targetFiles,
             outOfScopeChangedFiles: outOfScopeChangedFiles.slice(0, 20),
             outOfScopeChangedFileCount: outOfScopeChangedFiles.length,
+            ...(ambiguousSiblingChangedFiles.length > 0
+              ? { ambiguousSiblingChangedFiles: ambiguousSiblingChangedFiles.slice(0, 20) }
+              : {}),
           },
         );
       }
@@ -2279,6 +2720,7 @@ export class ModelRouter {
           runner: c.runner,
           durationMs: c.durationMs,
           usage: c.usage || null,
+          ...(c.truncated ? { truncated: true } : {}),
         }))
       : null;
     const persistenceWarnings = [];
@@ -2319,20 +2761,39 @@ export class ModelRouter {
       };
     }
 
-    const winnerAttempt = (Array.isArray(attempts) ? attempts : []).find((a) => a?.outcome === 'succeeded') || null;
+    const attemptList = Array.isArray(attempts) ? attempts : [];
+    const findLastSucceeded = (pred) => {
+      for (let i = attemptList.length - 1; i >= 0; i--) {
+        const a = attemptList[i];
+        if (a?.outcome === 'succeeded' && pred(a)) return a;
+      }
+      return null;
+    };
+    const winnerAttempt =
+      (winner?.id ? findLastSucceeded((a) => a.slotId === winner.id) : null) ||
+      (winner
+        ? findLastSucceeded(
+            (a) =>
+              a.providerId === winner.providerId &&
+              (!winningModel || !a.model || a.model === winningModel),
+          )
+        : null) ||
+      findLastSucceeded(() => true) ||
+      null;
     const wastedUsage = computeWastedUsage(attempts);
     const activePromptChars = activeEntry?.promptChars || 0;
     const activeStagePromptChars = activeEntry?.stagePromptChars || 0;
     const activeContextSummaryChars = activeEntry?.contextSummaryChars || 0;
-    const attemptsQueueWaitMs = Array.isArray(attempts)
-      ? attempts.reduce((acc, a) => acc + (Number.isFinite(Number(a?.queueWaitMs)) && Number(a.queueWaitMs) > 0 ? Number(a.queueWaitMs) : 0), 0)
-      : 0;
+    const attemptsQueueWaitMs = attemptList.reduce(
+      (acc, a) => acc + (Number.isFinite(Number(a?.queueWaitMs)) && Number(a.queueWaitMs) > 0 ? Number(a.queueWaitMs) : 0),
+      0,
+    );
     const totalQueueWaitMs = Math.max(Number(activeEntry?.queueWaitMs) || 0, Math.round(attemptsQueueWaitMs));
     const outputChars = typeof finalOutput === 'string' ? finalOutput.length : 0;
-    const isOutputTruncated = Boolean(
-      winnerAttempt?.finishReason === 'length' ||
-      (Array.isArray(attempts) && attempts.some((a) => a?.finishReason === 'length' && a?.outcome === 'failed')),
-    );
+    const isOutputTruncated =
+      mode === 'ensemble' && Array.isArray(candidateMeta) && candidateMeta.length > 0
+        ? candidateMeta.some((c) => Boolean(c?.truncated))
+        : Boolean(winnerAttempt?.finishReason === 'length');
     const runTtfbMs =
       winnerAttempt?.ttfbMs !== null &&
       winnerAttempt?.ttfbMs !== undefined &&
@@ -2366,6 +2827,10 @@ export class ModelRouter {
         ? this.store?.emitSessionId
           ? { sessionId: cleanConvId, conversationId: cleanConvId }
           : { conversationId: cleanConvId }
+        : {}),
+      ...(activeEntry?.batchId ? { batchId: activeEntry.batchId } : {}),
+      ...(activeEntry?.overlappingScopedFiles?.length > 0
+        ? { overlappingScopedFiles: activeEntry.overlappingScopedFiles }
         : {}),
       ...(workspaceName ? { workspaceName } : {}),
       ...(publicPresetMeta
@@ -2460,7 +2925,14 @@ export class ModelRouter {
       git: gitChanges,
       durationMs,
       attempts,
+      ...(activeEntry?.batchId ? { batchId: activeEntry.batchId } : {}),
+      ...(activeEntry?.overlappingScopedFiles?.length > 0
+        ? { overlappingScopedFiles: activeEntry.overlappingScopedFiles }
+        : {}),
       ...(publicPresetMeta ? { preset: publicPresetMeta } : {}),
+      ...(winnerAttempt?.finishReason ? { finishReason: winnerAttempt.finishReason } : {}),
+      ...(isOutputTruncated ? { outputTruncated: true } : {}),
+      ...(fallbackFromMode ? { fallbackFromMode } : {}),
       ...(persistenceWarnings.length > 0 ? { persistenceWarnings: [...persistenceWarnings] } : {}),
       error: runRecord.error,
     };
@@ -2490,6 +2962,19 @@ export class ModelRouter {
       if (!reserveSlots) return;
       const providerId = pre?.slot?.providerId;
       if (providerId) this._releaseProviderSlot(providerId);
+    };
+    const releaseUnselectedHalfOpenProbes = async (selectedList = []) => {
+      const selectedSet = new Set(Array.isArray(selectedList) ? selectedList : []);
+      for (const promise of preflightCache.values()) {
+        try {
+          const pre = await promise;
+          if (pre?.ok && !selectedSet.has(pre)) {
+            pre.releaseHalfOpenProbe?.();
+          }
+        } catch {
+          // ignore rejected preflight
+        }
+      }
     };
     const isProviderSaturated = (providerId, provider, pendingSelected = 0) => {
       const inFlight = this.providerInFlight.get(providerId) || 0;
@@ -2566,16 +3051,19 @@ export class ModelRouter {
         }
       } catch (err) {
         for (const pre of selected) releasePreReservation(pre);
+        await releaseUnselectedHalfOpenProbes([]);
         throw err;
       }
       if (signal?.aborted) {
         for (const pre of selected) releasePreReservation(pre);
+        await releaseUnselectedHalfOpenProbes([]);
         return {
           selected: [],
           skippedAttempts,
           remainingQueue: [],
         };
       }
+      await releaseUnselectedHalfOpenProbes(selected);
       return {
         selected,
         skippedAttempts,
@@ -2650,27 +3138,88 @@ export class ModelRouter {
         }
       } catch (err) {
         for (const pre of cliSlots) releasePreReservation(pre);
+        await releaseUnselectedHalfOpenProbes([]);
         throw err;
       }
 
       if (cliSlots.length >= 2 && !signal?.aborted) {
+        const chosen = cliSlots.slice(0, limit);
         const deferred = [
           ...httpSlots.map((entry) => ({ idx: entry.idx, slot: entry.pre.slot })),
           ...remainingQueue,
         ];
+        await releaseUnselectedHalfOpenProbes(chosen);
         return {
-          selected: cliSlots.slice(0, limit),
+          selected: chosen,
           skippedAttempts: cliSkippedAttempts,
           remainingQueue: sortRemainingQueue(deferred),
         };
       }
       for (const pre of cliSlots) releasePreReservation(pre);
       if (signal?.aborted) {
+        await releaseUnselectedHalfOpenProbes([]);
         return { selected: [], skippedAttempts: cliSkippedAttempts, remainingQueue: [] };
       }
     }
 
     return selectInQueueOrder();
+  }
+
+  _releaseAllHalfOpenProbesForRun(runId) {
+    if (!runId || !this.halfOpenProbes) return;
+    for (const [k, holder] of this.halfOpenProbes.entries()) {
+      if (holder === runId) this.halfOpenProbes.delete(k);
+    }
+  }
+
+  _attachLateBackfills(runId, pendingBackfills) {
+    if (!Array.isArray(pendingBackfills) || pendingBackfills.length === 0) return;
+    if (typeof this.store?.patchRunAttempt !== 'function') return;
+    for (const item of pendingBackfills) {
+      const lateSlotId = item?.slotId;
+      const latePromise = item?.promise;
+      if (!lateSlotId || !latePromise) continue;
+      void latePromise
+        .then((lateEntry) => {
+          const list = Array.isArray(lateEntry?.res?.attempts)
+            ? lateEntry.res.attempts
+            : Array.isArray(lateEntry?.attempts)
+              ? lateEntry.attempts
+              : [];
+          const lateAtt =
+            list.find((a) => a && a.outcome === 'cancelled_by_race') ||
+            list.find((a) => a && (a.usage || Number(a.durationMs) > 0)) ||
+            list.at(-1) ||
+            null;
+          if (!lateAtt) return null;
+          const patch = {
+            durationMs: Number(lateAtt.durationMs) || 0,
+            exitCode: lateAtt.exitCode ?? null,
+            ...(lateAtt.usage ? { usage: lateAtt.usage } : {}),
+            ...(lateAtt.ttfbMs !== undefined ? { ttfbMs: lateAtt.ttfbMs } : {}),
+            ...(lateAtt.tokensPerSec !== undefined ? { tokensPerSec: lateAtt.tokensPerSec } : {}),
+            ...(lateAtt.abortReason ? { abortReason: lateAtt.abortReason } : {}),
+          };
+          const cachedEntry = this.completedRuns.get(runId);
+          const cachedAttempts = cachedEntry?.result?.attempts;
+          if (Array.isArray(cachedAttempts)) {
+            for (let k = 0; k < cachedAttempts.length; k++) {
+              const a = cachedAttempts[k];
+              if (a && a.slotId === lateSlotId && a.outcome === 'cancelled_by_race' && !(Number(a.durationMs) > 0)) {
+                cachedAttempts[k] = { ...a, ...patch };
+                break;
+              }
+            }
+          }
+          return this.store.patchRunAttempt(
+            runId,
+            lateSlotId,
+            patch,
+            { recomputeWastedUsage: computeWastedUsage },
+          );
+        })
+        .catch(() => {});
+    }
   }
 
   async _runRace(args) {
@@ -2751,6 +3300,13 @@ export class ModelRouter {
       if (active) {
         active.mode = 'serial';
         active.branches = null;
+        if (active.presetMeta) {
+          active.presetMeta.fallbackApplied = true;
+          active.presetMeta.fallbackReasons = [
+            ...(active.presetMeta.fallbackReasons || []),
+            'Race/ensemble downgraded to serial at runtime (fewer than 2 eligible concurrent slots).',
+          ];
+        }
       }
       let reservedProviderId = '';
       if (selected.length === 1) {
@@ -2765,6 +3321,7 @@ export class ModelRouter {
         queue: remainingQueue,
         reservedProviderId,
         suppressStartLog: true,
+        fallbackFromMode: args.mode || 'race',
       });
     }
 
@@ -2853,16 +3410,64 @@ export class ModelRouter {
       });
 
       const settledEntries = new Array(branches.length).fill(null);
-      const branchPromises = branches.map((branch) =>
-        makeBranch(branch.pre, branch.ctrl).then((res) => {
+      const branchPromises = branches.map((branch) => {
+        const hedgeDelay = branch.idx > 0 && this.raceHedgeDelayMs > 0 ? branch.idx * this.raceHedgeDelayMs : 0;
+        const startBranch = async () => {
+          if (hedgeDelay > 0) {
+            await abortableSleep(hedgeDelay, branch.ctrl.signal);
+            if (branch.ctrl.signal.aborted) {
+              claimReservation(branch.pre.slot.providerId);
+              this._releaseProviderSlot(branch.pre.slot.providerId);
+              return {
+                ok: false,
+                winner: null,
+                winningModel: '',
+                runnerId: branch.pre.resolved.runnerId,
+                output: '',
+                usage: null,
+                error: '',
+                status: 'cancelled_by_race',
+                clientErrorFatal: false,
+                durationMs: 0,
+                attempts: [
+                  {
+                    slotId: branch.pre.slot.id,
+                    providerId: branch.pre.slot.providerId,
+                    label: branch.pre.slot.label,
+                    model: branch.pre.slot.model,
+                    runner: branch.pre.resolved.runnerId,
+                    outcome: controller.signal.aborted ? 'failed' : 'cancelled_by_race',
+                    failureKind: controller.signal.aborted ? FAILURE_KINDS.ABORTED : null,
+                    durationMs: 0,
+                    exitCode: null,
+                    error: controller.signal.aborted ? 'Task aborted by user.' : '',
+                  },
+                ],
+              };
+            }
+          }
+          return makeBranch(branch.pre, branch.ctrl);
+        };
+        return startBranch().then((res) => {
           const entry = { idx: branch.idx, pre: branch.pre, ctrl: branch.ctrl, res };
           settledEntries[branch.idx] = entry;
           return entry;
-        }),
-      );
+        });
+      });
 
       const remainingIdx = branches.map((b) => b.idx);
       let winnerEntry = null;
+      let truncatedFallbackEntry = null;
+      let httpFallbackEntry = null;
+      const hasWorkspace = Boolean(String(workspacePath || '').trim());
+      const isTruncatedOutcome = (entry) => {
+        const resAttempts = Array.isArray(entry?.res?.attempts) ? entry.res.attempts : [];
+        return resAttempts.some((a) => a?.outcome === 'succeeded' && a?.finishReason === 'length');
+      };
+      const hasPendingCliBranch = () =>
+        hasWorkspace &&
+        Boolean(active?.presetMeta?.requiresPlanFileTools) &&
+        remainingIdx.some((idx) => branches[idx]?.pre?.resolved?.runnerId !== 'http');
       while (remainingIdx.length > 0) {
         const raced = await Promise.race([
           ...remainingIdx.map((idx) => branchPromises[idx]),
@@ -2873,9 +3478,21 @@ export class ModelRouter {
         const pos = remainingIdx.indexOf(entry.idx);
         if (pos >= 0) remainingIdx.splice(pos, 1);
         if (entry.res.ok) {
+          if (isTruncatedOutcome(entry)) {
+            if (!truncatedFallbackEntry) truncatedFallbackEntry = entry;
+            continue;
+          }
+          // Do not let a fast zero-tool HTTP-only branch kill a still-running file-reading CLI branch.
+          if (entry.pre?.resolved?.runnerId === 'http' && hasPendingCliBranch()) {
+            if (!httpFallbackEntry) httpFallbackEntry = entry;
+            continue;
+          }
           winnerEntry = entry;
           break;
         }
+      }
+      if (!winnerEntry && !controller.signal.aborted) {
+        winnerEntry = httpFallbackEntry || truncatedFallbackEntry || null;
       }
 
       if (controller.signal.aborted) {
@@ -2928,6 +3545,7 @@ export class ModelRouter {
           if (graceTimer) clearTimeout(graceTimer);
         }
 
+        const pendingBackfills = [];
         for (const branch of branches) {
           const entry = settledEntries[branch.idx];
           if (entry) {
@@ -2958,7 +3576,41 @@ export class ModelRouter {
               exitCode: null,
               error: '',
             });
+            pendingBackfills.push({
+              slotId: branch.pre.slot.id,
+              promise: branchPromises[branch.idx],
+            });
           }
+        }
+        if (winOutcome && !controller.signal.aborted) {
+          if (active) {
+            active.providerId = winOutcome.winner.providerId;
+            active.model = winOutcome.winningModel;
+          }
+          const finalized = await this._finalizeRun({
+            runId,
+            stage,
+            mode: 'race',
+            workspacePath,
+            targetFiles,
+            taskTitle,
+            conversationId,
+            sessionTitle,
+            startedAt,
+            startedAtMs,
+            gitBaseline: null,
+            winner: winOutcome.winner,
+            winningModel: winOutcome.winningModel,
+            finalOutput: winOutcome.output,
+            finalUsage: winOutcome.usage,
+            finalStatus: 'succeeded',
+            finalError: '',
+            attempts,
+            secrets,
+            syncSecrets,
+          });
+          this._attachLateBackfills(runId, pendingBackfills);
+          return finalized;
         }
       } else {
         for (const branch of branches) {
@@ -2980,35 +3632,6 @@ export class ModelRouter {
             });
           }
         }
-      }
-
-      if (winOutcome && !controller.signal.aborted) {
-        if (active) {
-          active.providerId = winOutcome.winner.providerId;
-          active.model = winOutcome.winningModel;
-        }
-        return this._finalizeRun({
-          runId,
-          stage,
-          mode: 'race',
-          workspacePath,
-          targetFiles,
-          taskTitle,
-          conversationId,
-          sessionTitle,
-          startedAt,
-          startedAtMs,
-          gitBaseline: null,
-          winner: winOutcome.winner,
-          winningModel: winOutcome.winningModel,
-          finalOutput: winOutcome.output,
-          finalUsage: winOutcome.usage,
-          finalStatus: 'succeeded',
-          finalError: '',
-          attempts,
-          secrets,
-          syncSecrets,
-        });
       }
 
       const allResults = branches.map((b) => settledEntries[b.idx]?.res).filter(Boolean);
@@ -3057,6 +3680,8 @@ export class ModelRouter {
         queue: remainingQueue,
         initialAttempts: attempts,
         initialAttemptedProviderIds: [...attemptedProviderIds],
+        initialWaveSwitchCredit: true,
+        fallbackFromMode: 'race',
         initialError: [...allResults].reverse().find((r) => r.error)?.error || '',
         suppressStartLog: true,
       });
@@ -3148,6 +3773,13 @@ export class ModelRouter {
       if (active) {
         active.mode = 'serial';
         active.branches = null;
+        if (active.presetMeta) {
+          active.presetMeta.fallbackApplied = true;
+          active.presetMeta.fallbackReasons = [
+            ...(active.presetMeta.fallbackReasons || []),
+            'Race/ensemble downgraded to serial at runtime (fewer than 2 eligible concurrent slots).',
+          ];
+        }
       }
       let reservedProviderId = '';
       if (selected.length === 1) {
@@ -3162,6 +3794,7 @@ export class ModelRouter {
         queue: remainingQueue,
         reservedProviderId,
         suppressStartLog: true,
+        fallbackFromMode: args.mode || 'race',
       });
     }
 
@@ -3169,7 +3802,7 @@ export class ModelRouter {
     const attempts = [...skippedAttempts];
     const branchPrompt =
       selected.length >= 3
-        ? `${prompt}\n\nKeep your specification concise (<= 2,500 chars) since multiple candidate plans will be compared side by side.`
+        ? `${prompt}\n\nKeep your specification concise (<= 12,000 chars) since multiple candidate plans will be compared side by side.`
         : prompt;
 
     let quorumTimedOut = false;
@@ -3193,7 +3826,9 @@ export class ModelRouter {
     let winnersCount = 0;
     const armQuorumTimer = () => {
       if (quorumTimer || quorumTimedOut || controller.signal.aborted) return;
-      if (winnersCount < 2 || !branches.some((b) => !b.settled)) return;
+      const settledNonWinners = branches.filter((b) => b.settled && !b.won).length;
+      const quorumReady = winnersCount >= 2 || (winnersCount >= 1 && settledNonWinners >= 1);
+      if (!quorumReady || !branches.some((b) => !b.settled)) return;
       quorumTimer = setTimeout(() => {
         if (controller.signal.aborted || quorumTimedOut) return;
         if (!branches.some((b) => !b.settled)) return;
@@ -3312,6 +3947,7 @@ export class ModelRouter {
         }
       }
 
+      const pendingEnsembleBackfills = [];
       for (const branch of branches) {
         if (branch.settled && branch.res) {
           attempts.push(...(Array.isArray(branch.res.attempts) ? branch.res.attempts : []));
@@ -3340,6 +3976,10 @@ export class ModelRouter {
             durationMs: 0,
             exitCode: null,
             error: '',
+          });
+          pendingEnsembleBackfills.push({
+            slotId: branch.pre.slot.id,
+            promise: branch.promise,
           });
         }
       }
@@ -3376,23 +4016,30 @@ export class ModelRouter {
       });
 
       if (winners.length >= 2) {
-        const cands = winners.map((w) => ({
-          id: w.id,
-          label: w.res.winner.label,
-          providerId: w.res.winner.providerId,
-          model: w.res.winningModel,
-          runner: w.res.runnerId,
-          durationMs: w.res.durationMs,
-          usage: w.res.usage || null,
-        }));
-        const sections = winners.map((w) => {
-          let body = String(w.res.output ?? '');
-          if (winners.length >= 3 && body.length > ENSEMBLE_MAX_CANDIDATE_CHARS) {
-            let cut = ENSEMBLE_MAX_CANDIDATE_CHARS;
-            const code = body.charCodeAt(cut - 1);
-            if (code >= 0xd800 && code <= 0xdbff) cut--;
-            body = `${body.slice(0, cut)}\n\n[truncated for context budget]`;
-          }
+        const processed = winners.map((w) => {
+          const { body, truncated } =
+            winners.length >= 3
+              ? truncateEnsembleCandidateBody(w.res.output, ENSEMBLE_MAX_CANDIDATE_CHARS)
+              : { body: String(w.res.output ?? ''), truncated: false };
+          return { w, body, truncated };
+        });
+        const cands = processed.map(({ w, truncated }) => {
+          const isModelTruncated =
+            truncated ||
+            (Array.isArray(w.res.attempts) &&
+              w.res.attempts.some((a) => a?.outcome === 'succeeded' && a?.finishReason === 'length'));
+          return {
+            id: w.id,
+            label: w.res.winner.label,
+            providerId: w.res.winner.providerId,
+            model: w.res.winningModel,
+            runner: w.res.runnerId,
+            durationMs: w.res.durationMs,
+            usage: w.res.usage || null,
+            ...(isModelTruncated ? { truncated: true } : {}),
+          };
+        });
+        const sections = processed.map(({ w, body }) => {
           const header = `## Candidate ${w.id} · ${w.res.winner.label} (${w.res.winner.providerId}:${w.res.winningModel} · ${(w.res.durationMs / 1000).toFixed(1)}s)`;
           return `${header}\n\n${body}`;
         });
@@ -3403,7 +4050,7 @@ export class ModelRouter {
           active.providerId = primary.res.winner.providerId;
           active.model = primary.res.winningModel;
         }
-        return this._finalizeRun({
+        const finalized = await this._finalizeRun({
           runId,
           stage,
           mode: 'ensemble',
@@ -3427,10 +4074,15 @@ export class ModelRouter {
           secrets,
           syncSecrets,
         });
+        this._attachLateBackfills(runId, pendingEnsembleBackfills);
+        return finalized;
       }
 
       if (winners.length === 1) {
         const w = winners[0];
+        const isModelTruncated =
+          Array.isArray(w.res.attempts) &&
+          w.res.attempts.some((a) => a?.outcome === 'succeeded' && a?.finishReason === 'length');
         const cand = {
           id: w.id,
           label: w.res.winner.label,
@@ -3439,12 +4091,13 @@ export class ModelRouter {
           runner: w.res.runnerId,
           durationMs: w.res.durationMs,
           usage: w.res.usage || null,
+          ...(isModelTruncated ? { truncated: true } : {}),
         };
         if (active) {
           active.providerId = w.res.winner.providerId;
           active.model = w.res.winningModel;
         }
-        return this._finalizeRun({
+        const finalized = await this._finalizeRun({
           runId,
           stage,
           mode: 'ensemble',
@@ -3468,6 +4121,8 @@ export class ModelRouter {
           secrets,
           syncSecrets,
         });
+        this._attachLateBackfills(runId, pendingEnsembleBackfills);
+        return finalized;
       }
 
       const allResults = branches.map((b) => b.res).filter(Boolean);
@@ -3516,6 +4171,8 @@ export class ModelRouter {
         queue: remainingQueue,
         initialAttempts: attempts,
         initialAttemptedProviderIds: [...attemptedProviderIds],
+        initialWaveSwitchCredit: true,
+        fallbackFromMode: 'ensemble',
         initialExecutedSlotCount: selected.length,
         initialError: [...allResults].reverse().find((r) => r.error)?.error || '',
         targetFiles,
@@ -3552,6 +4209,8 @@ export class ModelRouter {
     preflightedSlots = [],
     initialAttempts = [],
     initialAttemptedProviderIds = [],
+    initialWaveSwitchCredit = false,
+    fallbackFromMode = '',
     initialExecutedSlotCount = 0,
     initialError = '',
     reservedProviderId: initialReservedProviderId = '',
@@ -3587,6 +4246,7 @@ export class ModelRouter {
       }
 
       let winner = null;
+      let truncatedFallback = null;
       let winningModel = '';
       let finalOutput = '';
       let finalUsage = null;
@@ -3599,13 +4259,18 @@ export class ModelRouter {
         Array.isArray(initialAttemptedProviderIds) || initialAttemptedProviderIds instanceof Set
           ? initialAttemptedProviderIds
           : [];
+      const countedWaveProviders = new Set();
       for (const providerId of initialProviderIds) {
         if (!providerId) continue;
         attemptedProviderIds.add(providerId);
-        if (lastAttemptedProviderId && lastAttemptedProviderId !== providerId) {
-          providerSwitchCount++;
-        }
+        countedWaveProviders.add(providerId);
         lastAttemptedProviderId = providerId;
+      }
+      // Concurrent first-wave race/ensemble failures count as baseline (0 switches used).
+      if (initialWaveSwitchCredit && countedWaveProviders.size > 0) {
+        providerSwitchCount = 0;
+      } else if (countedWaveProviders.size > 1) {
+        providerSwitchCount = countedWaveProviders.size - 1;
       }
       let executedSlotCount =
         Number.isInteger(initialExecutedSlotCount) && initialExecutedSlotCount > 0
@@ -3694,6 +4359,7 @@ export class ModelRouter {
 
         const pre = item.pre || (await this._preflightSlot({ runId, stage, slot, failover }));
         if (controller.signal.aborted) {
+          pre?.releaseHalfOpenProbe?.();
           finalStatus = 'aborted';
           finalError = 'Task aborted by user.';
           break;
@@ -3708,15 +4374,17 @@ export class ModelRouter {
 
         if (
           lastAttemptedProviderId &&
-          lastAttemptedProviderId !== slot.providerId &&
+          !attemptedProviderIds.has(slot.providerId) &&
           providerSwitchCount >= failover.maxProviderSwitches
         ) {
+          pre?.releaseHalfOpenProbe?.();
           if (reservedProviderId && reservedProviderId === slot.providerId) {
             releaseReservedProvider();
           }
           finalStatus = 'failed';
           finalError = `Reached maximum provider switches (${failover.maxProviderSwitches}).`;
-          break;
+          // Continue scanning remaining slots so same-provider backup models (0 switch cost) are still tried.
+          continue;
         }
 
         let ownsReservation = Boolean(reservedProviderId) && reservedProviderId === slot.providerId;
@@ -3728,6 +4396,23 @@ export class ModelRouter {
             const { waitedMs } = await this._waitForDrainingTimed(pre.slot.providerId, controller.signal, active);
             if (waitedMs > 0) item.queueWaitMs = (item.queueWaitMs || 0) + waitedMs;
             if (controller.signal.aborted) {
+              pre?.releaseHalfOpenProbe?.();
+              finalStatus = 'aborted';
+              finalError = 'Task aborted by user.';
+              break;
+            }
+            acquired = this._acquireProviderSlot(pre.provider);
+          }
+          if (!acquired && mode === 'parallel' && !controller.signal.aborted) {
+            const waitStart = Date.now();
+            await this._waitForProviderSlotRelease(pre.slot.providerId, controller.signal, PARALLEL_SLOT_WAIT_MS);
+            const waitedMs = Math.max(0, Date.now() - waitStart);
+            if (waitedMs > 0) {
+              item.queueWaitMs = (item.queueWaitMs || 0) + waitedMs;
+              if (active) active.queueWaitMs = (Number(active.queueWaitMs) || 0) + waitedMs;
+            }
+            if (controller.signal.aborted) {
+              pre?.releaseHalfOpenProbe?.();
               finalStatus = 'aborted';
               finalError = 'Task aborted by user.';
               break;
@@ -3735,6 +4420,7 @@ export class ModelRouter {
             acquired = this._acquireProviderSlot(pre.provider);
           }
           if (!acquired) {
+            pre?.releaseHalfOpenProbe?.();
             if (!item.deferredOnce && hasUnderCapacityAlternative(itemIndex)) {
               item.deferredOnce = true;
               deferredAtCap.push(item);
@@ -3759,8 +4445,9 @@ export class ModelRouter {
           ownsReservation = true;
         }
 
+        const isNewProviderSwitch = Boolean(lastAttemptedProviderId && !attemptedProviderIds.has(slot.providerId));
         attemptedProviderIds.add(slot.providerId);
-        if (lastAttemptedProviderId && lastAttemptedProviderId !== slot.providerId) {
+        if (isNewProviderSwitch) {
           providerSwitchCount++;
         }
         lastAttemptedProviderId = slot.providerId;
@@ -3794,6 +4481,23 @@ export class ModelRouter {
         }
         attempts.push(...slotOutcome.attempts);
         if (slotOutcome.ok) {
+          const isTruncatedPlan =
+            stage === 'plan' &&
+            Array.isArray(slotOutcome.attempts) &&
+            slotOutcome.attempts.some((a) => a?.outcome === 'succeeded' && a?.finishReason === 'length');
+          const hasMoreWork = itemIndex < workItems.length || deferredAtCap.length > 0;
+          if (isTruncatedPlan && hasMoreWork && !controller.signal.aborted) {
+            if (!truncatedFallback) {
+              truncatedFallback = slotOutcome;
+            }
+            this.logger?.warn(
+              'model',
+              'run.attempt.truncated_failover',
+              `Stage 2 plan from ${slotOutcome.winner?.providerId || slot.providerId} was truncated (finishReason=length); trying next backup slot`,
+              { runId, stage, mode, providerId: slot.providerId, model: slot.model },
+            );
+            continue;
+          }
           winner = slotOutcome.winner;
           winningModel = slotOutcome.winningModel;
           finalOutput = slotOutcome.output;
@@ -3807,6 +4511,15 @@ export class ModelRouter {
         if (slotOutcome.clientErrorFatal || controller.signal.aborted) break;
       }
 
+      if (!winner && truncatedFallback && !controller.signal.aborted) {
+        winner = truncatedFallback.winner;
+        winningModel = truncatedFallback.winningModel;
+        finalOutput = truncatedFallback.output;
+        finalUsage = truncatedFallback.usage;
+        finalStatus = 'succeeded';
+        finalError = '';
+      }
+
       if (controller.signal.aborted && !winner) {
         finalStatus = 'aborted';
         finalError = 'Task aborted by user.';
@@ -3818,7 +4531,10 @@ export class ModelRouter {
           : mode === 'ensemble'
             ? executedSlotCount
             : null;
-      const winningAttempt = winner ? [...attempts].reverse().find((a) => a.outcome === 'succeeded') : null;
+      const winningAttempt = winner
+        ? [...attempts].reverse().find((a) => a.outcome === 'succeeded' && (!winner.id || a.slotId === winner.id)) ||
+          [...attempts].reverse().find((a) => a.outcome === 'succeeded')
+        : null;
       const fallbackCandidates =
         mode === 'ensemble' && winner
           ? [
@@ -3830,6 +4546,7 @@ export class ModelRouter {
                 runner: winningAttempt?.runner || winner.runner || 'auto',
                 durationMs: winningAttempt?.durationMs || 0,
                 usage: finalUsage || null,
+                ...(winningAttempt?.finishReason === 'length' ? { truncated: true } : {}),
               },
             ]
           : null;
@@ -3855,6 +4572,7 @@ export class ModelRouter {
         attempts,
         ...(fallbackCandidates ? { candidates: fallbackCandidates } : {}),
         attemptedCount: resolvedAttemptedCount,
+        ...(fallbackFromMode ? { fallbackFromMode } : {}),
         secrets,
         syncSecrets,
       });

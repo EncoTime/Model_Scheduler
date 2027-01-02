@@ -164,6 +164,7 @@ test('router resets stale failure on abort during retry loop and resets finalSta
 
     // Case 2: PackyCode endpoint failover triggered on attempt 1, then user cancels before attempt 2 settles
     // Must classify as 'aborted' (NOT transient_network) and NOT penalize the key
+    store.clearProviderCooldown(p1.id);
     await store.updateKeyMeta(p1.id, store.secrets.keys[p1.id][0].id, { resetState: true });
     let calls = 0;
     const router2 = new ModelRouter({

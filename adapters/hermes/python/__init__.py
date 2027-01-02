@@ -248,6 +248,8 @@ def run_detail_plan(
     workspacePath: Optional[str] = None,
     preferredProvider: Optional[str] = None,
     presetId: Optional[str] = None,
+    batchId: Optional[str] = None,
+    scopedFiles: Optional[List[str]] = None,
     sessionTitle: Optional[str] = None,
     detach: bool = False,
 ) -> Any:
@@ -263,6 +265,10 @@ def run_detail_plan(
         args["preferredProvider"] = preferredProvider
     if presetId is not None:
         args["presetId"] = presetId
+    if batchId is not None:
+        args["batchId"] = batchId
+    if scopedFiles is not None:
+        args["scopedFiles"] = list(scopedFiles)
     if sessionTitle is not None:
         args["sessionTitle"] = sessionTitle
     try:
@@ -323,10 +329,19 @@ def run_code_implement(
         return _safe_tool_error(exc)
 
 
-@plugin.tool(summary="Poll an asynchronous Model Scheduler run by runId.")
-def poll_scheduler_run(ctx: ToolCall, runId: str, waitSec: Optional[float] = None) -> Any:
-    """Poll an asynchronous Model Scheduler run until completion or timeout."""
-    args: Dict[str, Any] = {"runId": runId}
+@plugin.tool(summary="Poll an asynchronous Model Scheduler run by runId or wait-for-any across runIds.")
+def poll_scheduler_run(
+    ctx: ToolCall,
+    runId: Optional[str] = None,
+    runIds: Optional[List[str]] = None,
+    waitSec: Optional[float] = None,
+) -> Any:
+    """Poll one asynchronous Model Scheduler run or wait-for-any across parallel runs."""
+    args: Dict[str, Any] = {}
+    if runId is not None:
+        args["runId"] = runId
+    if runIds is not None:
+        args["runIds"] = runIds
     if waitSec is not None:
         args["waitSec"] = waitSec
     try:

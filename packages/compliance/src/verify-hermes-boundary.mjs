@@ -240,7 +240,7 @@ function checkPythonFilesAst(pyFiles, distHermesDir, violations) {
   if (pyFiles.length === 0) return;
 
   const checker = [
-    'import ast, json, sys',
+    'import ast, json, os, sys',
     'STDLIB = set(sys.stdlib_module_names) if hasattr(sys, "stdlib_module_names") else {',
     '  "__future__", "abc", "asyncio", "atexit", "base64", "codecs", "collections", "concurrent",',
     '  "contextlib", "copy", "dataclasses", "datetime", "enum", "errno", "fnmatch", "functools",',
@@ -255,7 +255,8 @@ function checkPythonFilesAst(pyFiles, distHermesDir, violations) {
     'FORBIDDEN_BARE_CALLS = {"eval", "exec", "compile", "__import__", "import_module"}',
     'issues = []',
     'tools_found = []',
-    'for path in sys.argv[1:]:',
+    'target_files = json.loads(os.environ["MS_HERMES_PY_FILES"]) if "MS_HERMES_PY_FILES" in os.environ else sys.argv[1:]',
+    'for path in target_files:',
     '  with open(path, "r", encoding="utf-8") as f:',
     '    src = f.read()',
     '  try:',
@@ -388,9 +389,14 @@ function checkPythonFilesAst(pyFiles, distHermesDir, violations) {
     return;
   }
 
-  const out = execFileSync(chosen.bin, [...chosen.prefix, '-B', '-c', checker, ...pyFiles], {
+  const out = execFileSync(chosen.bin, [...chosen.prefix, '-B', '-'], {
+    input: checker,
     encoding: 'utf8',
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    env: {
+      ...process.env,
+      PYTHONDONTWRITEBYTECODE: '1',
+      MS_HERMES_PY_FILES: JSON.stringify(pyFiles),
+    },
     ...(chosen.shell ? { shell: true } : {}),
   });
   const parsed = JSON.parse(out.trim() || '{"issues":[],"tools":[]}');

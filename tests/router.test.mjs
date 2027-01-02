@@ -1397,7 +1397,7 @@ test('Stage 2 multi-model ensemble supports 3 candidates, compactness prompt, su
     });
 
     const compactSuffix =
-      '\n\nKeep your specification concise (<= 2,500 chars) since multiple candidate plans will be compared side by side.';
+      '\n\nKeep your specification concise (<= 12,000 chars) since multiple candidate plans will be compared side by side.';
     let mode = 'all-success';
     const calls = [];
     const prompts = new Map();
@@ -3783,8 +3783,8 @@ test('Batch 1 maxProviderSwitches=1 stops consecutive transitions including A ->
 
     const res = await router.execute({ stage: 'plan', prompt: 'A B A switch limit' });
     assert.equal(res.ok, false);
-    assert.deepEqual(called, ['a-1', 'b-1']);
-    assert.match(res.error, /maximum provider switches \(1\)/i);
+    // Distinct-provider switch budget allows revisiting already-attempted provider A (0 switch cost).
+    assert.deepEqual(called, ['a-1', 'b-1', 'a-2']);
   } finally {
     if (prevDepth === undefined) delete process.env.MODEL_SCHEDULER_DEPTH;
     else process.env.MODEL_SCHEDULER_DEPTH = prevDepth;
@@ -4309,7 +4309,8 @@ test('agy 1.6.3 non-retryable TLS cert skips jitter retry and unavailable-model 
     assert.equal(unavailRes.winnerProviderId, pB.id);
     assert.equal(agyCalls, 1);
     assert.equal(unavailRes.attempts[0].failureKind, 'client_error');
-    assert.equal(store.getProviderCooldown('agy:gemini-4-neon-high'), null);
+    // Permanent model_unavailable now sets a slot-level cooldown to avoid hammering dead models.
+    assert.equal(store.getProviderCooldown('agy:gemini-4-neon-high')?.status, 'cooldown');
   } finally {
     if (prevDepth === undefined) delete process.env.MODEL_SCHEDULER_DEPTH;
     else process.env.MODEL_SCHEDULER_DEPTH = prevDepth;

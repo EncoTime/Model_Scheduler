@@ -6,6 +6,7 @@ import {
   parseStagePromptsImportJson,
 } from '#core/shared/stage-prompts-format.mjs';
 import {
+  MAX_SCENARIO_AUTHORED_MODELS,
   MAX_SCENARIO_KEYWORDS,
   MAX_SCENARIO_KEYWORD_CHARS,
   MAX_SCENARIO_NAME_CHARS,
@@ -322,6 +323,13 @@ function formatScenarioSlotsSnapshot(slots, isZh) {
     .join('\n');
 }
 
+function safeAuthoredModels(models) {
+  const cleaned = (Array.isArray(models) ? models : [])
+    .map((m) => String(m || '').trim().slice(0, 120))
+    .filter(Boolean);
+  return cleaned.length <= MAX_SCENARIO_AUTHORED_MODELS ? cleaned : [];
+}
+
 function collectScenarioActiveModels(rc) {
   const out = [];
   const seen = new Set();
@@ -387,7 +395,7 @@ export function buildScenarioPresetsAiTemplate(lang = 'en', existingPresets = []
           },
           compatibility: {
             requiresPlanFileTools: true,
-            authoredModels: activeModels,
+            authoredModels: safeAuthoredModels(activeModels),
           },
         },
       ],
@@ -1543,19 +1551,19 @@ export function createRoutingTab(ctx) {
           const isPackyGeminiGroup =
             isUnifiedPackyProviderUi(p) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '').trim());
           const isHttpOnly =
-            stage === 'plan' &&
-            (runner === 'http' ||
-              (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
-              (isPackyGeminiGroup && runner === 'auto') ||
-              (isCliMissing && runner === 'auto'));
+            runner === 'http' ||
+            (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
+            (isPackyGeminiGroup && runner === 'auto') ||
+            (isCliMissing && runner === 'auto');
           const effectiveModel = String(s.model || p.defaultModel || '').trim();
           out.push({
             slotId: s.id,
             providerId: s.providerId,
             providerName: String(p.name || s.providerId),
+            kind: p.kind || '',
             model: String(s.model || '').trim(),
             effectiveModel,
-            tokenGroup: String(s.tokenGroup || '').trim().toLowerCase(),
+            tokenGroup: String(s.tokenGroup || p.tokenGroup || '').trim().toLowerCase(),
             runner,
             effort: p.cli === 'agy' ? '' : String(s.effort || '').trim(),
             isHttpOnly,
@@ -3392,18 +3400,18 @@ export function createRoutingTab(ctx) {
         const isPackyGeminiGroup =
           isUnifiedPackyProviderUi(p) && /^gemini(?:$|-)/iu.test(String(s.tokenGroup || '').trim());
         const isHttpOnly =
-          stage === 'plan' &&
-          (runner === 'http' ||
-            (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
-            (isPackyGeminiGroup && runner === 'auto') ||
-            (isCliMissing && runner === 'auto'));
+          runner === 'http' ||
+          (p.kind !== 'subscription' && wire === 'gemini' && runner === 'auto') ||
+          (isPackyGeminiGroup && runner === 'auto') ||
+          (isCliMissing && runner === 'auto');
         const effectiveModel = String(s.model || p.defaultModel || '').trim();
         out.push({
           providerId: s.providerId,
           providerName: String(p.name || s.providerId),
+          kind: p.kind || '',
           model: String(s.model || '').trim(),
           effectiveModel,
-          tokenGroup: String(s.tokenGroup || '').trim().toLowerCase(),
+          tokenGroup: String(s.tokenGroup || p.tokenGroup || '').trim().toLowerCase(),
           runner,
           effort: p.cli === 'agy' ? '' : String(s.effort || '').trim(),
           isHttpOnly,
@@ -3863,7 +3871,7 @@ export function createRoutingTab(ctx) {
         stagePrompts: draft.stagePrompts,
         compatibility: {
           requiresPlanFileTools: Boolean(draft.compatibility?.requiresPlanFileTools),
-          authoredModels: activeModels,
+          authoredModels: safeAuthoredModels(activeModels),
         },
       };
       let validated;

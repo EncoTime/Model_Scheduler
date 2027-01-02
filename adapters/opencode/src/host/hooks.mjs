@@ -6,7 +6,12 @@
  *     (or completed poll_scheduler_run for stage === "implement")
  */
 
-import { detectUserOptOut, isProseDocPath, isStrippedRunResultFailureText } from '#core/triggers-core.mjs';
+import {
+  detectUserOptOut,
+  isProseDocPath,
+  isStrippedRunResultFailureText,
+  isStrippedStage3SuccessText,
+} from '#core/triggers-core.mjs';
 import { countEligibleStageModels } from '#opencode/store.mjs';
 import { getActiveTriggerPhrases } from '#opencode/triggers.mjs';
 
@@ -84,14 +89,7 @@ function isExecuteResultSuccess(result, { isPoll = false } = {}) {
     }
   }
   // Fail closed when a host strips `meta`/`isError`: require positive Stage 3 succeeded header on line 1.
-  if (isStrippedRunResultFailureText(contentText)) {
-    return false;
-  }
-  const firstLine = contentText.split(/\r?\n/u, 1)[0] || '';
-  return (
-    /^\[Model Scheduler Stage 3 Implementation\][^\n]*\bstatus=succeeded\b/u.test(firstLine) ||
-    /^\[Model Scheduler\b[^\n]*\bstage=implement\b[^\n]*\bstatus=succeeded\b/iu.test(firstLine)
-  );
+  return isStrippedStage3SuccessText(contentText, { isPoll });
 }
 
 export function createOpencodeHookController(service, { defaultCwd = '' } = {}) {

@@ -1731,14 +1731,22 @@ test('trigger-hook.mjs PreToolUse fails open for guards, config modes, opt-outs,
       'unknown hook event fails open',
     );
 
-    // Empty workspaces list fails open
+    // Empty workspaces list AND empty cwd fails open; empty workspacePaths with cwd falls back to cwd and denies
     expectEmptyHookOutput(
+      runHook(
+        { PLUGIN_DATA: fixture.configDir },
+        [],
+        payloadJson({ workspacePaths: [], cwd: '' }),
+      ),
+      'empty workspacePaths and cwd fails open',
+    );
+    expectDenyHookOutput(
       runHook(
         { PLUGIN_DATA: fixture.configDir },
         [],
         payloadJson({ workspacePaths: [] }),
       ),
-      'empty workspacePaths fails open',
+      'empty workspacePaths with cwd falls back to cwd and denies',
     );
 
     // Stringified args JSON containing run_code_implement unlocks edits

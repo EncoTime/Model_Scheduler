@@ -188,18 +188,20 @@ test('calibrateScenarioPreset repairs missing models, downgrades, HTTP-only plan
   const res = calibrateScenarioPreset(dirty, rc);
   assert.equal(res.changed, true);
   assert.equal(res.compatBefore.status, 'warn');
-  assert.equal(res.compatAfter.status, 'ok');
-  assert.equal(res.preset.routingOverride.planMode, 'inherit');
-  assert.equal(res.preset.routingOverride.implementMode, 'inherit');
+  // requiresPlanFileTools is preserved truthfully (not silently cleared); under serial effectivePlanMode it is info-level.
+  assert.equal(res.compatAfter.status, 'info');
+  assert.equal(res.compatAfter.httpOnlyPlanWarning, true);
+  assert.equal(res.preset.routingOverride.planMode, 'serial');
+  assert.equal(res.preset.routingOverride.implementMode, 'serial');
   assert.deepEqual(res.preset.routingOverride.preferredPlanModels, []);
   assert.deepEqual(res.preset.routingOverride.preferredImplementModels, []);
-  assert.equal(res.preset.compatibility.requiresPlanFileTools, false);
+  assert.equal(res.preset.compatibility.requiresPlanFileTools, true);
   assert.deepEqual(res.preset.compatibility.authoredModels, ['new-model']);
   assert.ok(res.changes.includes('preferredPlanModels'));
   assert.ok(res.changes.includes('preferredImplementModels'));
   assert.ok(res.changes.includes('planMode'));
   assert.ok(res.changes.includes('implementMode'));
-  assert.ok(res.changes.includes('requiresPlanFileTools'));
+  assert.ok(!res.changes.includes('requiresPlanFileTools'));
   assert.ok(res.changes.includes('authoredModels'));
   assert.doesNotThrow(() => validateScenarioPresetsList([res.preset]));
 
@@ -207,7 +209,7 @@ test('calibrateScenarioPreset repairs missing models, downgrades, HTTP-only plan
   const second = calibrateScenarioPreset(res.preset, rc);
   assert.equal(second.changed, false);
   assert.deepEqual(second.changes, []);
-  assert.equal(second.compatAfter.status, 'ok');
+  assert.equal(second.compatAfter.status, 'info');
 
   // Same model set in different casing stays idempotent (changed: false)
   const recased = {

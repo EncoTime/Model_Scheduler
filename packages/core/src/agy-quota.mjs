@@ -446,8 +446,8 @@ export function matchQuotaGroup(groups = [], modelName = '', overrideGroup = '')
       const flash = groups.find((g) => /flash|hydrogen/iu.test(g.group));
       if (flash) return flash;
     }
-    if (/neon|carbon|(?:^|[-_\s/.])pro(?:$|[-_\s/.])/u.test(m)) {
-      const pro = groups.find((g) => /pro|neon|carbon/iu.test(g.group));
+    if (/neon|carbon|helium|argon|(?:^|[-_\s/.])pro(?:$|[-_\s/.])/u.test(m)) {
+      const pro = groups.find((g) => /pro|neon|carbon|helium|argon/iu.test(g.group));
       if (pro) return pro;
     }
     const anyGemini = groups.find((g) => /gemini/iu.test(g.group));
@@ -490,6 +490,23 @@ export function evaluateAgyQuotaGate(snapshot, modelName, reservePercent = 5, ov
       checked: false,
       usingCreditOverage: false,
       reason: snapshot?.error || 'Quota snapshot unavailable; proceeding with runtime fallback.',
+      group: null,
+      remainingPercent: null,
+      resetAt: null,
+    };
+  }
+  const snapFetchedAtMs =
+    Number(snapshot.fetchedAtMs) || (snapshot.fetchedAt ? Date.parse(snapshot.fetchedAt) : 0) || 0;
+  if (
+    snapshot.lastError &&
+    snapFetchedAtMs > 0 &&
+    Date.now() - snapFetchedAtMs >= DEFAULT_AGY_STALE_MAX_AGE_SEC * 1000
+  ) {
+    return {
+      allowed: true,
+      checked: false,
+      usingCreditOverage: false,
+      reason: `Quota snapshot expired while refreshing (${snapshot.lastError}); proceeding with runtime fallback.`,
       group: null,
       remainingPercent: null,
       resetAt: null,
@@ -602,6 +619,7 @@ export class AgyQuotaCache {
         ageMs >= effectiveTtlMs &&
         ageMs < staleMaxAgeSec * 1000 &&
         (this.snapshot.authMode === 'gemini_api_key' ||
+          this.snapshot.authMode === 'adc' ||
           (Array.isArray(this.snapshot.groups) &&
             this.snapshot.groups.length > 0 &&
             this.snapshot.groups.every(
@@ -646,6 +664,7 @@ export class AgyQuotaCache {
             fetchedAt: new Date(fetchedAtMs).toISOString(),
             fetchedAtMs,
             nextRetryAtMs: 0,
+            staleExpired: false,
             errorCode: '',
             error: res.error || '',
           };
@@ -655,10 +674,23 @@ export class AgyQuotaCache {
           !PERSISTENT_AGY_AUTH_ERROR_CODES.has(String(res?.errorCode || '')) &&
           ((Array.isArray(this.snapshot.groups) && this.snapshot.groups.length > 0) ||
             this.snapshot.authMode === 'gemini_api_key' ||
-            this.snapshot.authMode === 'adc')
+            this.snapshot.authMode === 'adc') &&
+          (() => {
+            const snapTs =
+              Number(this.snapshot.fetchedAtMs) ||
+              (this.snapshot.fetchedAt ? Date.parse(this.snapshot.fetchedAt) : 0) ||
+              0;
+            const snapAgeMs = snapTs > 0 ? fetchedAtMs - snapTs : 0;
+            return !this.snapshot.lastError || snapAgeMs < DEFAULT_AGY_STALE_MAX_AGE_SEC * 1000;
+          })()
         ) {
           // Preserve last-known-good groups/authMode/overageEnabled and true acquisition fetchedAtMs on transient CLI failure;
           // track retry eligibility separately so staleMaxAgeSec is never bypassed.
+          const snapTs =
+            Number(this.snapshot.fetchedAtMs) ||
+            (this.snapshot.fetchedAt ? Date.parse(this.snapshot.fetchedAt) : 0) ||
+            0;
+          const snapAgeMs = snapTs > 0 ? fetchedAtMs - snapTs : 0;
           const retryDelayMs = Math.min(ttlSec, AGY_ERROR_RETRY_TTL_SEC) * 1000;
           this.snapshot = {
             ...this.snapshot,
@@ -666,6 +698,7 @@ export class AgyQuotaCache {
             cliCreditsEnabled: Boolean(this.snapshot.cliCreditsEnabled || toBooleanFlag(res?.cliCreditsEnabled)),
             overageEnabled: Boolean(this.snapshot.overageEnabled || toBooleanFlag(res?.overageEnabled)),
             credits: res?.credits ?? this.snapshot.credits ?? null,
+            staleExpired: snapAgeMs >= DEFAULT_AGY_STALE_MAX_AGE_SEC * 1000,
             errorCode: res?.errorCode || '',
             lastError: res?.error || 'agy usage failed',
             nextRetryAtMs: fetchedAtMs + retryDelayMs,

@@ -553,6 +553,74 @@ export function appendTokenUsageEvent(store, rawEvent, nowMs = Date.now()) {
 }
 
 /**
+ * In-place update of an existing workflow token event's token totals & splits
+ * (used when late-loser race/ensemble attempts backfill usage) WITHOUT
+ * incrementing event/run/session counts or creating duplicate task entries.
+ */
+export function upsertTokenUsageEvent(store, rawEvent, nowMs = Date.now(), { monotonic = false } = {}) {
+  const ev = normalizeEventRecord(rawEvent);
+  if (!ev) return { added: false, updated: false, event: null };
+
+  let existingIdx = -1;
+  for (let i = store.events.length - 1; i >= 0; i--) {
+    if (store.events[i].id === ev.id) {
+      existingIdx = i;
+      break;
+    }
+  }
+  if (existingIdx < 0) {
+    const res = appendTokenUsageEvent(store, ev, nowMs);
+    return { added: res.added, updated: false, event: res.event };
+  }
+
+  const prev = store.events[existingIdx];
+  if (monotonic && (ev.in < prev.in || ev.out < prev.out || ev.cr < prev.cr || ev.rt < prev.rt)) {
+    return { added: false, updated: false, event: prev };
+  }
+  const dIn = ev.in - prev.in;
+  const dOut = ev.out - prev.out;
+  const dCr = ev.cr - prev.cr;
+  const dRt = ev.rt - prev.rt;
+  const splitsChanged = JSON.stringify(prev.splits || null) !== JSON.stringify(ev.splits || null);
+  if (dIn === 0 && dOut === 0 && dCr === 0 && dRt === 0 && prev.hu === ev.hu && !splitsChanged) {
+    return { added: false, updated: false, event: prev };
+  }
+
+  const nextEv = {
+    ...prev,
+    in: ev.in,
+    out: ev.out,
+    cr: ev.cr,
+    rt: ev.rt,
+    att: Math.max(prev.att || 1, ev.att || 1),
+    hu: ev.hu,
+    dur: Math.max(prev.dur || 0, ev.dur || 0),
+    ...(ev.splits ? { splits: ev.splits } : {}),
+  };
+  store.events[existingIdx] = nextEv;
+
+  const offset = prev.src === 'chat' ? 6 : 1;
+  for (const tierId of BUCKET_TIER_IDS) {
+    const cfg = BUCKET_TIERS[tierId];
+    const list = store.buckets[tierId];
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const epoch = Math.floor(prev.ts / cfg.stepMs) * cfg.stepMs;
+    const idx = lowerBound(list, epoch, (b) => b[0]);
+    if (idx < list.length && list[idx][0] === epoch) {
+      const b = list[idx];
+      b[offset] = Math.max(0, b[offset] + dIn);
+      b[offset + 1] = Math.max(0, b[offset + 1] + dOut);
+      b[offset + 2] = Math.max(0, b[offset + 2] + dCr);
+      b[offset + 3] = Math.max(0, b[offset + 3] + dRt);
+      // Do NOT touch b[offset + 4] (event count).
+    }
+  }
+
+  store.updatedAt = new Date(Math.max(nowMs, prev.ts)).toISOString();
+  return { added: false, updated: true, event: nextEv };
+}
+
+/**
  * Convert a workflow `runRecord` (from router.mjs / runs.json) into a stats event.
  */
 export function buildWorkflowTokenEvent(runRecord) {
@@ -651,15 +719,22 @@ export function backfillTokenStatsFromRuns(store, runs = [], nowMs = Date.now())
 /**
  * Merge two token-stats documents (used during atomic read-merge-write under `.store.lock`).
  */
-export function mergeTokenStatsStores(diskStore, incomingEvents = [], nowMs = Date.now()) {
+export function mergeTokenStatsStores(diskStore, incomingEvents = [], nowMs = Date.now(), { upsert = false } = {}) {
   const base = normalizeTokenStatsStore(diskStore);
   let added = 0;
+  let updated = 0;
   for (const ev of incomingEvents) {
-    const res = appendTokenUsageEvent(base, ev, nowMs);
-    if (res.added) added++;
+    if (upsert) {
+      const res = upsertTokenUsageEvent(base, ev, nowMs, { monotonic: true });
+      if (res.added) added++;
+      if (res.updated) updated++;
+    } else {
+      const res = appendTokenUsageEvent(base, ev, nowMs);
+      if (res.added) added++;
+    }
   }
   pruneTokenStats(base, nowMs);
-  return { store: base, added };
+  return { store: base, added, ...(upsert ? { updated } : {}) };
 }
 
 /**

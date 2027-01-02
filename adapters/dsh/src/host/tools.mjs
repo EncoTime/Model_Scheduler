@@ -128,6 +128,12 @@ export function createModelSchedulerTools(service) {
           sessionTitle: { type: 'string', description: 'Optional short session title.' },
           detach: { type: 'boolean', description: 'If true, return quickly with a runId for async polling.' },
           presetId: { type: 'string', description: 'Optional matched scenario preset ID.' },
+          batchId: { type: 'string', description: 'Optional batch identifier linking parallel Stage 2 shards.' },
+          scopedFiles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional workspace-relative files scoped to this Stage 2 planning shard.',
+          },
         },
         required: ['task', 'workspacePath'],
         additionalProperties: false,
@@ -237,14 +243,18 @@ export function createModelSchedulerTools(service) {
     },
     {
       name: 'poll_scheduler_run',
-      description: 'Continue waiting for an in-progress or recently completed Model Scheduler run started by run_detail_plan or run_code_implement.',
+      description: 'Continue waiting for one active/completed Model Scheduler run (runId) or wait-for-any across parallel runs (runIds).',
       parameters: {
         type: 'object',
         properties: {
           runId: { type: 'string', description: 'Run identifier returned by run_detail_plan or run_code_implement.' },
+          runIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional batch of runIds to wait-for-any across parallel shards.',
+          },
           waitSec: { type: 'number', description: 'Seconds to wait (1-140, default 140).' },
         },
-        required: ['runId'],
         additionalProperties: false,
       },
       output: {

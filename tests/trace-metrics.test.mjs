@@ -276,7 +276,7 @@ test('Phase 3 colab & policy traces are sanitized, excluded from token-stats, an
     requestedAccelerator: 'A100',
     effectiveAccelerator: 'L4',
     stepDownApplied: true,
-    pluginVersion: '3.7.0',
+    pluginVersion: '3.7.1',
   });
   assert.equal(colabRec.stage, 'colab');
   assert.equal(colabRec.colabMeta.stepDownApplied, true);
@@ -289,7 +289,7 @@ test('Phase 3 colab & policy traces are sanitized, excluded from token-stats, an
     stage: 'plan',
     sessionId: 'sess-123',
     detail: 'Yielded with sk-proj-abcdefghijklmnop123456',
-    pluginVersion: '3.7.0',
+    pluginVersion: '3.7.1',
   });
   assert.equal(policyRec.stage, 'policy');
   assert.equal(policyRec.policyReason, 'agent_teams_backoff');
@@ -322,7 +322,7 @@ test('router records no_active_slots policy trace with skipTokenStats and propag
     const router = new ModelRouter({
       store: fakeStore,
       cliManager: { getCachedStates: () => ({}) },
-      pluginVersion: '3.7.0',
+      pluginVersion: '3.7.1',
     });
     const res = router.startRun({
       stage: 'plan',
