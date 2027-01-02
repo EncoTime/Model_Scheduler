@@ -1,0 +1,47 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "model-scheduler",
+  "version": "3.7.1",
+  "description": "Multi-model orchestration plugin for OpenAI Codex with quota-aware failover, custom triggers, Google Colab presets, and a 6-language 9-tab visual console.",
+  "author": {
+    "name": "CoffeeOwl",
+    "email": "CoffeeOwl@encotime.com",
+    "url": "https://github.com/EncoTime/Model_Scheduler"
+  },
+  "homepage": "https://github.com/EncoTime/Model_Scheduler#readme",
+  "repository": "https://github.com/EncoTime/Model_Scheduler",
+  "license": "Apache-2.0",
+  "keywords": [
+    "codex",
+    "codex-plugin",
+    "model-scheduler",
+    "multi-model",
+    "failover",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Model Scheduler",
+        "shortDescription": "Multi-model planning, implementation, failover & quota console",
+        "longDescription": "Orchestrate multi-model planning and implementation queues inside OpenAI Codex with automatic failover, quota tracking, custom multilingual triggers, optional Google Colab presets, and a local authenticated 9-tab visual console.",
+        "developerName": "CoffeeOwl",
+        "category": "Engineering",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://github.com/EncoTime/Model_Scheduler",
+        "defaultPrompt": [
+          "Open the Model Scheduler console.",
+          "Show the current Model Scheduler routing summary.",
+          "Use Model Scheduler to plan and implement this change."
+        ],
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}
