@@ -1,0 +1,49 @@
+{
+  "name": "opencode-model-scheduler",
+  "version": "3.7.1",
+  "description": "Model Scheduler — multi-model orchestration plugin for OpenCode v2 with quota-aware failover, custom triggers, typed RPC, TUI commands, Desktop GUI integration, and a multilingual 9-tab visual console.",
+  "license": "Apache-2.0",
+  "author": "CoffeeOwl <CoffeeOwl@encotime.com>",
+  "homepage": "https://github.com/EncoTime/Model_Scheduler#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EncoTime/Model_Scheduler.git"
+  },
+  "bugs": {
+    "url": "https://github.com/EncoTime/Model_Scheduler/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "dist",
+    "gui",
+    "assets",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "model-scheduler",
+    "multi-model",
+    "failover",
+    "routing"
+  ]
+}
