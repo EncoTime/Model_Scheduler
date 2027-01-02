@@ -1,0 +1,3 @@
+- insert:
+    - id: model-scheduler
+      name: dsh-model-scheduler

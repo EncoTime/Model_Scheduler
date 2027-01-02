@@ -1,0 +1,84 @@
+{
+  "name": "dsh-model-scheduler",
+  "version": "3.7.1",
+  "description": "Model Scheduler for DeepSeek Harness — compliant multi-model orchestrator bundle with priority routing, quota monitoring, dynamic CLI/HTTP runners, and 9-tab multilingual Web Client console.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "cordis",
+    "deepseek",
+    "multi-model",
+    "llm-router",
+    "ai-agents",
+    "ai-coding",
+    "codex",
+    "claude-code",
+    "opencode",
+    "antigravity"
+  ],
+  "license": "Apache-2.0",
+  "author": "CoffeeOwl <CoffeeOwl@encotime.com>",
+  "homepage": "https://github.com/EncoTime/Model_Scheduler#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EncoTime/Model_Scheduler.git"
+  },
+  "bugs": {
+    "url": "https://github.com/EncoTime/Model_Scheduler/issues"
+  },
+  "icon": "./assets/logo.png",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./assets/*": "./lib/assets/*",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": ">=0.4.0-rc.1"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-theme",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection"
+      ],
+      "external": []
+    }
+  },
+  "scripts": {},
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

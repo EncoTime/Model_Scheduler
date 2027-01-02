@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model Scheduler",
+    "description": "Multi-model priority routing, auto-failover, quota & balance dashboard, official CLI manager, and visual console for DeepSeek Harness."
+  }
+}

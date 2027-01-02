@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model Scheduler",
+    "description": "面向 DeepSeek Harness 的多模型优先级调度、自动故障转移、额度与余额看板、官方 CLI 管理及可视化控制台。"
+  }
+}
