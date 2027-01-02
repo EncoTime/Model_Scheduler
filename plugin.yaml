@@ -1,0 +1,22 @@
+manifest_version: 2
+name: model-scheduler
+version: "3.7.1"
+description: "Multi-model orchestrator for Hermes Agent with automatic failover, quota tracking, scenario presets, custom multilingual triggers, Google Colab presets, and a 6-language 9-tab visual console."
+author: "CoffeeOwl"
+license: "Apache-2.0"
+homepage: "https://github.com/EncoTime/Model_Scheduler"
+kind: standalone
+requires_hermes: ">=1.1.0"
+provides_tools:
+  - get_routing_summary
+  - open_scheduler_console
+  - poll_scheduler_run
+  - run_code_implement
+  - run_detail_plan
+provides_hooks:
+  - post_tool_call
+  - pre_llm_call
+  - pre_tool_call
+provides_middleware: []
+requires_env: []
+optional_env: []
